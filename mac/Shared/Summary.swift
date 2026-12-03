@@ -5,19 +5,19 @@ struct ScanSummary: Codable, Equatable {
     let findings: Int
     let worktrees: Int?
 
-    static var location: URL? {
-        guard let group = Bundle.main.object(forInfoDictionaryKey: "QtCleanGroup") as? String else { return nil }
-        return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?
-            .appendingPathComponent("scan-summary-v1.json")
+    private static let key = "scan.summary.v1"
+    static var isConfigured: Bool { Bundle.main.object(forInfoDictionaryKey: "QtCleanGroup") is String }
+    private static var shared: UserDefaults? {
+        guard let name = Bundle.main.object(forInfoDictionaryKey: "QtCleanGroup") as? String else { return nil }
+        return UserDefaults(suiteName: name)
     }
 
-    static func read() -> Self? {
-        guard let url = location, let data = try? Data(contentsOf: url) else { return nil }
+    static func read(from suite: UserDefaults? = nil) -> Self? {
+        guard let data = (suite ?? shared)?.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(Self.self, from: data)
     }
-
-    func save() throws {
-        guard let url = Self.location else { throw CocoaError(.fileWriteNoPermission) }
-        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+    func save(to suite: UserDefaults? = nil) throws {
+        guard let defaults = suite ?? Self.shared else { throw CocoaError(.fileWriteNoPermission) }
+        defaults.set(try JSONEncoder().encode(self), forKey: Self.key)
     }
 }

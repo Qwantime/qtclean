@@ -5,13 +5,15 @@ import AppKit
 enum Launcher {
     @MainActor
     static func main() async {
-        guard CommandLine.arguments.dropFirst().first == "--scan-once" else {
+        let mode = CommandLine.arguments.dropFirst().first
+        guard mode == "--scan-once" || mode == "--refresh-widget" else {
             QtCleanApp.main()
             return
         }
         let store = Store()
         do {
-            try await store.refresh()
+            if mode == "--scan-once" { try await store.refresh() }
+            else { await store.updateWidget() }
             print("Находок: \(store.report?.findings.count ?? 0)")
             if let issue = store.issue { throw AppError(issue) }
         } catch {

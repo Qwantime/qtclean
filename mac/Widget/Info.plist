@@ -13,5 +13,4 @@
 <key>NSExtension</key><dict>
 <key>NSExtensionPointIdentifier</key><string>com.apple.widgetkit-extension</string>
 </dict>
-<key>QtCleanGroup</key><string>group.dev.qtclean.shared</string>
 </dict></plist>

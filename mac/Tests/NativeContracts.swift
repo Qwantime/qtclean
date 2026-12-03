@@ -36,8 +36,17 @@ enum NativeContracts {
         let decoded = try Report.parse(data)
         precondition(decoded.summary == report.summary)
         if CommandLine.arguments.count > 2 {
-            _ = try Report.parse(Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])))
+            let local = try Report.parse(Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])))
+            if CommandLine.arguments.count > 3 {
+                let notes = try Annotations.validate(Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[3])), for: local)
+                print("Validated notes for this scan: \(notes.notes.count)")
+            }
         }
+        let suiteName = "dev.qtclean.contract." + UUID().uuidString
+        let suite = UserDefaults(suiteName: suiteName)!
+        defer { suite.removePersistentDomain(forName: suiteName) }
+        try report.summary.save(to: suite)
+        precondition(ScanSummary.read(from: suite) == report.summary)
         store.report = report
         let size = NSSize(width: 1060, height: 610)
         let host = NSHostingView(rootView: Inventory(store: store))

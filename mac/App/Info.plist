@@ -12,7 +12,6 @@
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>QtCleanGroup</key><string>group.dev.qtclean.shared</string>
 <key>CFBundleURLTypes</key><array><dict>
 <key>CFBundleURLName</key><string>QtClean Inventory</string>
 <key>CFBundleURLSchemes</key><array><string>qtclean</string></array>

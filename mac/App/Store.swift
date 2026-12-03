@@ -67,10 +67,16 @@ final class Store: ObservableObject {
         plan = nil
         notes = [:]
         try persist(data, name: "last.json")
+        await updateWidget()
+    }
+    func updateWidget() async {
+        guard let summary = report?.summary else { return }
         do {
-            try updated.summary.save()
+            if ScanSummary.isConfigured {
+                try await Task.detached(priority: .utility) { try summary.save() }.value
+            }
             WidgetCenter.shared.reloadTimelines(ofKind: "QtCleanSummary")
-        } catch { issue = "Отчёт готов. Общий контейнер виджета недоступен." }
+        } catch { issue = "Отчёт готов. Общие настройки виджета недоступны." }
     }
 
     func preview(_ f: Finding) {

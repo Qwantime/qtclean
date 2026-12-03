@@ -11,7 +11,7 @@ The app targets macOS 14 or later. Building requires Rust via rustup and Apple C
 
 For daily use, place the bundle in your Applications folder and open it. Open **Проверить → Полная проверка** to inspect projects, caches and local Docker. **Параметры** selects project roots and additional rules. **С планом** shows findings with a cleanup adapter. A separate age selector and preview show the objects in each batch. Finder can reveal the latest moved items through **Параметры**. Emptying the Trash is a separate Finder operation.
 
-Add **Проверка QtClean** in the macOS widget gallery. The widget reads the time and counts from the last manual scan. Clicking it opens the app. The bundle uses a local ad-hoc signature for development. Distribution signing, a team-owned App Group, provisioning and notarization belong to a public release.
+Add **Диск и проверка QtClean** in the macOS widget gallery. The widget measures free space on its own volume. A manual scan requests a timeline refresh. Clicking the widget opens the saved report. The bundle uses a local ad-hoc signature for development. Distribution signing, a team-owned App Group, provisioning and notarization belong to a public release.
 
 ## Coverage
 
@@ -61,11 +61,11 @@ The bundled signatures live in rules/catalog.json. An additional local JSON cata
 
 Export a brief through **Агент**. The default form includes finding IDs, categories, byte counts and Git evidence. An explicit second option includes branch names. Absolute paths, file contents and prior notes stay in the local report. Give the brief and the qtclean-review skill to a local model or an agent of your choice. Import its resulting JSON to display notes in the inspector. Notes are bound to the scan and do not grant cleanup permissions.
 
-The app stores its report, annotations and last move receipt in the user's Application Support/QtClean directory. The separate widget container receives aggregate counts and time. The repository contains synthetic test fixtures.
+The app stores its report, annotations and last move receipt in the user's Application Support/QtClean directory. A team-signed build can supply a shared App Group for the optional aggregate count and timestamp in the medium widget. The local widget reads volume capacity using its own sandbox. The repository contains synthetic test fixtures.
 
 ## Development
 
-Forks can choose their own bundle IDs and shared App Group in the two Info.plist files and their corresponding entitlements. The library can be used with default-features disabled to omit the CLI dependency.
+Forks can choose their own bundle IDs. For a provisioned App Group, set QtCleanGroup in both Info.plist files and the matching com.apple.security.application-groups entitlement in both targets. The library can be used with default-features disabled to omit the CLI dependency.
 
 The Rust library owns the catalog, discovery, measurements, Git and Docker evidence, and preview validation. The CLI exposes those operations to SwiftUI over a one-shot JSON command. The native client owns presentation, scope selection and file dialogs. WidgetKit reads its small summary independently of the engine. Platform-specific recycling sits at the action boundary.
 
