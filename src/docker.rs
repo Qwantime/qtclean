@@ -1,207 +1,256 @@
+mod objects;
+mod summary;
 use crate::{
     host::command,
-    model::{Finding, Group, Verdict},
+    model::{Finding, Object, Ticket},
 };
-use serde::Deserialize;
-use std::io;
+use serde_json::Value;
+use std::{io, path::Path};
 
-#[derive(Deserialize)]
-#[serde(rename_all = "PascalCase")]
-struct Usage {
-    #[serde(rename = "Type")]
-    kind: String,
-    size: String,
-    reclaimable: String,
-    active: String,
-    total_count: String,
+fn bad() -> io::Error {
+    io::Error::other("Docker не подтвердил выбранный объект или локальный движок")
 }
-fn bytes(s: &str) -> Option<u64> {
-    let v = s.split_whitespace().next()?;
-    let at = v.find(|c: char| !c.is_ascii_digit() && c != '.')?;
-    let k = match &v[at..] {
-        "B" => 1.0,
-        "kB" | "KB" => 1e3,
-        "MB" => 1e6,
-        "GB" => 1e9,
-        "TB" => 1e12,
-        "KiB" => 1024.,
-        "MiB" => 1048576.,
-        "GiB" => 1073741824.,
-        _ => return None,
-    };
-    Some((v[..at].parse::<f64>().ok()? * k) as u64)
-}
-pub fn inventory(detailed: bool) -> io::Result<(Vec<Finding>, Option<String>)> {
-    let out = command(
+fn context() -> io::Result<(String, String)> {
+    let raw = command(
         "docker",
         &[
             "context",
             "inspect",
             "--format",
-            "{{.Endpoints.docker.Host}}",
+            "{{.Name}}\n{{.Endpoints.docker.Host}}",
         ],
         None,
-        3,
-        4096,
+        4,
+        8192,
     )?
     .output()?;
-    let endpoint = std::str::from_utf8(&out).map_err(io::Error::other)?.trim();
+    let out = std::str::from_utf8(&raw).map_err(io::Error::other)?;
+    let (name, endpoint) = out.trim().split_once('\n').ok_or_else(bad)?;
     if !endpoint.starts_with("unix:///") && !endpoint.starts_with("npipe:////./pipe/") {
-        return Err(io::Error::other("выбран удалённый контекст"));
+        return Err(bad());
     }
-    let out = command(
-        "docker",
-        &["--host", endpoint, "system", "df", "--format", "{{json .}}"],
-        None,
-        18,
-        64 * 1024,
-    )?
-    .output()?;
-    let mut rows = Vec::new();
-    for row in serde_json::Deserializer::from_slice(&out).into_iter::<Usage>() {
-        let u = row?;
-        let (id, title, state, reason) = match u.kind.as_str() {
-            "Images" => (
-                "docker-images",
-                "Docker · образы",
-                Verdict::Review,
-                "Локально собранный образ может быть единственной копией.",
-            ),
-            "Containers" => (
-                "docker-containers",
-                "Docker · контейнеры",
-                Verdict::Protected,
-                "Остановленный контейнер может содержать изменения.",
-            ),
-            "Local Volumes" => (
-                "docker-volumes",
-                "Docker · тома",
-                Verdict::Protected,
-                "Тома могут содержать рабочие базы, даже когда все контейнеры остановлены.",
-            ),
-            "Build Cache" => (
-                "docker-build",
-                "Docker · сборочный кэш",
-                Verdict::Review,
-                "BuildKit оценивает возможность очистки. Слои могут быть общими.",
-            ),
-            _ => continue,
+    Ok((name.into(), endpoint.into()))
+}
+struct Engine {
+    context: String,
+    socket: String,
+    identity: String,
+}
+impl Engine {
+    fn connect() -> io::Result<Self> {
+        let (name, endpoint) = context()?;
+        let socket = endpoint
+            .strip_prefix("unix://")
+            .filter(|p| Path::new(p).is_absolute())
+            .ok_or_else(bad)?;
+        if name.starts_with('-')
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        {
+            return Err(bad());
+        }
+        let mut engine = Self {
+            context: name,
+            socket: socket.into(),
+            identity: String::new(),
         };
-        let f = Finding::new(
-            id,
-            title,
-            Group::Docker,
-            state,
-            None,
-            vec![
-                format!(
-                    "Docker сообщает: {} всего, {} активных.",
-                    u.total_count, u.active
-                ),
-                format!("По оценке Docker доступно для очистки: {}.", u.reclaimable),
-                reason.into(),
+        let info = engine.request("GET", "/info")?;
+        let id = info["ID"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(bad)?;
+        engine.identity = crate::model::digest(format!("{socket}\0{id}").as_bytes());
+        Ok(engine)
+    }
+    fn request(&self, method: &str, path: &str) -> io::Result<Value> {
+        let url = format!("http://localhost{path}");
+        let raw = command(
+            "curl",
+            &[
+                "--disable",
+                "--noproxy",
+                "*",
+                "--silent",
+                "--fail",
+                "--max-time",
+                "24",
+                "--unix-socket",
+                &self.socket,
+                "--request",
+                method,
+                &url,
             ],
-        );
-        rows.push(if let Some(n) = bytes(&u.size) {
-            f.measured(n, false)
+            None,
+            26,
+            32 * 1024 * 1024,
+        )?
+        .output()?;
+        Ok(serde_json::from_slice(&raw)?)
+    }
+    fn usage(&self) -> io::Result<Value> {
+        self.request("GET", "/system/df?verbose=1")
+    }
+    fn buildx(&self, args: &[&str]) -> io::Result<Vec<u8>> {
+        let mut parts = vec!["--context", &self.context, "buildx"];
+        parts.extend(args);
+        command("docker", &parts, None, 28, 12 * 1024 * 1024)?.output()
+    }
+    fn builder(&self) -> io::Result<()> {
+        let raw = self.buildx(&["inspect", &self.context])?;
+        let info = std::str::from_utf8(&raw).map_err(io::Error::other)?;
+        let values = |key: &str| -> Vec<&str> {
+            info.lines()
+                .filter_map(|line| {
+                    let (k, v) = line.split_once(':')?;
+                    (k == key).then(|| v.trim())
+                })
+                .collect()
+        };
+        if values("Driver") == ["docker"]
+            && values("Endpoint") == [self.context.as_str()]
+            && values("Status") == ["running"]
+        {
+            Ok(())
         } else {
-            f
-        });
-    }
-    if rows.is_empty() {
-        return Err(io::Error::other("Docker вернул пустую сводку"));
-    }
-    let mut warning = None;
-    if detailed && let Some(socket) = endpoint.strip_prefix("unix://") {
-        match images(socket) {
-            Ok(extra) => rows.extend(extra),
-            Err(e) => warning = Some(format!("Детализация образов Docker недоступна ({e}).")),
+            Err(bad())
         }
     }
-    Ok((rows, warning))
+    fn cache(&self, id: Option<&str>) -> io::Result<Vec<Value>> {
+        let mut args = vec![
+            "du",
+            "--builder",
+            &self.context,
+            "--filter",
+            "type=regular",
+            "--format",
+            "json",
+        ];
+        let filter = id.map(|id| format!("id={id}"));
+        if let Some(f) = &filter {
+            args.extend(["--filter", f]);
+        }
+        let raw = self.buildx(&args)?;
+        serde_json::Deserializer::from_slice(&raw)
+            .into_iter()
+            .collect::<Result<_, _>>()
+            .map_err(io::Error::other)
+    }
+}
+pub fn inventory(detailed: bool) -> io::Result<(Vec<Finding>, Option<String>)> {
+    let (_, endpoint) = context()?;
+    if !detailed || endpoint.starts_with("npipe:") {
+        return Ok((
+            summary::read(&endpoint)?,
+            detailed.then(|| "Детализация доступна для локального Unix-сокета.".into()),
+        ));
+    }
+    let full = Engine::connect().and_then(|engine| {
+        let data = engine.usage()?;
+        Ok((engine, data))
+    });
+    let (engine, data) = match full {
+        Ok(result) => result,
+        Err(e) => {
+            return Ok((
+                summary::read(&endpoint)?,
+                Some(format!("Docker вернул только сводку ({e}).")),
+            ));
+        }
+    };
+    let (cache, warning) = match engine.builder().and_then(|()| engine.cache(None)) {
+        Ok(items) => (items, None),
+        Err(_) => (
+            vec![],
+            Some(
+                "Buildx не подтвердил локальный сборщик. Записи кэша доступны для просмотра."
+                    .into(),
+            ),
+        ),
+    };
+    Ok((
+        objects::inventory(&data, &cache, &engine.identity, detailed)?,
+        warning,
+    ))
 }
 
-fn images(socket: &str) -> io::Result<Vec<Finding>> {
-    let data = command(
-        "curl",
-        &[
-            "--disable",
-            "--silent",
-            "--fail",
-            "--max-time",
-            "12",
-            "--unix-socket",
-            socket,
-            "http://localhost/system/df?type=image&verbose=1",
-        ],
-        None,
-        14,
-        8 * 1024 * 1024,
-    )?
-    .output()?;
-    let report: serde_json::Value = serde_json::from_slice(&data)?;
-    let items = report
-        .pointer("/ImageUsage/Items")
-        .or_else(|| report.get("Images"))
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| io::Error::other("версия Engine не вернула объекты"))?;
-    Ok(items.iter().filter_map(image_candidate).collect())
-}
-
-fn image_candidate(v: &serde_json::Value) -> Option<Finding> {
-    let tags = v.get("RepoTags")?;
-    if v.get("Containers")?.as_i64()? != 0
-        || !(tags.is_null() || tags.as_array().is_some_and(Vec::is_empty))
+pub(crate) fn check_mounts(paths: &[&Path]) -> io::Result<()> {
+    // A stopped Compose service still retains its host data. For paths unrelated to Docker
+    // installations the absence of a client is normal.
+    if !std::env::home_dir().is_some_and(|h| h.join(".docker").is_dir())
+        && !Path::new("/var/run/docker.sock").exists()
     {
-        return None;
+        return Ok(());
     }
-    let created = v.get("Created")?.as_u64()?;
-    if created == 0 || crate::model::now().saturating_sub(created) < 7 * 86400 {
-        return None;
+    let engine = Engine::connect()?;
+    let list = engine.request("GET", "/containers/json?all=1")?;
+    for c in list.as_array().ok_or_else(bad)? {
+        for mount in c["Mounts"].as_array().ok_or_else(bad)? {
+            if mount["Type"] == "bind" {
+                let source = objects::host_path(mount["Source"].as_str().ok_or_else(bad)?);
+                if paths
+                    .iter()
+                    .any(|p| source.starts_with(p) || p.starts_with(source))
+                {
+                    return Err(io::Error::other(
+                        "папку использует привязка контейнера Docker",
+                    ));
+                }
+            }
+        }
     }
-    let id = v.get("Id")?.as_str()?.strip_prefix("sha256:")?;
-    if id.len() != 64 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let f=Finding::new("docker-image",&format!("Образ без тега · {}",&id[..12]),Group::Docker,Verdict::Review,None,
-        vec![format!("sha256:{id}"),"Docker сообщает о нуле контейнеров, включая остановленные. Теги отсутствуют. Образ создан более недели назад.".into(),"Размер включает только слои, уникальные для этого образа по данным Engine. Локальная сборка может быть единственной копией.".into()]).instance(id);
-    let shared = v.get("SharedSize").and_then(|n| n.as_u64());
-    let unique = v
-        .get("Size")
-        .and_then(|n| n.as_u64())
-        .zip(shared)
-        .and_then(|(n, s)| n.checked_sub(s));
-    Some(if let Some(n) = unique {
-        f.measured(n, false)
-    } else {
-        f
-    })
+    Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    #[test]
-    fn manual_image_review_requires_positive_evidence() {
-        let image = json!({"Id":format!("sha256:{}","a".repeat(64)),"Containers":0,"RepoTags":[],"Size":900,"SharedSize":800,"Created":1});
-        let finding = serde_json::to_value(image_candidate(&image).unwrap()).unwrap();
-        assert_eq!(finding["bytes"], 100);
-        assert!(finding["cleanup"].is_null());
-        for (key, val) in [
-            ("Containers", json!(1)),
-            ("Containers", json!(-1)),
-            ("RepoTags", json!(["fixture:v1"])),
-            ("Created", json!(crate::model::now())),
-        ] {
-            let mut x = image.clone();
-            x[key] = val;
-            assert!(image_candidate(&x).is_none());
+pub fn remove(ticket: &Ticket) -> io::Result<()> {
+    let engine = Engine::connect()?;
+    let data = engine.usage()?;
+    match &ticket.object {
+        Object::DockerImage { daemon, id }
+            if daemon == &engine.identity && objects::image_id(id) =>
+        {
+            let items = objects::items(&data, "ImageUsage", "Images")?;
+            let row = items.iter().find(|x| x["Id"] == *id).ok_or_else(bad)?;
+            let containers = objects::items(&data, "ContainerUsage", "Containers")?;
+            if containers.iter().any(|c| c["ImageID"] == *id)
+                || objects::image_ticket(row, daemon).as_ref() != Some(ticket)
+            {
+                return Err(bad());
+            }
+            engine.request("DELETE", &format!("/images/{id}?force=false&noprune=true"))?;
         }
-        let mut unknown = image;
-        unknown["SharedSize"] = json!(-1);
-        assert!(
-            serde_json::to_value(image_candidate(&unknown).unwrap()).unwrap()["bytes"].is_null()
-        );
+        Object::DockerCache { daemon, id }
+            if daemon == &engine.identity && objects::cache_id(id) =>
+        {
+            engine.builder()?;
+            let live = engine.cache(Some(id))?;
+            let row = objects::items(&data, "BuildCacheUsage", "BuildCache")?
+                .iter()
+                .find(|x| x["ID"] == *id)
+                .ok_or_else(bad)?;
+            if live.len() != 1
+                || objects::cache_ticket(row, &live[0], daemon).as_ref() != Some(ticket)
+            {
+                return Err(bad());
+            }
+            let filter = format!("id={id}");
+            engine.buildx(&[
+                "prune",
+                "--builder",
+                &engine.context,
+                "--filter",
+                &filter,
+                "--filter",
+                "type=regular",
+                "--force",
+            ])?;
+            if !engine.cache(Some(id))?.is_empty() {
+                return Err(io::Error::other(
+                    "BuildKit сохранил запись. Обновите проверку.",
+                ));
+            }
+        }
+        _ => return Err(bad()),
     }
+    Ok(())
 }

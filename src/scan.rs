@@ -54,6 +54,7 @@ const SKIP: &[&str] = &[
 fn discover(
     roots: &[PathBuf],
     catalog: &Catalog,
+    manifests: &mut Vec<PathBuf>,
     hits: &mut Vec<Finding>,
     warnings: &mut Vec<String>,
 ) -> Vec<PathBuf> {
@@ -114,6 +115,20 @@ fn discover(
             .any(|n| names.contains(*n))
         {
             hits.push(Finding::new("worktree-folder","Папка среди рабочих копий",crate::model::Group::Worktrees,crate::model::Verdict::Protected,Some(&dir),vec!["Есть файлы проекта, но нет указателя .git. Здесь могут быть единственные исходники.".into()]));
+        }
+        if [
+            "package.json",
+            "Cargo.toml",
+            "pyproject.toml",
+            "go.mod",
+            "Package.swift",
+            "compose.yaml",
+            "docker-compose.yml",
+        ]
+        .iter()
+        .any(|name| names.contains(*name))
+        {
+            manifests.push(dir.clone());
         }
         catalog.project(&dir, &names, hits);
         if depth == 8 {
@@ -219,7 +234,8 @@ pub fn run(
         warnings
             .push("Выберите папку проектов для поиска рабочих копий и результатов сборки.".into());
     }
-    let rows = thread::scope(|scope| {
+    let mut index = crate::projects::Index::default();
+    let mut rows = thread::scope(|scope| {
         let daemon =
             (include_docker && !workspace_only).then(|| scope.spawn(|| docker::inventory(!quick)));
         let mut hits = if workspace_only {
@@ -228,14 +244,17 @@ pub fn run(
             catalog.home(home)
         };
         if !quick {
-            let repos = discover(&roots, &catalog, &mut hits, &mut warnings);
+            let mut manifests = Vec::new();
+            let repos = discover(&roots, &catalog, &mut manifests, &mut hits, &mut warnings);
             let activity = Activity::observe().ok();
             hits.extend(worktrees::inspect(
+                &mut index,
                 &repos,
                 &roots,
                 activity.as_ref(),
                 &mut warnings,
             ));
+            index.add_manifests(&manifests);
         }
         let mut rows = measure_all(hits, &roots, home);
         if let Some(task) = daemon {
@@ -249,10 +268,18 @@ pub fn run(
         }
         rows
     });
+    index.connect(&mut rows, &roots);
+    if !quick
+        && !workspace_only
+        && let Err(e) = index.sessions(home, &roots, &mut rows)
+    {
+        warnings.push(format!("Индекс сессий Codex: {e}"));
+    }
     Ok(Report::finish(
         catalog.revision(),
         quick,
         roots,
+        index.finish(),
         rows,
         warnings,
     ))

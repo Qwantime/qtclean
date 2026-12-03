@@ -1,152 +1,345 @@
 import AppKit
 import SwiftUI
-import WidgetKit
 import UniformTypeIdentifiers
+import WidgetKit
 
 @MainActor
 final class Store: ObservableObject {
-    @Published var report: Report?
-    @Published var notes: [String: String] = [:]
-    @Published var receipt: Outcome?
-    @Published var plan: Plan?
-    @Published var busy: String?
-    @Published var message: String?
-    @Published var issue: String?
-    @Published var roots: [String]
-    @Published var rules: String?
-    @Published var days = 7
-    @Published var quick = false
-    private var task: Task<Void, Never>?
-    private var cancellable = false
-    var canCancel: Bool { busy != nil && cancellable }
-    private let folder: URL
-    private let preferences: UserDefaults
+  @Published var report: Report? { didSet { index = InventoryIndex(report) } }
+  private(set) var index = InventoryIndex(nil)
+  @Published var notes: [String: String] = [:]
+  @Published var history: [CleanupRecord] = []
+  @Published var receipt: Outcome?
+  @Published var listing: CacheListing?
+  @Published var picks: [String: Pick] = [:]
+  @Published var reviewing = false
+  @Published var finished: Set<String> = []
+  @Published var progress: (done: Int, total: Int, name: String)?
+  @Published var stopping = false
+  @Published var suggestions: [String: Annotations.Note] = [:]
+  @Published var historical: Set<String> = []
+  @Published var proposals: Annotations?
+  @Published var pendingCount = 0
+  @Published var busy: String?
+  @Published var message: String?
+  @Published var issue: String?
+  @Published var roots: [String]
+  @Published var rules: String?
+  @Published var days = 3
+  @Published var quick = false
+  private var task: Task<Void, Never>?
+  private var cancellable = false
+  var canCancel: Bool { busy != nil && cancellable }
+  private let run: ([String]) async throws -> Data
+  private let folder: URL
+  private let preferences: UserDefaults
 
-    init(load: Bool = true, defaults: UserDefaults = .standard) {
-        preferences = defaults
-        folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("QtClean", isDirectory: true)
-        roots = load ? defaults.stringArray(forKey: "roots") ?? [] : []
-        rules = load ? defaults.string(forKey: "rules") : nil
-        if load, let data = try? Data(contentsOf: folder.appendingPathComponent("last-move.json")) {
-            receipt = try? JSONDecoder.wire.decode(Outcome.self, from: data)
+  init(
+    load: Bool = true, defaults: UserDefaults = .standard, storage: URL? = nil,
+    runner: @escaping ([String]) async throws -> Data = Engine.run
+  ) {
+    run = runner
+    preferences = defaults
+    folder =
+      storage
+      ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("QtClean", isDirectory: true)
+    roots = load ? defaults.stringArray(forKey: "roots") ?? [] : []
+    rules = load ? defaults.string(forKey: "rules") : nil
+    if load, let data = try? Data(contentsOf: folder.appendingPathComponent("last-cleanup.json")) {
+      history = (try? JSONDecoder.wire.decode([CleanupRecord].self, from: data)) ?? []
+    }
+    if load, let data = try? Data(contentsOf: folder.appendingPathComponent("last-move.json")) {
+      receipt = try? JSONDecoder.wire.decode(Outcome.self, from: data)
+    }
+    if load, let data = try? Data(contentsOf: folder.appendingPathComponent("last.json")),
+      let last = try? Report.parse(data)
+    {
+      restore(last)
+      loadNotes(for: last)
+      checkInbox()
+    }
+  }
+
+  private func restore(_ snapshot: Report) { report = snapshot }
+
+  func operation(
+    _ label: String, mayCancel: Bool = true, _ body: @escaping @MainActor () async throws -> Void
+  ) {
+    guard busy == nil else { return }
+    busy = label
+    issue = nil
+    cancellable = mayCancel
+    task = Task {
+      defer {
+        busy = nil
+        task = nil
+        cancellable = false
+      }
+      do { try await body() } catch { if !Task.isCancelled { issue = error.localizedDescription } }
+    }
+  }
+
+  func cancel() { if canCancel { task?.cancel() } }
+  func scan() {
+    message = nil
+    operation("Идёт проверка") { try await self.refresh() }
+  }
+
+  func refresh() async throws {
+    var args = ["scan"]
+    if quick { args.append("--quick") }
+    for root in roots { args += ["--root", root] }
+    if let rules { args += ["--rules", rules] }
+    let data = try await self.run(args)
+    let updated = try Report.parse(data)
+    try persist(data, name: "last.json")
+    report = updated
+    listing = nil
+    finished = []
+    picks = [:]
+    loadNotes(for: updated)
+    checkInbox()
+    await updateWidget()
+  }
+  func updateWidget() async {
+    guard let summary = report?.summary else { return }
+    do {
+      if ScanSummary.isConfigured {
+        try await Task.detached(priority: .utility) { try summary.save() }.value
+      }
+      WidgetCenter.shared.reloadTimelines(ofKind: "QtCleanSummary")
+    } catch { issue = "Отчёт готов. Общие настройки виджета недоступны." }
+  }
+
+  func preview(_ item: Finding) {
+    guard let path = item.path, let kind = item.cleanup else { return }
+    let age = days
+    operation("Проверяем объекты") {
+      let bytes = try await self.run([
+        "choices", "--kind", kind, "--path", path, "--days", String(age),
+      ])
+      let entries = try JSONDecoder.wire.decode([CacheChoice].self, from: bytes)
+      self.listing = CacheListing(item: item, days: age, entries: entries)
+    }
+  }
+  func toggle(_ pick: Pick) {
+    guard busy == nil, !finished.contains(pick.id) else { return }
+    if picks.removeValue(forKey: pick.id) == nil { picks[pick.id] = pick }
+  }
+  var selected: [Pick] {
+    picks.values.sorted { $0.detail.localizedStandardCompare($1.detail) == .orderedAscending }
+  }
+  var selectedSize: String {
+    let known = picks.values.compactMap(\.bytes)
+    return Finding.format(known.reduce(0, +)) + (known.count < picks.count ? " +" : "")
+  }
+  func applySelection() {
+    let batch = selected
+    guard reviewing, !batch.isEmpty, busy == nil else { return }
+    reviewing = false
+    stopping = false
+    message = nil
+    operation("Очистка", mayCancel: false) {
+      var transfers: [Outcome.Transfer] = []
+      var completed = 0
+      var records: [CleanupRecord] = []
+      defer {
+        self.progress = nil
+        self.stopping = false
+      }
+      for item in batch {
+        if self.stopping { break }
+        self.progress = (completed, batch.count, item.name)
+        switch item.source {
+        case .file(let kind, let root, let days, let choice):
+          let data = try await self.run([
+            "recycle", "--kind", kind, "--path", root, "--days", String(days), "--item",
+            choice.path, "--confirm", choice.token,
+          ])
+          let outcome = try JSONDecoder.wire.decode(Outcome.self, from: data)
+          guard outcome.moved.count == 1, outcome.moved[0].source == choice.path else {
+            throw AppError(outcome.stopped ?? "Объект остался на месте.")
+          }
+          transfers += outcome.moved
+        case .object(let ticket):
+          let encoded = String(decoding: try JSONEncoder.wire.encode(ticket), as: UTF8.self)
+          _ = try await self.run(["remove-object", "--ticket", encoded])
         }
-        if load, let data = try? Data(contentsOf: folder.appendingPathComponent("last.json")),
-           let last = try? Report.parse(data) {
-            report = last
-            if let data = try? Data(contentsOf: folder.appendingPathComponent("notes.json")),
-               let saved = try? Annotations.validate(data, for: last) { setNotes(saved) }
+        self.picks.removeValue(forKey: item.id)
+        self.finished.insert(item.id)
+        completed += 1
+        records.append(
+          CleanupRecord(id: item.id, name: item.name, detail: item.detail, effect: item.effect))
+        self.history = records
+        try self.persist(try JSONEncoder.wire.encode(records), name: "last-cleanup.json")
+        self.progress = (completed, batch.count, item.name)
+        self.message = "Обработано \(completed) из \(batch.count)."
+        if !transfers.isEmpty {
+          let receipt = Outcome(moved: transfers, stopped: nil)
+          self.receipt = receipt
+          try self.persist(try JSONEncoder.wire.encode(receipt), name: "last-move.json")
         }
+      }
+      if self.stopping {
+        self.message =
+          "Остановлено после \(completed) из \(batch.count). Остальные объекты остались в выборе."
+      } else {
+        self.progress = (completed, batch.count, "Обновляем находки")
+        try await self.refresh()
+      }
     }
+  }
+  func scope() {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = false
+    panel.canChooseDirectories = true
+    panel.allowsMultipleSelection = true
+    panel.prompt = "Выбрать"
+    if panel.runModal() == .OK {
+      roots = panel.urls.map(\.path)
+      preferences.set(roots, forKey: "roots")
+    }
+  }
+  func defaultScope() {
+    roots = []
+    preferences.removeObject(forKey: "roots")
+  }
+  func catalog() {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.json]
+    if panel.runModal() == .OK {
+      rules = panel.url?.path
+      preferences.set(rules, forKey: "rules")
+    }
+  }
+  func defaultCatalog() {
+    rules = nil
+    preferences.removeObject(forKey: "rules")
+  }
 
-    func operation(_ label: String, mayCancel: Bool = true, _ body: @escaping @MainActor () async throws -> Void) {
-        guard busy == nil else { return }
-        busy = label
-        issue = nil
-        cancellable = mayCancel
-        task = Task {
-            defer { busy = nil; task = nil; cancellable = false }
-            do { try await body() }
-            catch { if !Task.isCancelled { issue = error.localizedDescription } }
-        }
+  func exportBrief(includeBranches: Bool) {
+    guard let report else { return }
+    let panel = NSSavePanel()
+    panel.allowedContentTypes = [.json]
+    panel.nameFieldStringValue = "qtclean-review.json"
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    do {
+      try JSONEncoder.wire.encode(AgentBrief(report, includeBranches: includeBranches)).write(
+        to: url, options: .atomic)
+    } catch { issue = error.localizedDescription }
+  }
+  func importNotes() {
+    guard let report else { return }
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.json]
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    do {
+      let handle = try FileHandle(forReadingFrom: url)
+      defer { try? handle.close() }
+      let data = try handle.read(upToCount: 1024 * 1024 + 1) ?? Data()
+      let parsed = try Annotations.validate(data, for: report)
+      proposals = parsed
+    } catch { issue = error.localizedDescription }
+  }
+  private var notesURL: URL { folder.appendingPathComponent("notes.json") }
+  private func loadNotes(for report: Report) {
+    notes = [:]
+    historical = []
+    suggestions = [:]
+    guard let data = try? Data(contentsOf: notesURL),
+      let saved = try? JSONDecoder.wire.decode(Annotations.self, from: data)
+    else { return }
+    if saved.scanId == report.scanId, let current = try? Annotations.validate(data, for: report) {
+      setNotes(current)
+      return
     }
-
-    func cancel() { if canCancel { task?.cancel() } }
-    func scan() {
-        message = nil
-        operation("Идёт проверка") { try await self.refresh() }
+    for n in saved.notes where index.items[n.id] != nil {
+      notes[n.id] = n.text
+      historical.insert(n.id)
     }
-
-    func refresh() async throws {
-        var args = ["scan"]
-        if quick { args.append("--quick") }
-        for root in roots { args += ["--root", root] }
-        if let rules { args += ["--rules", rules] }
-        let data = try await Engine.run(args)
-        let updated = try Report.parse(data)
-        report = updated
-        plan = nil
-        notes = [:]
-        try persist(data, name: "last.json")
-        await updateWidget()
+  }
+  private func incoming() -> [Annotations.Note] {
+    guard let report else { return [] }
+    let url = folder.appendingPathComponent("Proposals")
+    let files =
+      (try? FileManager.default.contentsOfDirectory(
+        at: url, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+    let sorted = files.sorted { a, b in
+      let key = Set([URLResourceKey.contentModificationDateKey])
+      return ((try? a.resourceValues(forKeys: key).contentModificationDate) ?? .distantPast)
+        < ((try? b.resourceValues(forKeys: key).contentModificationDate) ?? .distantPast)
     }
-    func updateWidget() async {
-        guard let summary = report?.summary else { return }
-        do {
-            if ScanSummary.isConfigured {
-                try await Task.detached(priority: .utility) { try summary.save() }.value
-            }
-            WidgetCenter.shared.reloadTimelines(ofKind: "QtCleanSummary")
-        } catch { issue = "Отчёт готов. Общие настройки виджета недоступны." }
+    var merged: [String: Annotations.Note] = [:]
+    for file in sorted where file.pathExtension == "json" {
+      if let data = try? Data(contentsOf: file),
+        let result = try? Annotations.validate(data, for: report)
+      {
+        for n in result.notes { merged[n.id] = n }
+      }
     }
-
-    func preview(_ f: Finding) {
-        guard let path = f.path, let kind = f.cleanup else { return }
-        operation("Готовится план") {
-            let bytes = try await Engine.run(["plan","--kind",kind,"--path",path,"--days",String(self.days)])
-            self.plan = try JSONDecoder.wire.decode(Plan.self, from: bytes)
-        }
+    return merged.values.filter { n in
+      guard let saved = suggestions[n.id] else { return true }
+      return saved.text != n.text || n.projectId != saved.projectId
+        || n.sessionId != saved.sessionId
+    }.sorted { $0.id < $1.id }
+  }
+  func checkInbox() { pendingCount = incoming().count }
+  func staged() {
+    guard let report else { return }
+    let list = incoming()
+    pendingCount = list.count
+    if list.isEmpty {
+      message = "Для этой проверки пока нет новых предложений MCP."
+    } else {
+      proposals = Annotations(schema: 1, scanId: report.scanId, notes: list)
     }
-
-    func apply(_ selected: Plan) {
-        guard plan?.token == selected.token else { return }
-        plan = nil
-        operation("Перемещение в Корзину", mayCancel: false) {
-            let data = try await Engine.run(["apply","--kind",selected.kind,"--path",selected.root,"--days",String(selected.days),"--confirm",selected.token])
-            let result = try JSONDecoder.wire.decode(Outcome.self, from: data)
-            if !result.moved.isEmpty {
-                self.receipt = result
-                try self.persist(try JSONEncoder.wire.encode(result), name: "last-move.json")
-            }
-            self.message = "Перемещено в Корзину: \(result.moved.count)." + (result.stopped.map { " Остановлено: \($0)" } ?? "")
-            try await self.refresh()
-        }
+  }
+  func accept(_ value: Annotations) {
+    guard value.scanId == report?.scanId else { return }
+    do {
+      if let before = try? Data(contentsOf: notesURL),
+        let old = try? JSONDecoder.wire.decode(Annotations.self, from: before),
+        old.scanId != value.scanId,
+        old.scanId.count == 64 && old.scanId.allSatisfy({ $0.isHexDigit })
+      {
+        try persist(before, name: "notes-" + old.scanId + ".json")
+      }
+      var merged = suggestions
+      for n in value.notes { merged[n.id] = n }
+      let result = Annotations(schema: 1, scanId: value.scanId, notes: Array(merged.values))
+      try persist(try JSONEncoder.wire.encode(result), name: "notes.json")
+      setNotes(result)
+      checkInbox()
+      proposals = nil
+      message = "Принято пометок · \(value.notes.count)"
+    } catch { issue = error.localizedDescription }
+  }
+  func copyMCP(paths: Bool) {
+    guard let url = Bundle.main.url(forAuxiliaryExecutable: "qtclean-engine") else { return }
+    let config: [String: Any] = [
+      "mcpServers": [
+        "qtclean": ["command": url.path, "args": paths ? ["mcp", "--local-paths"] : ["mcp"]]
+      ]
+    ]
+    if let data = try? JSONSerialization.data(
+      withJSONObject: config, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    {
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(String(decoding: data, as: UTF8.self), forType: .string)
+      message = "Настройка MCP скопирована."
     }
-
-    func scope() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Выбрать"
-        if panel.runModal() == .OK { roots = panel.urls.map(\.path); preferences.set(roots, forKey: "roots") }
-    }
-    func defaultScope() { roots = []; preferences.removeObject(forKey: "roots") }
-    func catalog() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.json]
-        if panel.runModal() == .OK { rules = panel.url?.path; preferences.set(rules, forKey: "rules") }
-    }
-    func defaultCatalog() { rules = nil; preferences.removeObject(forKey: "rules") }
-
-    func exportBrief(includeBranches: Bool) {
-        guard let report else { return }
-        let panel = NSSavePanel()
-        panel.allowedContentTypes = [.json]
-        panel.nameFieldStringValue = "qtclean-review.json"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try JSONEncoder.wire.encode(AgentBrief(report, includeBranches: includeBranches)).write(to: url, options: .atomic) }
-        catch { issue = error.localizedDescription }
-    }
-    func importNotes() {
-        guard let report else { return }
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.json]
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let handle = try FileHandle(forReadingFrom: url)
-            defer { try? handle.close() }
-            let data = try handle.read(upToCount: 1024 * 1024 + 1) ?? Data()
-            let parsed = try Annotations.validate(data, for: report)
-            try persist(try JSONEncoder.wire.encode(parsed), name: "notes.json")
-            setNotes(parsed)
-            message = "Загружено пометок: \(parsed.notes.count)."
-        } catch { issue = error.localizedDescription }
-    }
-    private func setNotes(_ value: Annotations) { notes = Dictionary(uniqueKeysWithValues: value.notes.map { ($0.id, $0.text) }) }
-    private func persist(_ data: Data, name: String) throws {
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let url = folder.appendingPathComponent(name)
-        try data.write(to: url, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-    }
+  }
+  private func setNotes(_ value: Annotations) {
+    historical = []
+    suggestions = Dictionary(uniqueKeysWithValues: value.notes.map { ($0.id, $0) })
+    notes = suggestions.mapValues(\.text)
+  }
+  private func persist(_ data: Data, name: String) throws {
+    try FileManager.default.createDirectory(
+      at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    let url = folder.appendingPathComponent(name)
+    try data.write(to: url, options: .atomic)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+  }
 }

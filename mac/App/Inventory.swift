@@ -1,220 +1,644 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 
+enum Destination: Hashable {
+  case project(String)
+  case docker, shared, all
+}
+private enum ProjectTab: String, CaseIterable {
+  case cleanup = "Очистка"
+  case links = "Все связи"
+  case sessions = "Сессии"
+}
+enum Surface {
+  static let teal = Color(nsColor: .systemTeal)
+  static let panel = Color(nsColor: .controlBackgroundColor)
+  static let line = Color.primary.opacity(0.10)
+  static func tone(_ group: Category) -> Color {
+    switch group {
+    case .build: .orange
+    case .docker: .blue
+    case .worktrees: .purple
+    case .packages: .teal
+    case .agents: .indigo
+    case .workspace: .secondary
+    }
+  }
+}
 struct Inventory: View {
-    @ObservedObject var store: Store
-    @State private var category: Category?
-    @State private var selection: String?
-    @State private var filter: Filter = .all
-    private enum Filter: String, CaseIterable {
-        case all = "Все", review = "На разбор", plan = "С планом", keep = "Сохранять"
-        func matches(_ f: Finding) -> Bool {
-            switch self { case .all: true; case .review: f.verdict == .review; case .plan: f.cleanup != nil; case .keep: f.verdict == .protected }
-        }
-    }
-    @State private var query = ""
-    @State private var warnings = false
-    @State private var narrowDetails = false
-    private var rows: [Finding] {
-        (store.report?.findings ?? []).filter { row in
-            filter.matches(row) && (category == nil || row.group == category) &&
-                (query.isEmpty || row.title.localizedCaseInsensitiveContains(query) ||
-                 row.path?.localizedCaseInsensitiveContains(query) == true ||
-                 store.notes[row.id]?.localizedCaseInsensitiveContains(query) == true)
-        }
-    }
-    private var selected: Finding? { rows.first { $0.id == selection } ?? rows.first }
+  @ObservedObject var store: Store
+  @State private var route: Destination?
+  @State private var tab: ProjectTab = .cleanup
+  @State private var selection: String?
+  @State private var session: String?
+  @State private var dockerKind: String?
+  @State private var facet: Category?
+  @State private var candidatesOnly = false
+  @State private var query = ""
+  @State private var projectQuery = ""
+  @State private var details = false
+  @State private var showWarnings = false
+  @State private var showHistory = false
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    var body: some View {
-        GeometryReader { geometry in
-            let wide = geometry.size.width >= 860
-            HStack(spacing: 0) {
-                sidebar.frame(width: wide ? 158 : 132)
-                Divider()
-                VStack(spacing: 0) {
-                    controls
-                    Divider()
-                    if store.report == nil {
-                        Spacer()
-                        ContentUnavailableView {
-                            Label("Что осталось после разработки?", systemImage: "externaldrive.badge.magnifyingglass")
-                        } description: {
-                            Text("Проверьте кэши, сборки и рабочие копии на этом Mac.")
-                        } actions: {
-                            Button("Проверить Mac") { store.scan() }.buttonStyle(.borderedProminent).disabled(store.busy != nil)
-                        }
-                        Spacer()
-                    } else if rows.isEmpty {
-                        ContentUnavailableView("Совпадений нет", systemImage: "magnifyingglass",
-                                               description: Text("Измените поиск, категорию или область проверки."))
-                            .frame(maxHeight: .infinity)
-                    } else {
-                        List(selection: $selection) {
-                            ForEach(rows) { f in
-                                FindingRow(f: f, note: store.notes[f.id] != nil).tag(f.id)
-                                    .contextMenu {
-                                        Button("Сведения") { selection = f.id; if !wide { narrowDetails = true } }
-                                        if let path = f.path { Button("Показать в Finder") { reveal(path) } }
-                                    }
-                            }
-                        }
-                        .listStyle(.inset)
-                        if !wide, selected != nil {
-                            Button("Сведения о находке") { narrowDetails = true }.padding(8)
-                        }
-                    }
-                    if let message = store.message {
-                        Divider()
-                        Text(message).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(10)
-                    }
-                    footer
-                }
-                if wide, let selected {
-                    Divider()
-                    Inspector(store: store, item: selected).frame(width: min(332, geometry.size.width * 0.30))
-                }
-            }
-            .onChange(of: rows.map(\.id), initial: true) { _, ids in
-                if !ids.contains(selection ?? "") { selection = ids.first }
-            }
-        }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .frame(minWidth: 650, minHeight: 430)
-        .sheet(item: $store.plan) { PlanSheet(store: store, plan: $0) }
-        .sheet(isPresented: $narrowDetails) {
-            VStack(alignment: .trailing, spacing: 0) {
-                Button("Готово") { narrowDetails = false }.keyboardShortcut(.cancelAction).padding()
-                if let selected { Inspector(store: store, item: selected) }
-            }.frame(width: 370, height: 510)
-        }
-        .alert("QtClean", isPresented: Binding(get: { store.issue != nil }, set: { if !$0 {store.issue = nil} })) {
-            Button("Закрыть") { store.issue = nil }
-        } message: { Text(store.issue ?? "") }
+  init(store: Store, destination: Destination? = nil, finding: String? = nil) {
+    self.store = store
+    _route = State(initialValue: destination)
+    _selection = State(initialValue: finding)
+  }
+  private var projects: [Project] { store.index.projects }
+  private var destination: Destination { route ?? projects.first.map { .project($0.id) } ?? .all }
+  private var project: Project? {
+    if case .project(let id) = destination { return projects.first { $0.id == id } }
+    return nil
+  }
+  private var thread: Project.Session? { project?.sessions.first { $0.id == session } }
+  private var dockerSummary: [Finding] {
+    let order = ["docker-volumes", "docker-images", "docker-build", "docker-containers"]
+    return order.compactMap { rule in store.report?.findings.first { $0.rule == rule } }
+  }
+  private var selected: Finding? { selection.flatMap { store.index.items[$0] } }
+  private var associations: Set<String> {
+    guard let project else { return [] }
+    return store.index.ids(in: project).union(
+      store.suggestions.values.filter { $0.projectId == project.id }.map(\.id))
+  }
+  private var rows: [Finding] {
+    let report = store.report?.findings ?? []
+    let base: [Finding]
+    switch destination {
+    case .project:
+      let ids: Set<String>
+      if tab == .sessions {
+        guard let thread else { return [] }
+        ids = Set(thread.related).union(
+          store.suggestions.values.filter { $0.sessionId == thread.id }.map(\.id))
+      } else {
+        ids = associations
+      }
+      base = ids.compactMap { store.index.items[$0] }.filter { tab != .cleanup || $0.isCandidate }
+    case .docker:
+      guard let kind = dockerKind, let group = dockerSummary.first(where: { $0.rule == kind })
+      else { return [] }
+      base = (group.related ?? []).compactMap { store.index.items[$0] }
+    case .shared:
+      base = report.filter { store.index.owners[$0.id] == nil && $0.group != .docker }
+    case .all: base = report
     }
-
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Image(systemName: "externaldrive").foregroundStyle(.teal).font(.title2)
-                Text("QtClean").font(.title3.weight(.semibold))
-            }.padding(.bottom, 22).padding(.leading, 6)
-            nav(nil, text: "Все находки", icon: "tray.full")
-            Divider().padding(.vertical, 8)
-            ForEach(Category.allCases) { nav($0, text: $0.label, icon: $0.icon) }
-            Spacer()
-            Menu {
-                Button("Выбрать папки проектов…") { store.scope() }
-                if !store.roots.isEmpty { Button("Стандартные папки") { store.defaultScope() } }
-                Divider()
-                if let receipt = store.receipt, receipt.moved.contains(where: { $0.trash != nil }) {
-                    Button("Последнее перемещение в Корзину") {
-                        NSWorkspace.shared.activateFileViewerSelecting(receipt.moved.compactMap { $0.trash.map { URL(fileURLWithPath: $0) } })
-                    }
-                    Divider()
-                }
-                Button("Добавить каталог правил…") { store.catalog() }
-                if store.rules != nil { Button("Встроенные правила") { store.defaultCatalog() } }
-            } label: { Label("Параметры", systemImage: "slider.horizontal.3") }
-            .menuStyle(.borderlessButton).font(.callout).disabled(store.busy != nil)
-            .help((store.roots.isEmpty ? "~/Work и рабочие копии агентов" : store.roots.joined(separator: "\n")) + "\n" + (store.rules ?? "Встроенные правила"))
-        }
-        .padding(.horizontal, 10).padding(.vertical, 20)
-        .background(Color(nsColor: .controlBackgroundColor))
+    return base.filter { item in
+      (facet == nil || item.group == facet) && (!candidatesOnly || item.canChoose)
+        && (query.isEmpty
+          || [
+            item.title, item.shortPath ?? "", store.notes[item.id] ?? "",
+            item.action?.object.id ?? "",
+          ].contains { $0.localizedCaseInsensitiveContains(query) })
+    }.sorted { a, b in
+      if tab == .cleanup && destination != .docker && a.canChoose != b.canChoose {
+        return a.canChoose
+      }
+      if a.bytes != b.bytes { return (a.bytes ?? -1) > (b.bytes ?? -1) }
+      return a.id < b.id
     }
-    private func nav(_ value: Category?, text: String, icon: String) -> some View {
-        Button { category = value } label: {
-            HStack(spacing: 8) {
-                Image(systemName: icon).frame(width: 18)
-                Text(text).lineLimit(1)
-                Spacer()
-            }.padding(.vertical, 7).padding(.horizontal, 6).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).foregroundStyle(category == value ? Color.accentColor : Color.primary)
-        .background(category == value ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
-        .accessibilityAddTraits(category == value ? .isSelected : [])
-    }
-    private var controls: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(category?.label ?? "Все находки").font(.title2.weight(.semibold))
-                Spacer()
-                if store.busy != nil {
-                    ProgressView().controlSize(.small)
-                    if store.canCancel { Button { store.cancel() } label: { Image(systemName:"xmark.circle") }.help("Отменить проверку") }
-                } else {
-                    Menu {
-                        Button("Полная проверка") { store.quick = false; store.scan() }
-                        Button("Только хранилища и Docker") { store.quick = true; store.scan() }
-                    } label: { Label("Проверить", systemImage: "arrow.clockwise") }
-                    .menuStyle(.button).fixedSize()
-                }
+  }
+  var body: some View {
+    GeometryReader { geo in
+      let wide = geo.size.width >= 1020
+      HStack(spacing: 0) {
+        sidebar.frame(width: wide ? 204 : 173)
+        Divider()
+        VStack(spacing: 0) {
+          topbar
+          Divider()
+          if store.report == nil {
+            ContentUnavailableView {
+              Label("Проверить папки проектов", systemImage: "folder.badge.magnifyingglass")
+            } description: {
+              Text("QtClean найдёт сборки, рабочие копии и связанные объекты Docker.")
+            } actions: {
+              Button("Начать проверку") { store.scan() }.disabled(store.busy != nil)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+          } else {
+            header
+            if destination == .docker && dockerKind == nil {
+              DockerOverview(store: store, dockerSummary: dockerSummary) { kind, id in
+                dockerKind = kind
+                selection = id
+                candidatesOnly = false
+                query = ""
+                if !wide && id != nil { details = true }
+              }
+            } else if tab == .sessions && project != nil && session == nil {
+              sessions
+            } else {
+              resourceList(wide: wide)
+            }
+          }
+          tray
+        }.frame(maxWidth: .infinity)
+        if wide, let item = selected {
+          Divider()
+          Inspector(
+            store: store, item: item, open: { goTo($0, detail: false) },
+            project: { navigate(.project($0)) }, close: { selection = nil }
+          )
+          .frame(width: min(302, geo.size.width * 0.255))
+        }
+      }
+      .sheet(isPresented: $details) {
+        if let item = selected {
+          Inspector(
+            store: store, item: item, open: { goTo($0, detail: true) },
+            project: {
+              details = false
+              navigate(.project($0))
+            }, close: { details = false }, closeBeforePreview: true
+          ).frame(width: 410, height: 540)
+        }
+      }
+      .onChange(of: wide) { _, full in if full { details = false } }
+    }
+    .frame(minWidth: 730, minHeight: 490)
+    .background(Color(nsColor: .windowBackgroundColor))
+    .onChange(of: store.report?.scanId) { _, _ in
+      if case .project(let id) = route, !projects.contains(where: { $0.id == id }) { route = nil }
+      if let selection, store.index.items[selection] == nil { self.selection = nil }
+    }
+    .sheet(isPresented: $showHistory) {
+      VStack(alignment: .leading, spacing: 12) {
+        Text("Последняя очистка").font(.title2.weight(.semibold))
+        List(store.history, id: \.id) { row in
+          VStack(alignment: .leading, spacing: 4) {
+            Text(row.name).font(.headline)
+            Text(row.detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            Text(row.effect).font(.caption)
+          }
+        }
+        HStack {
+          Spacer()
+          Button("Закрыть") { showHistory = false }
+        }
+      }.padding(18).frame(width: 515, height: 360)
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
+    { _ in store.checkInbox() }
+    .sheet(item: $store.listing) { CacheSheet(store: store, listing: $0) }
+    .sheet(isPresented: $store.reviewing) { QueueSheet(store: store) }
+    .sheet(
+      isPresented: Binding(
+        get: { store.proposals != nil }, set: { if !$0 { store.proposals = nil } })
+    ) {
+      if let batch = store.proposals { ReviewSheet(store: store, batch: batch) }
+    }
+    .alert(
+      "QtClean",
+      isPresented: Binding(get: { store.issue != nil }, set: { if !$0 { store.issue = nil } })
+    ) {
+      Button("Закрыть") { store.issue = nil }
+    } message: {
+      Text(store.issue ?? "")
+    }
+  }
+  private func navigate(_ next: Destination) {
+    route = next
+    facet = nil
+    tab = .cleanup
+    session = nil
+    dockerKind = nil
+    selection = nil
+    query = ""
+    candidatesOnly = false
+  }
+  private func goTo(_ item: Finding, detail: Bool) {
+    if item.isDockerSummary || item.rule == "docker-vm" {
+      navigate(.docker)
+      dockerKind = item.isDockerSummary ? item.rule : nil
+      details = false
+    } else {
+      selection = item.id
+      details = detail
+    }
+  }
+  private var sidebar: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 10) {
+        Image(systemName: "square.stack.3d.up.fill").font(.title2).foregroundStyle(Surface.teal)
+        Text("QtClean").font(.system(size: 19, weight: .semibold, design: .rounded))
+      }.padding(.horizontal, 16).padding(.vertical, 17)
+      HStack(spacing: 6) {
+        Image(systemName: "magnifyingglass")
+        TextField("Найти проект", text: $projectQuery).textFieldStyle(.plain).accessibilityLabel(
+          "Найти проект")
+      }.font(.callout).foregroundStyle(.secondary).padding(7).background(
+        .primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7)
+      ).padding(.horizontal, 11)
+      Text("Проекты").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(
+        .horizontal, 16
+      ).padding(.top, 16).padding(.bottom, 5)
+      ScrollView {
+        LazyVStack(spacing: 2) {
+          ForEach(
+            projects.filter {
+              projectQuery.isEmpty || $0.shortPath.localizedCaseInsensitiveContains(projectQuery)
+            }
+          ) { p in
+            navRow(p.name, icon: "folder", to: .project(p.id), tip: p.shortPath)
+          }
+          if projects.isEmpty {
+            Text("После полной проверки").font(.caption).foregroundStyle(.secondary).padding(9)
+          }
+        }.padding(.horizontal, 8)
+      }
+      Divider().padding(.vertical, 8)
+      VStack(spacing: 2) {
+        navRow("Docker", icon: "square.3.layers.3d", to: .docker)
+        navRow("Общие хранилища", icon: "externaldrive", to: .shared)
+        navRow("Все находки", icon: "list.bullet.rectangle", to: .all)
+      }.padding(.horizontal, 8).padding(.bottom, 10)
+    }.background(.regularMaterial)
+  }
+  private func navRow(_ title: String, icon: String, to dest: Destination, tip: String? = nil)
+    -> some View
+  {
+    let active = dest == destination
+    return Button {
+      navigate(dest)
+    } label: {
+      HStack(spacing: 8) {
+        Image(systemName: icon).foregroundStyle(active ? Surface.teal : Color.secondary).frame(
+          width: 17)
+        Text(title).lineLimit(1).font(.callout.weight(active ? .semibold : .regular))
+        Spacer(minLength: 0)
+      }.padding(.horizontal, 8).frame(height: 29).contentShape(Rectangle()).background(
+        active ? Surface.teal.opacity(0.17) : .clear, in: RoundedRectangle(cornerRadius: 6))
+    }.buttonStyle(.plain).help(tip ?? title).accessibilityAddTraits(active ? .isSelected : [])
+  }
+  private var topbar: some View {
+    HStack(spacing: 10) {
+      Text(project == nil ? "Хранилище" : "Проекты").font(.callout.weight(.medium)).foregroundStyle(
+        .secondary)
+      Spacer()
+      if store.busy != nil { ProgressView().controlSize(.small) }
+      if store.canCancel {
+        Button("Остановить") { store.cancel() }
+      } else {
+        Menu {
+          Button("Полная проверка") {
+            store.quick = false
+            store.scan()
+          }
+          Button("Быстрая сводка") {
+            store.quick = true
+            store.scan()
+          }
+        } label: {
+          Label("Проверить", systemImage: "arrow.clockwise")
+        } primaryAction: {
+          store.quick = false
+          store.scan()
+        }
+        .fixedSize().disabled(store.busy != nil)
+      }
+      if store.pendingCount > 0 {
+        Button {
+          store.staged()
+        } label: {
+          Label(String(store.pendingCount), systemImage: "text.bubble.fill").foregroundStyle(
+            Surface.teal)
+        }
+        .help("Разобрать предложения агента").accessibilityLabel(
+          "Предложения агента · " + String(store.pendingCount)
+        ).disabled(store.busy != nil)
+      }
+      Menu {
+        Button("Скопировать настройки MCP") { store.copyMCP(paths: false) }
+        Button("Скопировать MCP с локальными путями") { store.copyMCP(paths: true) }
+        Button("Предложения агента…") { store.staged() }
+        Divider()
+        Button("Экспорт без путей…") { store.exportBrief(includeBranches: false) }
+        Button("Экспорт с путями и ветками…") { store.exportBrief(includeBranches: true) }
+        Button("Импорт пометок…") { store.importNotes() }
+      } label: {
+        Label("Агент", systemImage: "text.bubble")
+      }.help("Агент и пометки").accessibilityLabel("Агент").fixedSize().disabled(store.busy != nil)
+      Menu {
+        Button("Выбрать папки проектов…") { store.scope() }
+        Button("Стандартные папки") { store.defaultScope() }
+        Divider()
+        Button("Подключить каталог правил…") { store.catalog() }
+        if store.rules != nil { Button("Встроенные правила") { store.defaultCatalog() } }
+        if !store.history.isEmpty { Button("Журнал последней очистки…") { showHistory = true } }
+        if let receipt = store.receipt, !receipt.moved.isEmpty {
+          Button("Показать последнее перемещение") {
+            NSWorkspace.shared.activateFileViewerSelecting(
+              receipt.moved.compactMap { $0.trash.map { URL(fileURLWithPath: $0) } })
+          }
+        }
+      } label: {
+        Image(systemName: "slider.horizontal.3")
+      }.fixedSize().help("Параметры").accessibilityLabel("Параметры").disabled(store.busy != nil)
+    }.padding(.horizontal, 18).frame(height: 42)
+  }
+  private var title: String {
+    if let project { return project.name }
+    return switch destination {
+    case .docker: "Docker"
+    case .shared: "Общие хранилища"
+    default: "Все находки"
+    }
+  }
+  private var header: some View {
+    VStack(alignment: .leading, spacing: 9) {
+      HStack(alignment: .center, spacing: 10) {
+        Image(
+          systemName: project != nil
+            ? "folder.fill" : destination == .docker ? "square.3.layers.3d" : "externaldrive.fill"
+        )
+        .font(.system(size: 21, weight: .medium)).foregroundStyle(
+          destination == .docker ? .blue : Surface.teal)
+        Text(title).font(.system(size: 29, weight: .semibold, design: .rounded)).lineLimit(1)
+          .truncationMode(.middle)
+        Spacer()
+        if let project {
+          Button {
+            reveal(project.path)
+          } label: {
+            Image(systemName: "arrow.up.forward.square")
+          }.buttonStyle(.plain).foregroundStyle(.secondary).help("Показать проект в Finder")
+        }
+      }
+      if let project {
+        Text(project.shortPath).font(.system(.caption, design: .monospaced)).foregroundStyle(
+          .secondary
+        ).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+        HStack(spacing: 6) {
+          ForEach(ProjectTab.allCases, id: \.self) { value in
+            let count =
+              value == .sessions
+              ? project.sessions.count
+              : value == .links
+                ? associations.count
+                : associations.compactMap { store.index.items[$0] }.filter(\.isCandidate).count
+            Button {
+              tab = value
+              facet = nil
+              selection = nil
+              session = nil
+              candidatesOnly = false
+              query = ""
+            } label: {
+              HStack(spacing: 4) {
+                Text(value.rawValue)
+                Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+              }
+              .font(.callout.weight(tab == value ? .semibold : .regular)).padding(.horizontal, 9)
+              .padding(.vertical, 5)
+              .background(
+                tab == value ? Surface.teal.opacity(0.16) : .clear,
+                in: RoundedRectangle(cornerRadius: 6))
+            }.buttonStyle(.plain).accessibilityAddTraits(tab == value ? .isSelected : [])
+          }
+        }.padding(.top, 3)
+        if tab != .sessions {
+          let counts = Dictionary(
+            grouping: associations.compactMap { store.index.items[$0] }, by: \.group)
+          ScrollView(.horizontal) {
             HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("Найти по имени, пути или пометке", text: $query).textFieldStyle(.plain)
-                if !query.isEmpty { Button { query = "" } label: { Image(systemName:"xmark.circle.fill") }.buttonStyle(.plain) }
-            }.padding(.horizontal, 9).padding(.vertical, 7)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
-            if store.report != nil {
-                Picker("Статус", selection: $filter) {
-                    ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden()
+              ForEach(
+                [Category.docker, .build, .worktrees, .workspace, .packages, .agents], id: \.self
+              ) { group in
+                if let items = counts[group] {
+                  Button {
+                    let off = facet == group
+                    facet = off ? nil : group
+                    tab = .links
+                    selection = nil
+                    query = ""
+                    candidatesOnly = false
+                  } label: {
+                    HStack(spacing: 4) {
+                      Image(systemName: group.icon).foregroundStyle(Surface.tone(group))
+                      Text(group == .workspace ? "Данные" : group.label)
+                      Text(String(items.count)).monospacedDigit().foregroundStyle(.secondary)
+                    }.font(.caption).padding(.horizontal, 7).padding(.vertical, 4)
+                      .background(
+                        facet == group ? Surface.tone(group).opacity(0.17) : Surface.panel,
+                        in: RoundedRectangle(cornerRadius: 5)
+                      )
+                      .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Surface.line) }
+                  }.buttonStyle(.plain).help("Показать связи проекта · " + group.label)
+                }
+              }
             }
-        }.padding(16)
-    }
-    private var footer: some View {
-        HStack(spacing: 8) {
-            if let busy = store.busy { Text(busy) }
-            else if let report = store.report {
-                Text("Найдено \(rows.count)").monospacedDigit()
-                Text("·")
-                Text(report.date, style: .time)
-            } else { Text("Готово к проверке") }
+          }.scrollIndicators(.hidden)
+        }
+      } else if destination == .docker {
+        if let file = store.report?.findings.first(where: { $0.rule == "docker-vm" }) {
+          Text("\(file.size) на диске Mac · образ виртуальной машины").font(.callout)
+            .foregroundStyle(.secondary)
+        } else {
+          Text("Объекты локального движка").foregroundStyle(.secondary)
+        }
+      } else if let report = store.report {
+        Text(report.date.formatted(date: .abbreviated, time: .shortened)).font(.callout)
+          .foregroundStyle(.secondary)
+      }
+    }.padding(.horizontal, 19).padding(.vertical, 14).frame(
+      maxWidth: .infinity, alignment: .leading)
+  }
+  private var sessions: some View {
+    VStack(spacing: 0) {
+      search("Поиск по папке или ID сессии")
+      let list = (project?.sessions ?? []).filter {
+        query.isEmpty || $0.cwd.localizedCaseInsensitiveContains(query)
+          || $0.id.localizedCaseInsensitiveContains(query)
+      }
+      if list.isEmpty {
+        empty("Сессий не найдено", "Здесь появляются сессии с рабочей папкой в этом проекте.")
+      } else {
+        ScrollView {
+          LazyVStack(spacing: 1) {
+            ForEach(list) { s in
+              Button {
+                session = s.id
+                selection = nil
+                query = ""
+              } label: {
+                HStack(spacing: 10) {
+                  Image(systemName: "terminal").foregroundStyle(Color.indigo)
+                  VStack(alignment: .leading, spacing: 4) {
+                    Text("Codex · \(s.id.prefix(8))").font(.body.weight(.medium))
+                    Text((s.cwd as NSString).abbreviatingWithTildeInPath).font(.caption).lineLimit(
+                      1
+                    ).truncationMode(.middle).foregroundStyle(.secondary)
+                  }
+                  Spacer()
+                  Text(s.date.formatted(date: .abbreviated, time: .shortened)).font(.caption)
+                    .foregroundStyle(.secondary)
+                  Image(systemName: "chevron.right").font(.caption)
+                }.padding(.horizontal, 12).padding(.vertical, 8).contentShape(Rectangle())
+              }.buttonStyle(.plain)
+              Divider()
+            }
+          }.padding(.horizontal, 13)
+        }
+      }
+    }.frame(maxHeight: .infinity)
+  }
+  private func search(_ hint: String) -> some View {
+    HStack {
+      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+      TextField(hint, text: $query).textFieldStyle(.plain).accessibilityLabel(hint)
+      if !query.isEmpty {
+        Button {
+          query = ""
+        } label: {
+          Image(systemName: "xmark.circle.fill")
+        }.buttonStyle(.plain).foregroundStyle(.secondary)
+      }
+    }.padding(.horizontal, 9).frame(height: 28).background(
+      .primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6)
+    ).padding(.horizontal, 18).padding(.vertical, 5)
+  }
+  private func resourceList(wide: Bool) -> some View {
+    let list = rows
+    return VStack(alignment: .leading, spacing: 0) {
+      if let thread {
+        Button {
+          session = nil
+          selection = nil
+          query = ""
+        } label: {
+          Label("Сессии   /   Codex · \(thread.id.prefix(8))", systemImage: "chevron.left")
+        }.buttonStyle(.plain).padding(.horizontal, 19)
+      } else if destination == .docker,
+        let group = dockerSummary.first(where: { $0.rule == dockerKind })
+      {
+        Button {
+          dockerKind = nil
+          selection = nil
+          query = ""
+          candidatesOnly = false
+        } label: {
+          Label("Docker   /   \(group.title) · \(group.size)", systemImage: "chevron.left")
+        }.buttonStyle(.plain).padding(.horizontal, 19)
+      }
+      search("Поиск по находкам")
+      HStack {
+        Text("\(list.count) \(numberWord(list.count, "объект", "объекта", "объектов"))").font(
+          .caption.weight(.semibold)
+        ).foregroundStyle(.secondary)
+        Spacer()
+        Toggle("Только с выбором", isOn: $candidatesOnly).toggleStyle(.checkbox).font(.caption)
+      }.padding(.horizontal, 20).padding(.vertical, 7)
+      Divider()
+      if list.isEmpty {
+        empty(
+          "Нет подходящих объектов",
+          project != nil && tab == .cleanup
+            ? "Откройте «Все связи» для просмотра рабочих данных проекта."
+            : "Измените фильтр или область проверки.")
+      } else {
+        ScrollView {
+          LazyVStack(spacing: 0) {
+            ForEach(list) { item in
+              ResourceRow(
+                store: store, item: item, selected: item.id == selection,
+                relation: relation(for: item) ?? relativePath(item)
+              ) { goTo(item, detail: !wide) }
+              Divider().padding(.leading, 46)
+            }
+          }.padding(.horizontal, 10)
+        }.frame(maxHeight: .infinity)
+      }
+    }.frame(maxHeight: .infinity)
+  }
+  private func relativePath(_ f: Finding) -> String? {
+    guard let path = f.path, let p = project, path.hasPrefix(p.path + "/") else { return nil }
+    return String(path.dropFirst(p.path.count + 1))
+  }
+  private func relation(for f: Finding) -> String? {
+    guard let project else { return nil }
+    if store.suggestions[f.id]?.projectId == project.id { return "Связь предложил агент" }
+    let links = project.links.filter { $0.findingId == f.id }.map(\.relation)
+    if links.contains("compose") { return "Рабочая папка Compose" }
+    if links.contains("bind") { return "Папка подключена к контейнеру" }
+    if links.contains("compose_label") { return "Метка проекта Compose" }
+    return nil
+  }
+  private func empty(_ title: String, _ text: String) -> some View {
+    ContentUnavailableView(title, systemImage: "tray", description: Text(text)).frame(
+      maxWidth: .infinity, maxHeight: .infinity)
+  }
+  private var tray: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Divider()
+      if let message = store.message, store.progress == nil {
+        HStack {
+          Text(message).font(.caption).foregroundStyle(.secondary)
+          Spacer()
+          Button {
+            store.message = nil
+          } label: {
+            Image(systemName: "xmark")
+          }.buttonStyle(.plain)
+        }.padding(.horizontal, 16).padding(.top, 6)
+      }
+      if let p = store.progress {
+        VStack(alignment: .leading, spacing: 6) {
+          HStack {
+            Text("Очистка · \(p.done) из \(p.total)").font(.headline)
             Spacer()
-            if let report = store.report {
-                Group {
-                    Button { warnings.toggle() } label: { Image(systemName:"info.circle") }
-                        .help("Охват проверки").popover(isPresented: $warnings) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("Охват проверки").font(.headline)
-                                Text(report.quick == true ? "Хранилища и Docker" : "Полная проверка")
-                                if report.quick != true, let roots = report.roots {
-                                    ForEach(roots, id: \.self) { Text(($0 as NSString).abbreviatingWithTildeInPath).font(.caption).textSelection(.enabled) }
-                                }
-                                ForEach(report.warnings, id: \.self) { Text($0) }
-                                Text("Правила \(report.revision)").foregroundStyle(.secondary)
-                            }.padding().frame(width: 320)
-                        }
-                }
-                Menu {
-                    Button("Экспорт без имён веток…") { store.exportBrief(includeBranches: false) }
-                    Button("Экспорт с именами веток…") { store.exportBrief(includeBranches: true) }
-                    Divider()
-                    Button("Импорт пометок…") { store.importNotes() }
-                } label: { Label("Агент", systemImage:"text.bubble") }
-                .menuStyle(.borderlessButton).fixedSize().disabled(store.busy != nil)
+            Button(store.stopping ? "Останавливаем…" : "Остановить после объекта") {
+              store.stopping = true
+            }.disabled(store.stopping)
+          }
+          ProgressView(value: Double(p.done), total: Double(p.total)).tint(Surface.teal).animation(
+            reduceMotion ? nil : .easeInOut(duration: 0.2), value: p.done)
+          HStack {
+            ProgressView().controlSize(.small)
+            Text(p.name).font(.caption).lineLimit(1).truncationMode(.middle)
+          }
+        }.padding(14)
+      } else {
+        HStack(spacing: 9) {
+          Image(systemName: "checklist").font(.title3).foregroundStyle(
+            store.picks.isEmpty ? Color.secondary : Surface.teal)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(store.picks.isEmpty ? "Ничего не выбрано" : "Выбрано · \(store.picks.count)").font(
+              .callout.weight(.semibold))
+            if !store.picks.isEmpty {
+              Text(store.selectedSize).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
-        }.font(.caption).foregroundStyle(.secondary).padding(.horizontal, 14).frame(height: 32)
-        .overlay(alignment: .top) { Divider() }
-    }
+          }
+          Spacer()
+          if let warnings = store.report?.warnings, !warnings.isEmpty {
+            Button {
+              showWarnings.toggle()
+            } label: {
+              Image(systemName: "info.circle")
+            }.buttonStyle(.plain).help("Область и ограничения проверки")
+              .popover(isPresented: $showWarnings) {
+                VStack(alignment: .leading, spacing: 8) {
+                  ForEach(warnings, id: \.self) { Text($0).font(.callout) }
+                }.padding().frame(width: 320)
+              }
+          }
+          Button("Посмотреть выбор…") { store.reviewing = true }.buttonStyle(.borderedProminent)
+            .tint(Surface.teal).disabled(store.busy != nil || store.picks.isEmpty)
+        }.padding(.horizontal, 17).frame(height: 51)
+      }
+    }.background(.regularMaterial)
+  }
 }
-
-private struct FindingRow: View {
-    let f: Finding
-    let note: Bool
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: f.group.icon).frame(width: 21).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 4) {
-                    Text(f.title).font(.body.weight(.medium)).lineLimit(1)
-                    if note { Image(systemName:"text.bubble").font(.caption) }
-                }
-                Text(f.shortPath ?? "Локальный Docker").font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-            }
-            Spacer(minLength: 6)
-            Text(f.size).font(.callout.monospacedDigit()).lineLimit(1)
-        }.padding(.vertical, 4).help(f.path ?? f.title)
-    }
+func numberWord(_ value: Int, _ one: String, _ few: String, _ many: String) -> String {
+  if (11...14).contains(value % 100) { return many }
+  return switch value % 10 {
+  case 1: one
+  case 2...4: few
+  default: many
+  }
 }
-func reveal(_ path: String) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+func reveal(_ path: String) {
+  NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+}

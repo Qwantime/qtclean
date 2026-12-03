@@ -1,5 +1,7 @@
 mod cargo;
+mod dependencies;
 mod npm;
+mod webpack;
 
 use crate::{
     disk,
@@ -18,6 +20,34 @@ pub struct Entry {
     path: PathBuf,
     bytes: u64,
     stamp: String,
+}
+impl Entry {
+    fn selection_token(&self, kind: CleanupKind, root: &Path, days: u16) -> String {
+        digest(
+            &serde_json::to_vec(&("item", kind, root, days, self))
+                .expect("serializable cache item"),
+        )
+    }
+}
+#[derive(Serialize)]
+pub struct Choice {
+    title: Option<String>,
+    reason: Option<String>,
+    path: PathBuf,
+    bytes: u64,
+    token: String,
+}
+impl Choice {
+    fn new(entry: Entry, kind: CleanupKind, root: &Path, days: u16) -> Self {
+        let token = entry.selection_token(kind, root, days);
+        Self {
+            title: None,
+            reason: None,
+            path: entry.path,
+            bytes: entry.bytes,
+            token,
+        }
+    }
 }
 #[derive(Serialize)]
 pub struct Plan {
@@ -95,7 +125,12 @@ fn regular(path: &Path) -> io::Result<()> {
     }
 }
 impl Plan {
-    pub fn prepare(home: &Path, kind: CleanupKind, root: &Path, days: u16) -> io::Result<Self> {
+    fn candidates(
+        home: &Path,
+        kind: CleanupKind,
+        root: &Path,
+        days: u16,
+    ) -> io::Result<Vec<Entry>> {
         if !(1..=3650).contains(&days)
             || disk::preserved(root)
             || !disk::physical(root)
@@ -108,9 +143,64 @@ impl Plan {
         let cutoff = now().saturating_sub(u64::from(days) * 86400);
         let mut entries = match kind {
             CleanupKind::Npm => npm::candidates(home, root, cutoff)?,
+            CleanupKind::Dependency => {
+                return Err(io::Error::other("выберите конкретный установленный пакет"));
+            }
+            CleanupKind::Webpack => webpack::candidates(root, cutoff)?,
             CleanupKind::Cargo => cargo::candidates(root, cutoff)?,
         };
         entries.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
+        Ok(entries)
+    }
+    /// The listing only reads metadata. Content hashes are verified for the selected npm object before recycling.
+    pub fn list(home: &Path, kind: CleanupKind, root: &Path, days: u16) -> io::Result<Vec<Choice>> {
+        if kind == CleanupKind::Dependency {
+            return dependencies::choices(home, root, days);
+        }
+        Ok(Self::candidates(home, kind, root, days)?
+            .into_iter()
+            .map(|e| Choice::new(e, kind, root, days))
+            .collect())
+    }
+    pub fn one(
+        home: &Path,
+        kind: CleanupKind,
+        root: &Path,
+        days: u16,
+        path: &Path,
+        token: &str,
+    ) -> io::Result<Outcome> {
+        if kind == CleanupKind::Dependency {
+            return dependencies::recycle(home, root, days, path, token);
+        }
+        let entry = Self::candidates(home, kind, root, days)?
+            .into_iter()
+            .find(|e| e.path == path)
+            .ok_or_else(|| {
+                io::Error::other("объект изменился или больше не подходит для очистки")
+            })?;
+        if entry.selection_token(kind, root, days) != token {
+            return Err(io::Error::other("объект изменился после выбора"));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let plan = Self {
+                schema: 1,
+                kind,
+                root: root.into(),
+                days,
+                entries: vec![entry],
+                token: token.into(),
+            };
+            plan.execute(token, mac_trash)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            Err(io::Error::other("перемещение доступно на macOS"))
+        }
+    }
+    pub fn prepare(home: &Path, kind: CleanupKind, root: &Path, days: u16) -> io::Result<Self> {
+        let mut entries = Self::candidates(home, kind, root, days)?;
         entries.truncate(BATCH);
         if kind == CleanupKind::Npm {
             for e in &entries {
@@ -165,11 +255,20 @@ impl Plan {
             Vec::new()
         };
         if self.kind == CleanupKind::Cargo {
-            let current = Self::prepare(&self.root, self.kind, &self.root, self.days)?;
-            if current.token != self.token {
+            let current = cargo::candidates(
+                &self.root,
+                now().saturating_sub(u64::from(self.days) * 86400),
+            )?;
+            if self.entries.iter().any(|e| {
+                !current
+                    .iter()
+                    .any(|c| c.path == e.path && c.stamp == e.stamp)
+            }) {
                 return Err(io::Error::other("состав сборочного кэша изменился"));
             }
         }
+        let selected: Vec<_> = self.entries.iter().map(|e| e.path.as_path()).collect();
+        crate::docker::check_mounts(&selected)?;
         let activity = crate::host::Activity::observe()?;
         let mut result = Outcome {
             moved: vec![],
@@ -185,6 +284,10 @@ impl Plan {
                         npm::verify(&self.root, &entry.path)?;
                         metadata_stamp(&entry.path)?
                     }
+                    CleanupKind::Dependency => {
+                        return Err(io::Error::other("нужен отдельный выбор пакета"));
+                    }
+                    CleanupKind::Webpack => metadata_stamp(&entry.path)?,
                     CleanupKind::Cargo => cargo::session(&entry.path)?.stamp,
                 };
                 if stamp != entry.stamp {

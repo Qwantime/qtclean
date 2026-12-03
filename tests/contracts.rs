@@ -135,6 +135,36 @@ fn git_classification_uses_registration_history_and_working_files() {
             assert!(f["bytes"].is_null());
         }
     }
+    let clean = workspace.join("clean tree");
+    let primary = report["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["path"] == text(&main))
+        .unwrap();
+    let clean_row = report["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == text(&clean))
+        .unwrap();
+    assert!(
+        primary["links"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|l| l["finding_id"] == clean_row["id"] && l["relation"] == "worktree")
+    );
+    if let Some(ticket) = clean_row.get("action") {
+        let remove = || cli(&home, &["remove-object", "--ticket", &ticket.to_string()]);
+        fs::write(clean.join("unique.txt"), "keep").unwrap();
+        assert!(!remove().status.success());
+        assert!(clean.join("unique.txt").exists());
+        fs::remove_file(clean.join("unique.txt")).unwrap();
+        assert!(remove().status.success());
+        assert!(!clean.exists());
+        git(&main, &["show-ref", "--verify", "refs/heads/clean-tree"]);
+    }
     assert_eq!(
         fs::read(workspace.join("ignored/ignored/private")).unwrap(),
         b"unique"
@@ -331,4 +361,125 @@ fn finder_trash_returns_a_recoverable_receipt_for_a_disposable_fixture() {
     assert_eq!(fs::read(recycle).unwrap(), body);
     fs::rename(recycle, &source).unwrap();
     assert_eq!(fs::read(source).unwrap(), body);
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn manual_choice_recycles_only_its_own_pack_and_rechecks() {
+    let (_t, home) = temp();
+    let project = home.join("web");
+    repo(&project);
+    fs::write(project.join(".gitignore"), ".next/\n").unwrap();
+    fs::write(project.join("package.json"), "{}").unwrap();
+    let root = project.join(".next");
+    let dir = root.join("cache/webpack/client-production");
+    fs::create_dir_all(&dir).unwrap();
+    for name in ["0.pack", "1.pack", "owner.json"] {
+        fs::write(dir.join(name), name).unwrap();
+        aged(&dir.join(name));
+    }
+    let base = ["--kind", "webpack", "--path", text(&root), "--days", "1"];
+    let choices = json_out(cli(&home, &[&["choices"][..], &base].concat()));
+    assert_eq!(choices.as_array().unwrap().len(), 2);
+    let pick = &choices[0];
+    let path = Path::new(pick["path"].as_str().unwrap());
+    let act = |p: &Value, t: &str| {
+        cli(
+            &home,
+            &[
+                &["recycle"][..],
+                &base,
+                &["--item", p["path"].as_str().unwrap(), "--confirm", t],
+            ]
+            .concat(),
+        )
+    };
+    let token = pick["token"].as_str().unwrap();
+    assert!(!act(&choices[1], token).status.success());
+    let result = json_out(act(pick, token));
+    let moved = &result["moved"][0];
+    assert_eq!(moved["source"], pick["path"]);
+    assert!(!path.exists());
+    assert!(Path::new(choices[1]["path"].as_str().unwrap()).exists());
+    assert!(dir.join("owner.json").exists());
+    fs::rename(moved["trash"].as_str().unwrap(), path).unwrap();
+    fs::write(path, "edited").unwrap();
+    assert!(!act(pick, token).status.success());
+}
+#[test]
+fn session_and_mcp_proposals_preserve_the_evidence_boundary() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let (_t, home) = temp();
+    let project = home.join("Work/app");
+    repo(&project);
+    let codex = home.join(".codex");
+    let logs = codex.join("sessions/2025/02/01");
+    fs::create_dir_all(&logs).unwrap();
+    let log = logs.join("rollout-test-0001.jsonl");
+    fs::write(&log, "PRIVATE CONTENT").unwrap();
+    let sql = format!(
+        "create table threads(id,cwd,rollout_path,updated_at,archived); insert into threads values('test-0001','{}','{}',123,0);",
+        project.display(),
+        log.display()
+    );
+    assert!(
+        Command::new("sqlite3")
+            .arg(codex.join("state_5.sqlite"))
+            .arg(sql)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let report = json_out(cli(
+        &home,
+        &["scan", "--root", text(&project), "--no-docker"],
+    ));
+    assert!(!report.to_string().contains("PRIVATE CONTENT"));
+    let owner = &report["projects"][0];
+    let session = &owner["sessions"][0];
+    assert_eq!(session["cwd"], text(&project));
+    let fid = &session["related"][0];
+    assert!(!fid.is_null());
+    fs::write(home.join("last.json"), report.to_string()).unwrap();
+    let call = |id: u8, name: &str, arguments: Value| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":arguments}});
+    let mut child = Command::new(env!("CARGO_BIN_EXE_qtclean"))
+        .args(["mcp", "--report-dir", text(&home)])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let note = json!({"id":fid,"text":"Keep session history","project_id":owner["id"],"session_id":session["id"]});
+    for r in [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize"}),
+        call(2, "project", json!({"id":owner["id"]})),
+        call(
+            3,
+            "propose_review",
+            json!({"scan_id":report["scan_id"],"notes":[note]}),
+        ),
+        call(
+            4,
+            "propose_review",
+            json!({"scan_id":"stale","notes":[note]}),
+        ),
+        call(5, "remove", json!({})),
+    ] {
+        writeln!(input, "{r}").unwrap();
+    }
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let replies: Vec<Value> = serde_json::Deserializer::from_slice(&output.stdout)
+        .into_iter()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(replies[0]["result"]["protocolVersion"], "2025-11-25");
+    assert!(!replies[1].to_string().contains(text(&home)));
+    assert_eq!(replies[2]["result"]["isError"], false);
+    assert_eq!(replies[3]["result"]["isError"], true);
+    assert_eq!(replies[4]["result"]["isError"], true);
+    assert_eq!(fs::read_dir(home.join("Proposals")).unwrap().count(), 1);
+    assert!(log.exists());
 }

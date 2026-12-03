@@ -10,6 +10,13 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Commands {
+    /// Serve the saved project inventory and review proposals to an owner's agent over stdio.
+    Mcp {
+        #[arg(long)]
+        local_paths: bool,
+        #[arg(long)]
+        report_dir: Option<PathBuf>,
+    },
     /// Inspect known development artifacts and print a JSON report.
     Scan {
         #[arg(long)]
@@ -23,6 +30,22 @@ enum Commands {
         #[arg(long)]
         no_docker: bool,
     },
+    /// List individually selectable cache objects.
+    Choices(Selection),
+    /// Revalidate and recycle one cache object from a preview.
+    Recycle {
+        #[command(flatten)]
+        selection: Selection,
+        #[arg(long)]
+        item: PathBuf,
+        #[arg(long)]
+        confirm: String,
+    },
+    /// Revalidate a selected Git or Docker object, then remove that exact object.
+    RemoveObject {
+        #[arg(long)]
+        ticket: String,
+    },
     /// Preview an exact, recoverable cleanup batch.
     Plan(Selection),
     /// Rebuild a preview and recycle only when its digest still matches.
@@ -35,7 +58,7 @@ enum Commands {
 }
 #[derive(Args)]
 struct Selection {
-    #[arg(long, value_name = "cargo|npm")]
+    #[arg(long, value_name = "cargo|npm|webpack")]
     kind: CleanupKind,
     #[arg(long)]
     path: PathBuf,
@@ -53,6 +76,19 @@ fn run() -> io::Result<()> {
         .ok_or_else(|| io::Error::other("домашняя папка недоступна"))?
         .canonicalize()?;
     match cli.command {
+        Commands::Mcp {
+            local_paths,
+            report_dir,
+        } => qtclean::agent::serve(
+            report_dir.unwrap_or_else(|| {
+                home.join(if cfg!(target_os = "macos") {
+                    "Library/Application Support/QtClean"
+                } else {
+                    ".local/share/qtclean"
+                })
+            }),
+            local_paths,
+        ),
         Commands::Scan {
             root,
             rules,
@@ -67,6 +103,16 @@ fn run() -> io::Result<()> {
             workspace_only,
             !no_docker,
         )?),
+        Commands::Choices(s) => print(&Plan::list(&home, s.kind, &s.path, s.days)?),
+        Commands::Recycle {
+            selection: s,
+            item,
+            confirm,
+        } => print(&Plan::one(&home, s.kind, &s.path, s.days, &item, &confirm)?),
+        Commands::RemoveObject { ticket } => {
+            qtclean::apply_object(&serde_json::from_str(&ticket)?)?;
+            print(&serde_json::json!({"removed":true}))
+        }
         Commands::Plan(s) => print(&Plan::prepare(&home, s.kind, &s.path, s.days)?),
         Commands::Apply {
             selection: s,

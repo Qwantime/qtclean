@@ -1,7 +1,7 @@
 use crate::{
     disk,
     host::{Activity, git},
-    model::{Finding, Group, Verdict},
+    model::{Finding, Group, Object, Ticket, Verdict},
 };
 use std::{
     collections::HashSet,
@@ -44,7 +44,7 @@ impl Checkout {
     fn finding(&self, main: &Self, roots: &[PathBuf], activity: Option<&Activity>) -> Finding {
         let (verdict, evidence) = self.classify(main, roots, activity);
         let name = self.path.file_name().unwrap_or_default().to_string_lossy();
-        Finding::new(
+        let finding = Finding::new(
             "git-worktree",
             &format!("Worktree · {name}"),
             Group::Worktrees,
@@ -52,6 +52,18 @@ impl Checkout {
             Some(&self.path),
             evidence,
         )
+        .with_origin(&main.path, "worktree");
+        if verdict == Verdict::Review && !disk::preserved(&self.path) {
+            finding.with_ticket(Ticket::new(
+                Object::Worktree {
+                    main: main.path.clone(),
+                    path: self.path.clone(),
+                },
+                (&self.head, &self.branch, &main.head),
+            ))
+        } else {
+            finding
+        }
     }
     fn classify(
         &self,
@@ -188,7 +200,26 @@ impl Checkout {
     }
 }
 
+fn registered(repo: &Path) -> io::Result<Vec<Checkout>> {
+    let data = git(repo, &["worktree", "list", "--porcelain", "-z"]).and_then(|r| r.output());
+    data.and_then(|bytes| {
+        let mut records = Vec::new();
+        let mut start = 0;
+        for (end, pair) in bytes.windows(2).enumerate() {
+            if pair == [0, 0] && end >= start {
+                records.push(Checkout::read(&bytes[start..end])?);
+                start = end + 2;
+            }
+        }
+        if records.is_empty() {
+            return Err(io::Error::other("Git вернул неполный список"));
+        }
+        Ok(records)
+    })
+}
+
 pub fn inspect(
+    index: &mut crate::projects::Index,
     repos: &[PathBuf],
     roots: &[PathBuf],
     activity: Option<&Activity>,
@@ -200,21 +231,8 @@ pub fn inspect(
         if seen.contains(repo) {
             continue;
         }
-        let data = git(repo, &["worktree", "list", "--porcelain", "-z"]).and_then(|r| r.output());
-        let records = data.and_then(|bytes| {
-            let mut records = Vec::new();
-            let mut start = 0;
-            for (end, pair) in bytes.windows(2).enumerate() {
-                if pair == [0, 0] && end >= start {
-                    records.push(Checkout::read(&bytes[start..end])?);
-                    start = end + 2;
-                }
-            }
-            if records.is_empty() {
-                return Err(io::Error::other("Git вернул неполный список"));
-            }
-            Ok(records)
-        });
+        index.register(repo, repo);
+        let records = registered(repo);
         let Ok(records) = records else {
             if disk::real_file(&repo.join(".git")) {
                 hits.push(Finding::new(
@@ -231,6 +249,7 @@ pub fn inspect(
             continue;
         };
         for r in &records {
+            index.register(&r.path, &records[0].path);
             seen.insert(r.path.clone());
         }
         hits.extend(
@@ -241,4 +260,40 @@ pub fn inspect(
         );
     }
     hits
+}
+
+pub fn remove(ticket: &Ticket) -> io::Result<()> {
+    let Object::Worktree { main, path } = &ticket.object else {
+        return Err(io::Error::other("ожидается рабочая копия"));
+    };
+    let records = registered(main)?;
+    let primary = records
+        .first()
+        .filter(|p| p.path == *main)
+        .ok_or_else(|| io::Error::other("основная копия изменилась"))?;
+    let checkout = records
+        .iter()
+        .skip(1)
+        .find(|r| r.path == *path)
+        .ok_or_else(|| io::Error::other("Git не подтвердил регистрацию копии"))?;
+    crate::docker::check_mounts(&[path])?;
+    let usage = Activity::observe()?;
+    let finding = checkout.finding(primary, &[main.clone(), path.clone()], Some(&usage));
+    if !finding.authorizes(ticket) {
+        return Err(io::Error::other(
+            "состояние рабочей копии изменилось. Проверьте её ещё раз",
+        ));
+    }
+    git(
+        main,
+        &[
+            "worktree",
+            "remove",
+            "--",
+            path.to_str()
+                .ok_or_else(|| io::Error::other("недопустимый путь"))?,
+        ],
+    )?
+    .output()?;
+    Ok(())
 }

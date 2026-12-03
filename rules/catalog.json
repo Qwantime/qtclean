@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": "2026.12.1",
+  "revision": "2026.12.2",
   "rules": [
     {
       "id": "npm-content",
@@ -262,9 +262,9 @@
       "anchor": "project",
       "path": "node_modules",
       "title": "Node.js · зависимости",
-      "group": "build",
+      "group": "packages",
       "verdict": "review",
-      "reason": "Каталог сборки или зависимостей. Внутри могут быть действующие программы и локальные изменения.",
+      "reason": "Установленные зависимости проекта. Состав доступен по пакетам. Для перемещения требуется совпадение файлов с локальным архивом из package-lock.json.",
       "marker": "package.json"
     },
     {

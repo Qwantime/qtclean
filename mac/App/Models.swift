@@ -1,111 +1,215 @@
 import Foundation
 
 enum Category: String, CaseIterable, Codable, Identifiable {
-    case build, packages, docker, worktrees, workspace, agents
-    var id: Self { self }
-    var label: String {
-        switch self {
-        case .build: "Сборки"
-        case .packages: "Пакеты"
-        case .docker: "Docker"
-        case .worktrees: "Worktree"
-        case .workspace: "Проекты"
-        case .agents: "Агенты"
-        }
+  case build, packages, docker, worktrees, workspace, agents
+  var id: Self { self }
+  var label: String {
+    switch self {
+    case .build: "Сборки"
+    case .packages: "Пакеты"
+    case .docker: "Docker"
+    case .worktrees: "Worktree"
+    case .workspace: "Проекты"
+    case .agents: "Агенты"
     }
-    var icon: String {
-        switch self {
-        case .build: "hammer"
-        case .packages: "shippingbox"
-        case .docker: "square.3.layers.3d"
-        case .worktrees: "arrow.triangle.branch"
-        case .workspace: "folder"
-        case .agents: "terminal"
-        }
+  }
+  var icon: String {
+    switch self {
+    case .build: "hammer"
+    case .packages: "shippingbox"
+    case .docker: "square.3.layers.3d"
+    case .worktrees: "arrow.triangle.branch"
+    case .workspace: "folder"
+    case .agents: "terminal"
     }
+  }
 }
 enum Verdict: String, Codable {
-    case rebuildable, review, protected
-    var label: String {
-        switch self {
-        case .rebuildable: "Восстанавливаемый кэш"
-        case .review: "Требует разбора"
-        case .protected: "Сохранять"
-        }
+  case rebuildable, review, protected
+  var label: String {
+    switch self {
+    case .rebuildable: "Восстанавливаемый кэш"
+    case .review: "Требует разбора"
+    case .protected: "Сохранять"
     }
-    var icon: String {
-        switch self {
-        case .rebuildable: "arrow.clockwise.circle"
-        case .review: "magnifyingglass.circle"
-        case .protected: "lock.shield"
-        }
+  }
+  var icon: String {
+    switch self {
+    case .rebuildable: "arrow.clockwise.circle"
+    case .review: "magnifyingglass.circle"
+    case .protected: "lock.shield"
     }
+  }
 }
 struct Finding: Codable, Identifiable {
-    let id, rule, title: String
-    let group: Category
-    let verdict: Verdict
-    let path: String?
-    let bytes: Int64?
-    let partial: Bool
-    let evidence: [String]
-    let cleanup: String?
-    var size: String {
-        guard let bytes else { return "—" }
-        return (partial ? "≥ " : "") + Self.format(bytes)
-    }
-    static func format(_ bytes: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-    }
-    var shortPath: String? { path.map { ($0 as NSString).abbreviatingWithTildeInPath } }
+  let id, rule, title: String
+  let group: Category
+  let verdict: Verdict
+  let path: String?
+  let bytes: Int64?
+  let partial: Bool
+  let evidence: [String]
+  let cleanup: String?
+  var action: ObjectTicket? = nil
+  var related: [String]? = nil
+  var canChoose: Bool { cleanup != nil || action != nil }
+  var isDockerSummary: Bool {
+    ["docker-volumes", "docker-images", "docker-containers", "docker-build"].contains(rule)
+  }
+  var isCandidate: Bool {
+    canChoose || (verdict != .protected && group != .workspace && !isDockerSummary)
+  }
+  var size: String {
+    guard let bytes else { return "—" }
+    return (partial ? "≥ " : "") + Self.format(bytes)
+  }
+  static func format(_ bytes: Int64) -> String {
+    ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+  }
+  var shortPath: String? { path.map { ($0 as NSString).abbreviatingWithTildeInPath } }
 }
 struct Report: Codable {
-    let schema: Int
-    let revision, scanId: String
-    var quick: Bool? = nil
-    var roots: [String]? = nil
-    let scannedAt: Double
-    let findings: [Finding]
-    let warnings: [String]
-    var date: Date { Date(timeIntervalSince1970: scannedAt) }
-    var summary: ScanSummary {
-        .init(scannedAt: date, findings: findings.count, worktrees: quick == true ? nil : findings.filter { $0.group == .worktrees }.count)
+  let schema: Int
+  let revision, scanId: String
+  var quick: Bool? = nil
+  var roots: [String]? = nil
+  let scannedAt: Double
+  let findings: [Finding]
+  let warnings: [String]
+  var projects: [Project]? = nil
+  var date: Date { Date(timeIntervalSince1970: scannedAt) }
+  var summary: ScanSummary {
+    .init(
+      scannedAt: date, findings: findings.count,
+      worktrees: quick == true ? nil : findings.filter { $0.group == .worktrees }.count)
+  }
+  static func parse(_ data: Data) throws -> Self {
+    let report = try JSONDecoder.wire.decode(Self.self, from: data)
+    guard report.schema == 1, Set(report.findings.map(\.id)).count == report.findings.count else {
+      throw AppError("Неподдерживаемая версия или повтор записей в отчёте.")
     }
-    static func parse(_ data: Data) throws -> Self {
-        let report = try JSONDecoder.wire.decode(Self.self, from: data)
-        guard report.schema == 1, Set(report.findings.map(\.id)).count == report.findings.count else { throw AppError("Неподдерживаемая версия или повтор записей в отчёте.") }
-        return report
-    }
+    return report
+  }
 }
-struct Plan: Decodable, Identifiable {
-    struct Entry: Decodable { let path: String; let bytes: Int64 }
-    let token, root, kind: String
-    let days: Int
-    let entries: [Entry]
-    var id: String { token }
-    var size: String { Finding.format(entries.reduce(0) { $0 + $1.bytes }) }
+struct Project: Codable, Identifiable {
+  struct Link: Codable { let findingId, relation: String }
+  struct Session: Codable, Identifiable {
+    let id, cwd: String
+    let updatedAt: Double
+    let archived: Bool
+    let related: [String]
+    var date: Date { Date(timeIntervalSince1970: updatedAt) }
+  }
+  let id, path: String
+  let links: [Link]
+  let sessions: [Session]
+  var name: String { (path as NSString).lastPathComponent }
+  var shortPath: String { (path as NSString).abbreviatingWithTildeInPath }
+}
+struct ObjectTicket: Codable {
+  struct Object: Codable {
+    let kind: String
+    var main, path, daemon, id: String?
+  }
+  let object: Object
+  let token: String
+}
+struct CacheChoice: Codable, Identifiable {
+  var title, reason: String?
+  let path: String
+  let bytes: Int64
+  let token: String
+  var id: String { path }
+}
+struct CacheListing: Identifiable {
+  let item: Finding
+  let days: Int
+  let entries: [CacheChoice]
+  var id: String { item.id }
+}
+struct Pick: Identifiable {
+  enum Source {
+    case object(ObjectTicket)
+    case file(kind: String, root: String, days: Int, choice: CacheChoice)
+  }
+  let id, name, detail: String
+  let bytes: Int64?
+  let source: Source
+  var effect: String {
+    switch source {
+    case .file: "В Корзину"
+    case .object(let t):
+      t.object.kind == "worktree" ? "Удалить копию Git · ветка сохранится" : "Удалить из Docker"
+    }
+  }
+  init?(_ f: Finding) {
+    guard let ticket = f.action else { return nil }
+    id = f.id
+    name = f.title
+    detail = f.shortPath ?? ticket.object.id ?? f.title
+    bytes = f.bytes
+    source = .object(ticket)
+  }
+  init?(_ f: Finding, entry: CacheChoice, days: Int) {
+    guard entry.reason == nil, let root = f.path, let kind = f.cleanup else { return nil }
+    id = entry.path
+    name = entry.title ?? (entry.path as NSString).lastPathComponent
+    detail = (entry.path as NSString).abbreviatingWithTildeInPath
+    bytes = entry.bytes
+    source = .file(kind: kind, root: root, days: days, choice: entry)
+  }
+}
+struct InventoryIndex {
+  private(set) var items: [String: Finding] = [:]
+  private(set) var owners: [String: [Project]] = [:]
+  private var memberships: [String: Set<String>] = [:]
+  private(set) var projects: [Project] = []
+  init(_ report: Report?) {
+    guard let report else { return }
+    items = Dictionary(uniqueKeysWithValues: report.findings.map { ($0.id, $0) })
+    let unsorted = report.projects ?? []
+    var scores: [String: Int] = [:]
+    for project in unsorted {
+      let ids = Set(project.links.map(\.findingId))
+      memberships[project.id] = ids
+      for id in ids { owners[id, default: []].append(project) }
+      scores[project.id] = ids.compactMap { items[$0] }.filter(\.canChoose).count
+    }
+    projects = unsorted.sorted {
+      let a = scores[$0.id, default: 0]
+      let b = scores[$1.id, default: 0]
+      return a == b ? $0.path.localizedStandardCompare($1.path) == .orderedAscending : a > b
+    }
+  }
+  func ids(in project: Project) -> Set<String> { memberships[project.id] ?? [] }
+}
+struct CleanupRecord: Codable {
+  let id, name, detail, effect: String
 }
 struct Outcome: Codable {
-    struct Transfer: Codable { let source: String; let trash: String? }
-    let moved: [Transfer]
-    let stopped: String?
+  struct Transfer: Codable {
+    let source: String
+    let trash: String?
+  }
+  let moved: [Transfer]
+  let stopped: String?
 }
 struct AppError: LocalizedError {
-    let errorDescription: String?
-    init(_ message: String) { errorDescription = message }
+  let errorDescription: String?
+  init(_ message: String) { errorDescription = message }
 }
 extension JSONDecoder {
-    static var wire: JSONDecoder {
-        let d = JSONDecoder()
-        d.keyDecodingStrategy = .convertFromSnakeCase
-        return d
-    }
+  static var wire: JSONDecoder {
+    let d = JSONDecoder()
+    d.keyDecodingStrategy = .convertFromSnakeCase
+    return d
+  }
 }
 extension JSONEncoder {
-    static var wire: JSONEncoder {
-        let e = JSONEncoder()
-        e.keyEncodingStrategy = .convertToSnakeCase
-        e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        return e
-    }
+  static var wire: JSONEncoder {
+    let e = JSONEncoder()
+    e.keyEncodingStrategy = .convertToSnakeCase
+    e.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    return e
+  }
 }

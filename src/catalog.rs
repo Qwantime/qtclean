@@ -137,7 +137,7 @@ impl Rule {
             || !ids.insert(self.id.clone())
             || matches!(
                 self.id.as_str(),
-                "git-worktree" | "git-unresolved" | "worktree-folder"
+                "git-worktree" | "git-unresolved" | "worktree-folder" | "codex-session"
             )
             || self.id.starts_with("docker-")
         {
@@ -170,6 +170,10 @@ impl Rule {
         }
         match self.id.as_str() {
             "npm-content" => f.with_cleanup(CleanupKind::Npm),
+            "node-modules" => f.with_cleanup(CleanupKind::Dependency),
+            "next-build" if disk::physical(&path.join("cache/webpack")) => {
+                f.with_cleanup(CleanupKind::Webpack)
+            }
             "cargo-target" => f.with_cleanup(CleanupKind::Cargo),
             _ => f,
         }
