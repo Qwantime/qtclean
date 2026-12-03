@@ -3,7 +3,7 @@ import SwiftUI
 
 enum Destination: Hashable {
   case project(String)
-  case docker, shared, all
+  case docker, shared, all, triage
 }
 private enum ProjectTab: String, CaseIterable {
   case cleanup = "Очистка"
@@ -30,8 +30,9 @@ struct Inventory: View {
   @SceneStorage("last-project") private var lastProject: String?
   @Namespace private var navigation
   @State private var route: Destination?
-  @State private var tab: ProjectTab = .cleanup
+  @State private var chosenTab: ProjectTab?
   @State private var selection: String?
+  @State private var focusKey: String?
   @State private var session: String?
   @State private var dockerKind: String?
   @State private var facet: Category?
@@ -47,6 +48,7 @@ struct Inventory: View {
     self.store = store
     _route = State(initialValue: destination)
     _selection = State(initialValue: finding)
+    _chosenTab = State(initialValue: finding == nil ? nil : .links)
   }
   private var projects: [Project] { store.index.projects }
   private var destination: Destination {
@@ -61,6 +63,18 @@ struct Inventory: View {
     return nil
   }
   private var thread: Project.Session? { project?.sessions.first { $0.id == session } }
+  private var tab: ProjectTab {
+    get {
+      if let chosenTab { return chosenTab }
+      if let project, !project.links.isEmpty,
+        !project.links.contains(where: { store.index.items[$0.findingId]?.isCandidate == true })
+      {
+        return .links
+      }
+      return .cleanup
+    }
+    nonmutating set { chosenTab = newValue }
+  }
   private var dockerSummary: [Finding] {
     let order = ["docker-volumes", "docker-images", "docker-build", "docker-containers"]
     return order.compactMap { rule in store.report?.findings.first { $0.rule == rule } }
@@ -92,6 +106,7 @@ struct Inventory: View {
     case .shared:
       base = report.filter { store.index.owners[$0.id] == nil && $0.group != .docker }
     case .all: base = report
+    case .triage: return []
     }
     return base.filter { item in
       (facet == nil || item.group == facet) && (!candidatesOnly || item.canChoose)
@@ -110,9 +125,9 @@ struct Inventory: View {
   }
   var body: some View {
     GeometryReader { geo in
-      let wide = geo.size.width >= 1180
+      let wide = geo.size.width >= 1000
       HStack(spacing: 0) {
-        sidebar.frame(width: geo.size.width >= 1000 ? 205 : 165)
+        sidebar.frame(width: geo.size.width >= 1240 ? 205 : 165)
         Divider()
         VStack(spacing: 0) {
           topbar
@@ -127,8 +142,14 @@ struct Inventory: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
           } else {
-            header
-            if (project != nil && tab == .cleanup) || destination == .shared {
+            header(wide: wide)
+            if destination == .triage {
+              MarkedDesk(store: store) { entry, item in
+                selection = item.id
+                focusKey = entry.target.relative == nil ? nil : entry.id
+                details = !wide
+              }
+            } else if (project != nil && tab == .cleanup) || destination == .shared {
               InlineCleanup(
                 store: store, items: rows, project: project, inspect: { goTo($0, detail: !wide) }
               )
@@ -136,7 +157,8 @@ struct Inventory: View {
             } else if destination == .docker && dockerKind == nil {
               DockerOverview(store: store, dockerSummary: dockerSummary) { kind, id in
                 dockerKind = kind
-                selection = id
+                focusKey = nil
+                selection = id ?? (wide ? dockerSummary.first(where: { $0.rule == kind })?.id : nil)
                 candidatesOnly = false
                 query = ""
                 if !wide && id != nil { details = true }
@@ -152,10 +174,12 @@ struct Inventory: View {
         if wide, let item = selected {
           Divider()
           Inspector(
-            store: store, item: item, open: { goTo($0, detail: false) },
+            store: store, item: item, focusKey: $focusKey,
+            inlineFiles: destination == .triage || destination == .shared || tab == .cleanup,
+            open: { goTo($0, detail: false) },
             project: { navigate(.project($0)) }, close: { selection = nil }
           )
-          .frame(width: min(302, geo.size.width * 0.255)).transition(
+          .id(item.id).frame(width: min(400, max(335, geo.size.width * 0.31))).transition(
             .move(edge: .trailing).combined(with: .opacity))
         }
       }
@@ -163,15 +187,29 @@ struct Inventory: View {
       .sheet(isPresented: $details) {
         if let item = selected {
           Inspector(
-            store: store, item: item, open: { goTo($0, detail: true) },
+            store: store, item: item, focusKey: $focusKey, inlineFiles: true, compact: true,
+            open: { goTo($0, detail: true) },
             project: {
               details = false
               navigate(.project($0))
             }, close: { details = false }
-          ).frame(width: 410, height: 540)
+          ).id(item.id).frame(
+            width: min(470, geo.size.width - 64), height: min(650, geo.size.height - 20))
         }
       }
       .onChange(of: wide) { _, full in if full { details = false } }
+      .onAppear { if wide, selection == nil, let project { selection = soleReviewItem(project) } }
+      .onOpenURL { url in
+        guard url.scheme == "qtclean" else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        guard url.host == "finding", let item = store.index.items[url.lastPathComponent] else {
+          return
+        }
+        navigate(store.index.owners[item.id]?.first.map { .project($0.id) } ?? .all)
+        tab = .links
+        selection = item.id
+        details = !wide
+      }
     }
     .frame(minWidth: 730, minHeight: 490)
     .background(Color(nsColor: .windowBackgroundColor))
@@ -218,23 +256,33 @@ struct Inventory: View {
       route = next
       if case .project(let id) = next { lastProject = id }
       facet = nil
-      tab = .cleanup
+      chosenTab = nil
       session = nil
       dockerKind = nil
       selection = nil
+      focusKey = nil
+      if case .project(let id) = next, let p = projects.first(where: { $0.id == id }) {
+        selection = soleReviewItem(p)
+      }
       query = ""
       candidatesOnly = false
     }
+  }
+  private func soleReviewItem(_ p: Project) -> String? {
+    let ids = store.index.ids(in: p)
+    guard ids.count == 1, let id = ids.first, store.index.items[id]?.isCandidate == false else {
+      return nil
+    }
+    return id
   }
   private func goTo(_ item: Finding, detail: Bool) {
     if item.isDockerSummary || item.rule == "docker-vm" {
       navigate(.docker)
       dockerKind = item.isDockerSummary ? item.rule : nil
-      details = false
-    } else {
-      selection = item.id
-      details = detail
     }
+    focusKey = nil
+    selection = item.id
+    details = detail
   }
   private var sidebar: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -268,6 +316,7 @@ struct Inventory: View {
       }
       Divider().padding(.vertical, 8)
       VStack(spacing: 2) {
+        navRow("Мой разбор", icon: "tag", to: .triage)
         navRow("Docker", icon: "square.3.layers.3d", to: .docker)
         navRow("Общие хранилища", icon: "externaldrive", to: .shared)
         navRow("Все находки", icon: "list.bullet.rectangle", to: .all)
@@ -364,17 +413,20 @@ struct Inventory: View {
   private var title: String {
     if let project { return project.name }
     return switch destination {
+    case .triage: "Мой разбор"
     case .docker: "Docker"
     case .shared: "Общие хранилища"
     default: "Все находки"
     }
   }
-  private var header: some View {
+  private func header(wide: Bool) -> some View {
     VStack(alignment: .leading, spacing: 9) {
       HStack(alignment: .center, spacing: 10) {
         Image(
           systemName: project != nil
-            ? "folder.fill" : destination == .docker ? "square.3.layers.3d" : "externaldrive.fill"
+            ? "folder.fill"
+            : destination == .docker
+              ? "square.3.layers.3d" : destination == .triage ? "tag" : "externaldrive.fill"
         )
         .font(.system(size: 21, weight: .medium)).foregroundStyle(
           destination == .docker ? .blue : Surface.teal)
@@ -387,6 +439,15 @@ struct Inventory: View {
           } label: {
             Image(systemName: "arrow.up.forward.square")
           }.buttonStyle(.plain).foregroundStyle(.secondary).help("Показать проект в Finder")
+        } else if destination == .docker,
+          let item = dockerSummary.first(where: { $0.rule == dockerKind })
+            ?? store.report?.findings.first(where: { $0.rule == "docker-vm" })
+        {
+          Button {
+            goTo(item, detail: !wide)
+          } label: {
+            Label("Разобрать с Sol", systemImage: "text.bubble")
+          }.controlSize(.small)
         }
       }
       if let project {
@@ -469,7 +530,7 @@ struct Inventory: View {
         } else {
           Text("Объекты локального движка").foregroundStyle(.secondary)
         }
-      } else if let report = store.report {
+      } else if destination != .triage, let report = store.report {
         Text(report.date.formatted(date: .abbreviated, time: .shortened)).font(.callout)
           .foregroundStyle(.secondary)
       }
@@ -582,6 +643,10 @@ struct Inventory: View {
                   relation: relation(for: item) ?? relativePath(item)
                 ) { goTo(item, detail: !wide) }
               }
+              if wide, item.hasBackupInventory, item.id == selection {
+                BackupContents(store: store, item: item, focusKey: $focusKey)
+                  .padding(.leading, 23).padding(.vertical, 5).transition(.opacity)
+              }
               Divider().padding(.leading, 46)
             }
           }.padding(.horizontal, 10)
@@ -675,7 +740,7 @@ struct Inventory: View {
                 }.padding().frame(width: 320)
               }
           }
-          CleanupControl(
+          InventoryControl(
             kind: .confirmation(destructive: store.picks.values.contains { $0.method != .trash }),
             title: store.picks.isEmpty ? "Очистить выбранное" : store.confirmationTitle,
             identifier: "confirm-selection", enabled: store.busy == nil && !store.picks.isEmpty,

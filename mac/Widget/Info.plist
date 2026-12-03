@@ -6,8 +6,8 @@
 <key>CFBundleName</key><string>QtCleanWidget</string>
 <key>CFBundleDisplayName</key><string>QtClean</string>
 <key>CFBundlePackageType</key><string>XPC!</string>
-<key>CFBundleVersion</key><string>3</string>
-<key>CFBundleShortVersionString</key><string>0.2.1</string>
+<key>CFBundleVersion</key><string>4</string>
+<key>CFBundleShortVersionString</key><string>0.3.0</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
 <key>NSExtension</key><dict>

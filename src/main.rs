@@ -10,6 +10,20 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Commands {
+    /// Inspect backup file metadata and prove identical sibling archives locally.
+    InspectBackups {
+        #[arg(long)]
+        path: PathBuf,
+    },
+    /// Recheck an individual duplicate, then move it to the native Trash.
+    RecycleCopy {
+        #[arg(long)]
+        path: PathBuf,
+        #[arg(long)]
+        item: PathBuf,
+        #[arg(long)]
+        confirm: String,
+    },
     /// Serve the saved project inventory and review proposals to an owner's agent over stdio.
     Mcp {
         #[arg(long)]
@@ -82,6 +96,16 @@ fn run() -> io::Result<()> {
         .ok_or_else(|| io::Error::other("домашняя папка недоступна"))?
         .canonicalize()?;
     match cli.command {
+        Commands::InspectBackups { path } => {
+            print(&qtclean::cleanup::backup::BackupInventory::inspect(&path)?)
+        }
+        Commands::RecycleCopy {
+            path,
+            item,
+            confirm,
+        } => print(&qtclean::cleanup::backup::BackupInventory::recycle(
+            &path, &item, &confirm,
+        )?),
         Commands::Mcp {
             local_paths,
             report_dir,

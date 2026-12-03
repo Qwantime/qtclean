@@ -2,57 +2,72 @@ import AppKit
 import SwiftUI
 
 /// AppKit supplies checkbox tracking, Space activation, focus rings and VoiceOver.
-struct CleanupControl: NSViewRepresentable {
+struct InventoryControl: View {
   enum Kind {
     case checkbox(Bool)
     case confirmation(destructive: Bool)
+    case ask
   }
   let kind: Kind
   let title: String
   let identifier: String
   let enabled: Bool
   let action: () -> Void
+  var body: some View { NativeInventoryControl(control: self).disabled(!enabled) }
+}
+
+private struct NativeInventoryControl: NSViewRepresentable {
+  let control: InventoryControl
   final class Coordinator: NSObject {
     var action: () -> Void
     init(_ action: @escaping () -> Void) { self.action = action }
     @objc func press() { action() }
   }
-  func makeCoordinator() -> Coordinator { Coordinator(action) }
+  func makeCoordinator() -> Coordinator { Coordinator(control.action) }
   func makeNSView(context: Context) -> NSButton {
     let button = NSButton()
     button.target = context.coordinator
     button.action = #selector(Coordinator.press)
     button.setContentHuggingPriority(.required, for: .horizontal)
     button.setContentCompressionResistancePriority(.required, for: .horizontal)
-    switch kind {
+    switch control.kind {
     case .checkbox:
       button.setButtonType(.switch)
       button.controlSize = .regular
       button.title = ""
-    case .confirmation:
+    case .confirmation, .ask:
       button.setButtonType(.momentaryPushIn)
       button.bezelStyle = .rounded
       button.controlSize = .large
-      button.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
       button.imagePosition = .imageLeading
     }
     return button
   }
   func updateNSView(_ button: NSButton, context: Context) {
-    context.coordinator.action = action
-    button.identifier = NSUserInterfaceItemIdentifier(identifier)
-    button.setAccessibilityIdentifier(identifier)
-    button.setAccessibilityLabel(title)
-    button.isEnabled = enabled
-    switch kind {
+    context.coordinator.action = control.action
+    button.identifier = NSUserInterfaceItemIdentifier(control.identifier)
+    button.setAccessibilityIdentifier(control.identifier)
+    button.setAccessibilityLabel(control.title)
+    button.isEnabled = context.environment.isEnabled && control.enabled
+    switch control.kind {
     case .checkbox(let selected):
       button.state = selected ? .on : .off
     case .confirmation(let destructive):
-      button.title = title
-      button.bezelColor = destructive ? .systemRed : .systemTeal
+      button.title = control.title
+      button.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
+      button.bezelColor = button.isEnabled ? (destructive ? .systemRed : .systemTeal) : nil
+    case .ask:
+      button.title = control.title
+      button.image = NSImage(
+        systemSymbolName: "arrow.up.circle.fill", accessibilityDescription: nil)
+      button.bezelColor = button.isEnabled ? .systemTeal : nil
     }
   }
   func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSButton, context: Context) -> CGSize? {
-    nsView.fittingSize
+    let size = nsView.fittingSize
+    if case .ask = control.kind {
+      return CGSize(width: proposal.width ?? size.width, height: size.height)
+    }
+    return size
   }
 }

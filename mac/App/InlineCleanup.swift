@@ -58,10 +58,10 @@ struct CleanupOptionRow: View {
       let toggle = {
         withAnimation(reduce ? nil : .snappy(duration: 0.24)) { store.toggle(option.pick) }
       }
-      CleanupControl(
+      InventoryControl(
         kind: .checkbox(selected), title: "Выбрать " + option.name,
         identifier: "choose-" + option.id,
-        enabled: store.busy == nil && !store.finished.contains(option.id), action: toggle
+        enabled: store.busy == nil && store.canSelect(option.pick), action: toggle
       )
       .fixedSize().padding(.leading, 12)
       HStack(spacing: 12) {
@@ -212,13 +212,14 @@ struct InlineCleanup: View {
             .callout.monospacedDigit()
           ).foregroundStyle(.secondary)
           Spacer()
-          let all = rows.allSatisfy { store.picks[$0.id] != nil }
+          let selectable = rows.map(\.pick).filter(store.canSelect)
+          let all = !selectable.isEmpty && selectable.allSatisfy { store.picks[$0.id] != nil }
           Button(all ? "Снять выбор" : "Выбрать все \(rows.count)") {
             withAnimation(reduce ? nil : .smooth(duration: 0.2)) {
-              store.toggleAll(rows.map(\.pick))
+              store.toggleAll(selectable)
             }
           }
-          .buttonStyle(.link).disabled(store.busy != nil)
+          .buttonStyle(.link).disabled(store.busy != nil || selectable.isEmpty)
         } else {
           Spacer()
         }

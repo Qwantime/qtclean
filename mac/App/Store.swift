@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 import WidgetKit
@@ -9,9 +10,16 @@ final class Store: ObservableObject {
     didSet {
       index = InventoryIndex(report)
       choiceCache.removeAll()
+      backupInventories = [:]
+      backupErrors = [:]
     }
   }
   private(set) var index = InventoryIndex(nil)
+  let notebook: ReviewNotebook
+  private var reviewChanges: AnyCancellable?
+  @Published private(set) var backupInventories: [String: BackupInventory] = [:]
+  @Published private(set) var backupErrors: [String: String] = [:]
+  private var loadingBackups: Set<String> = []
   @Published var notes: [String: String] = [:]
   @Published var history: [CleanupRecord] = []
   @Published var receipt: Outcome?
@@ -41,6 +49,7 @@ final class Store: ObservableObject {
 
   init(
     load: Bool = true, defaults: UserDefaults = .standard, storage: URL? = nil,
+    reviewer: @escaping ReviewNotebook.Reply = SolClient.ask,
     runner: @escaping ([String]) async throws -> Data = Engine.run
   ) {
     run = runner
@@ -49,8 +58,10 @@ final class Store: ObservableObject {
       storage
       ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("QtClean", isDirectory: true)
+    notebook = ReviewNotebook(folder: folder, load: load, reply: reviewer)
     roots = load ? defaults.stringArray(forKey: "roots") ?? [] : []
     rules = load ? defaults.string(forKey: "rules") : nil
+    reviewChanges = notebook.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
     if load, let data = try? Data(contentsOf: folder.appendingPathComponent("last-cleanup.json")) {
       history = (try? JSONDecoder.wire.decode([CleanupRecord].self, from: data)) ?? []
     }
@@ -67,6 +78,43 @@ final class Store: ObservableObject {
   }
 
   private func restore(_ snapshot: Report) { report = snapshot }
+
+  func inspectBackups(_ item: Finding, reload: Bool = false) async {
+    guard item.hasBackupInventory, let path = item.path, let scan = report?.scanId,
+      reload || backupInventories[item.id] == nil
+    else { return }
+    let key = scan + "/" + item.id
+    guard loadingBackups.insert(key).inserted else { return }
+    defer { loadingBackups.remove(key) }
+    backupErrors[item.id] = nil
+    do {
+      let bytes = try await run(["inspect-backups", "--path", path])
+      let contents = try await Task.detached(priority: .utility) {
+        try JSONDecoder.wire.decode(BackupInventory.self, from: bytes)
+      }.value
+      guard report?.scanId == scan else { return }
+      backupInventories[item.id] = contents
+    } catch {
+      guard report?.scanId == scan else { return }
+      backupInventories[item.id] = nil
+      backupErrors[item.id] = error.localizedDescription
+    }
+  }
+  func setMark(_ mark: OwnerMark?, target: ReviewTarget) {
+    guard busy == nil else { return }
+    do {
+      try notebook.mark(mark, for: target)
+      if mark?.holds == true {
+        picks = picks.filter {
+          $0.key != target.key && (target.relative != nil || $0.value.parentID != target.finding)
+        }
+      }
+    } catch { issue = error.localizedDescription }
+  }
+  func canSelect(_ pick: Pick) -> Bool {
+    !finished.contains(pick.id) && notebook.entries[pick.parentID]?.mark?.holds != true
+      && notebook.entries[pick.id]?.mark?.holds != true
+  }
 
   func operation(
     _ label: String, mayCancel: Bool = true, _ body: @escaping @MainActor () async throws -> Void
@@ -140,7 +188,7 @@ final class Store: ObservableObject {
   }
   func toggleAll(_ visible: [Pick]) {
     guard busy == nil else { return }
-    let available = visible.filter { !finished.contains($0.id) }
+    let available = visible.filter(canSelect)
     let remove = available.allSatisfy { picks[$0.id] != nil }
     var updated = picks
     for pick in available {
@@ -149,7 +197,7 @@ final class Store: ObservableObject {
     picks = updated
   }
   func toggle(_ pick: Pick) {
-    guard busy == nil, !finished.contains(pick.id) else { return }
+    guard busy == nil, canSelect(pick) else { return }
     if picks.removeValue(forKey: pick.id) == nil { picks[pick.id] = pick }
   }
   var selected: [Pick] {
@@ -184,7 +232,7 @@ final class Store: ObservableObject {
   }
   func confirmSelection() {
     let batch = selected
-    guard !batch.isEmpty, busy == nil else { return }
+    guard !batch.isEmpty, batch.allSatisfy(canSelect), busy == nil else { return }
     reviewing = false
     stopping = false
     message = nil
@@ -200,6 +248,16 @@ final class Store: ObservableObject {
         if self.stopping { break }
         self.progress = (completed, batch.count, item.name)
         switch item.source {
+        case .duplicate(let root, let relative, let token):
+          let data = try await self.run([
+            "recycle-copy", "--path", root, "--item", relative, "--confirm", token,
+          ])
+          let outcome = try JSONDecoder.wire.decode(Outcome.self, from: data)
+          let expected = URL(fileURLWithPath: root).appendingPathComponent(relative).path
+          guard outcome.moved.count == 1, outcome.moved[0].source == expected else {
+            throw AppError(outcome.stopped ?? "Копия осталась на месте.")
+          }
+          transfers += outcome.moved
         case .file(let kind, let root, let days, let choice):
           let data = try await self.run([
             "recycle", "--kind", kind, "--path", root, "--days", String(days), "--item",

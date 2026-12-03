@@ -64,13 +64,19 @@ The bundled signatures live in rules/catalog.json. An additional local JSON cata
 
 ## Bring an agent
 
-Open **Агент** to copy a stdio MCP configuration for your own client. The default connection provides opaque IDs, classifications, sizes and relationships. The separate named option includes project paths, branch names and local evidence. The app starts no external model and sends no report automatically.
+Open a finding and press **Спросить Sol** to ask GPT‑6.2‑Sol about that folder, file or Docker object. The macOS client uses the installed Codex CLI and its ChatGPT login. A question sends the selected object's metadata, project relationships, relevant filenames and recent questions about that object. The inspector displays the answer in place and accepts follow-ups. Browsing and marking work offline.
+
+For project backup directories, the inspector lists individual files and their types. It compares same-sized sibling archives of the same format by SHA-256 and identifies a retained copy by name. Select an eligible extra copy and press **В Корзину** to confirm. The engine checks both files again, including filesystem identity, Git tracking, open files and Docker mounts. SHA-256 establishes byte equivalence. Backup restorability needs a separate check.
+
+Choose **Оставить**, **Проверить копию**, **Отложить** or **К удалению** to record your decision. **Мой разбор** brings marked items and conversations together across projects. Marks on individual files bind to their filesystem identity. A hold on a folder applies to its selectable children. Marking an item for removal records intent. Moving it requires a separate manual selection and confirmation.
+
+Open **Агент** to copy a stdio MCP configuration for another client. The default connection provides opaque IDs, classifications, sizes and relationships. The separate named option includes project paths, branch names and local evidence.
 
 The server reads the last completed scan. Its tools list projects, page through a project's resources and sessions, inspect a resource or session, and browse unassigned objects. A connected agent can call `propose_review` with the scan ID and advisory notes. Each note can suggest a project and session with a reason. Open **Предложения агента** to review them before accepting. The session and project IDs must exist in the same scan. Accepted suggestions appear alongside measured relationships and carry an agent label. The MCP server exposes no removal tools.
 
 For a file-based review, export a brief and import the returned notes. The review skill describes both workflows. [QtClean review skill](skills/qtclean-review/SKILL.md)
 
-The app stores its report, annotations and last move receipt in the user's Application Support/QtClean directory. A team-signed build can supply a shared App Group for the optional aggregate count and timestamp in the medium widget. The local widget reads volume capacity using its own sandbox. The repository contains synthetic test fixtures.
+The app stores its report, annotations, finding conversations, owner marks and last move receipt in the user's Application Support/QtClean directory. A team-signed build can supply a shared App Group for the optional aggregate count and timestamp in the medium widget. The local widget reads volume capacity using its own sandbox. The repository contains synthetic test fixtures.
 
 ## Development
 

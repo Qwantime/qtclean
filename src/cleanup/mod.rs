@@ -1,3 +1,4 @@
+pub mod backup;
 mod cargo;
 mod dependencies;
 mod npm;

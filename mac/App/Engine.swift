@@ -27,7 +27,10 @@ enum Engine {
     }
     return try await run(args, using: binary)
   }
-  static func run(_ args: [String], using binary: URL) async throws -> Data {
+  static func run(
+    _ args: [String], using binary: URL, directory: URL? = nil, input: URL? = nil,
+    environment: [String: String]? = nil
+  ) async throws -> Data {
     let job = Job()
     return try await withTaskCancellationHandler {
       let data = try await Task.detached(priority: .userInitiated) { () throws -> Data in
@@ -36,9 +39,13 @@ enum Engine {
         let errors = Pipe()
         task.executableURL = binary
         task.arguments = args
+        task.currentDirectoryURL = directory
+        if let environment { task.environment = environment }
         task.standardOutput = output
         task.standardError = errors
-        task.standardInput = FileHandle.nullDevice
+        let handle = try input.map(FileHandle.init(forReadingFrom:))
+        defer { try? handle?.close() }
+        task.standardInput = handle ?? FileHandle.nullDevice
         try job.start(task)
         // Drain the two independent pipes even if the engine fails during a scan.
         async let diagnostic = Task.detached { errors.fileHandleForReading.readDataToEndOfFile() }

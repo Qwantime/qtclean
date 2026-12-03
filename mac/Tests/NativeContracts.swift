@@ -7,22 +7,24 @@ enum NativeContracts {
   static func main() async throws {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
-    let store = Store(load: false) { args in
-      guard args.first == "choices" else {
-        throw AppError("Визуальная проверка допускает только чтение")
-      }
-      if CommandLine.arguments.count > 2 {
-        let binary = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-          .appendingPathComponent("target/release/qtclean")
-        return try await Engine.run(args, using: binary)
-      }
-      return try JSONEncoder.wire.encode([
-        CacheChoice(
-          title: nil, reason: nil,
-          path: "/Work/Projects/Studio/target/debug/incremental/studio-1/s-build", bytes: 2048,
-          token: "preview")
-      ])
-    }
+    let store = Store(
+      load: false,
+      runner: { args in
+        guard args.first == "choices" || args.first == "inspect-backups" else {
+          throw AppError("Визуальная проверка допускает только чтение")
+        }
+        if CommandLine.arguments.count > 2 {
+          let binary = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+            .appendingPathComponent("target/release/qtclean")
+          return try await Engine.run(args, using: binary)
+        }
+        return try JSONEncoder.wire.encode([
+          CacheChoice(
+            title: nil, reason: nil,
+            path: "/Work/Projects/Studio/target/debug/incremental/studio-1/s-build", bytes: 2048,
+            token: "preview")
+        ])
+      })
     let items = [
       Finding(
         id: "1", rule: "cargo-target", title: "Cargo · результаты сборки", group: .build,
@@ -99,6 +101,14 @@ enum NativeContracts {
         ])
     ]
     store.report = sample
+    let vm = Finding(
+      id: "vm", rule: "docker-vm", title: "Docker", group: .docker, verdict: .protected,
+      path: nil, bytes: 9_000_000_000, partial: false, evidence: [], cleanup: nil)
+    let vmContext = ReviewContext(
+      item: vm, file: nil, inventory: nil, error: nil, index: store.index, mark: nil)
+    precondition(
+      vmContext.linkedCount == 1 && vmContext.linkedResources.first?.rule == "docker-build"
+        && vmContext.linkedResources.first?.bytes == 7_800_000_000)
     precondition(store.index.projects.count == 1 && store.index.owners["4"]?.count == 1)
     let choice = CacheChoice(
       title: nil, reason: nil, path: "/Work/Projects/Studio/target/debug/incremental/session",
@@ -142,6 +152,18 @@ enum NativeContracts {
       appearance: .aqua, size: NSSize(width: 780, height: 520))
     try await testQueue(items[0])
     try await testTwoPresses(report: sample, source: items[0])
+    try await testFindingReview(
+      at: target.deletingLastPathComponent().appendingPathComponent("review-dark.png"))
+    if let id = ProcessInfo.processInfo.environment["QTCLEAN_TEST_REVIEW_ID"],
+      let f = store.index.items[id], let p = store.index.owners[id]?.first
+    {
+      await store.inspectBackups(f)
+      try await render(
+        Inventory(store: store, destination: .project(p.id), finding: id),
+        to: target.deletingLastPathComponent().appendingPathComponent("review-local.png"),
+        appearance: .darkAqua,
+        size: NSSize(width: 1350, height: 780))
+    }
     print("Native contracts passed.")
   }
   @MainActor
@@ -149,14 +171,16 @@ enum NativeContracts {
     let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: temp) }
     var requests: [String] = []
-    let store = Store(load: false, storage: temp) { args in
-      precondition(args.first == "recycle")
-      let path = args[args.firstIndex(of: "--item")! + 1]
-      requests.append(path)
-      if requests.count == 2 { throw AppError("Файл изменился") }
-      return try JSONEncoder.wire.encode(
-        Outcome(moved: [.init(source: path, trash: nil)], stopped: nil))
-    }
+    let store = Store(
+      load: false, storage: temp,
+      runner: { args in
+        precondition(args.first == "recycle")
+        let path = args[args.firstIndex(of: "--item")! + 1]
+        requests.append(path)
+        if requests.count == 2 { throw AppError("Файл изменился") }
+        return try JSONEncoder.wire.encode(
+          Outcome(moved: [.init(source: path, trash: nil)], stopped: nil))
+      })
     store.confirmSelection()
     precondition(store.busy == nil && requests.isEmpty)
     for name in ["a", "b", "c"] {
@@ -187,18 +211,20 @@ enum NativeContracts {
     let path = source.path! + "/debug/incremental/unit-1/old"
     let sample = CacheChoice(title: nil, reason: nil, path: path, bytes: 1024, token: "demo")
     var actions: [String] = []
-    let store = Store(load: false, storage: temp) { args in
-      switch args.first {
-      case "choices": return try JSONEncoder.wire.encode([sample])
-      case "recycle":
-        let which = args[args.firstIndex(of: "--item")! + 1]
-        actions.append(which)
-        return try JSONEncoder.wire.encode(
-          Outcome(moved: [.init(source: which, trash: nil)], stopped: nil))
-      case "scan": return try JSONEncoder.wire.encode(report)
-      default: throw AppError("Неожиданное действие теста")
-      }
-    }
+    let store = Store(
+      load: false, storage: temp,
+      runner: { args in
+        switch args.first {
+        case "choices": return try JSONEncoder.wire.encode([sample])
+        case "recycle":
+          let which = args[args.firstIndex(of: "--item")! + 1]
+          actions.append(which)
+          return try JSONEncoder.wire.encode(
+            Outcome(moved: [.init(source: which, trash: nil)], stopped: nil))
+        case "scan": return try JSONEncoder.wire.encode(report)
+        default: throw AppError("Неожиданное действие теста")
+        }
+      })
     store.report = report
     let window = NSWindow(
       contentRect: NSRect(x: -20000, y: -20000, width: 1120, height: 660), styleMask: [.borderless],

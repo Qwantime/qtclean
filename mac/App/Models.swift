@@ -130,15 +130,16 @@ struct CacheListing: Identifiable {
 struct Pick: Identifiable {
   enum Source {
     case object(ObjectTicket)
+    case duplicate(root: String, relative: String, token: String)
     case file(kind: String, root: String, days: Int, choice: CacheChoice)
   }
-  let id, name, detail: String
+  let id, parentID, name, detail: String
   let bytes: Int64?
   let source: Source
   enum Method: String { case trash, docker, git }
   var method: Method {
     switch source {
-    case .file: .trash
+    case .duplicate, .file: .trash
     case .object(let t): t.object.kind == "worktree" ? .git : .docker
     }
   }
@@ -152,6 +153,7 @@ struct Pick: Identifiable {
   init?(_ f: Finding) {
     guard let ticket = f.action else { return nil }
     id = f.id
+    parentID = f.id
     name = f.title
     detail = f.shortPath ?? ticket.object.id ?? f.title
     bytes = f.bytes
@@ -160,10 +162,23 @@ struct Pick: Identifiable {
   init?(_ f: Finding, entry: CacheChoice, days: Int) {
     guard entry.reason == nil, let root = f.path, let kind = f.cleanup else { return nil }
     id = entry.path
+    parentID = f.id
     name = entry.title ?? (entry.path as NSString).lastPathComponent
     detail = (entry.path as NSString).abbreviatingWithTildeInPath
     bytes = entry.bytes
     source = .file(kind: kind, root: root, days: days, choice: entry)
+  }
+  init?(_ f: Finding, copy: BackupInventory.File) {
+    guard f.hasBackupInventory, let root = f.path, let token = copy.duplicate?.token else {
+      return nil
+    }
+    parentID = f.id
+    id = ReviewTarget(f, copy).key
+    name = (copy.relative as NSString).lastPathComponent
+    let path = URL(fileURLWithPath: root).appendingPathComponent(copy.relative)
+    detail = (path.path as NSString).abbreviatingWithTildeInPath
+    bytes = copy.bytes
+    source = .duplicate(root: root, relative: copy.relative, token: token)
   }
 }
 struct InventoryIndex {
@@ -189,6 +204,16 @@ struct InventoryIndex {
     }
   }
   func ids(in project: Project) -> Set<String> { memberships[project.id] ?? [] }
+  func related(to item: Finding) -> [Finding] {
+    let children =
+      item.rule == "docker-vm"
+      ? items.values.filter(\.isDockerSummary)
+      : (item.related ?? []).compactMap { items[$0] }
+    return children.sorted {
+      if $0.bytes != $1.bytes { return ($0.bytes ?? -1) > ($1.bytes ?? -1) }
+      return $0.id < $1.id
+    }
+  }
 }
 struct CleanupRecord: Codable {
   let id, name, detail, effect: String
