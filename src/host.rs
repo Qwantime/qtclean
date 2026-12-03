@@ -1,0 +1,162 @@
+use std::{
+    ffi::OsString,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+pub struct Reply {
+    code: Option<i32>,
+    bytes: Vec<u8>,
+}
+impl Reply {
+    pub fn success(&self) -> bool {
+        self.code == Some(0)
+    }
+    pub fn output(self) -> io::Result<Vec<u8>> {
+        if self.success() {
+            Ok(self.bytes)
+        } else {
+            Err(io::Error::other("команда завершилась с ошибкой"))
+        }
+    }
+}
+
+/// All clients collect bounded evidence. Never read user input or invoke a shell.
+pub fn command(
+    tool: &str,
+    args: &[&str],
+    cwd: Option<&Path>,
+    seconds: u64,
+    cap: usize,
+) -> io::Result<Reply> {
+    let mut proc = Command::new(tool);
+    let path = if cfg!(target_os = "macos") {
+        OsString::from(
+            "/usr/bin:/usr/sbin:/bin:/sbin:/opt/homebrew/bin:/usr/local/bin:/Applications/Docker.app/Contents/Resources/bin",
+        )
+    } else {
+        std::env::var_os("PATH").unwrap_or_default()
+    };
+    proc.args(args)
+        .env_clear()
+        .env("PATH", path)
+        .env("LC_ALL", "C")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if let Some(home) = std::env::home_dir() {
+        proc.env("HOME", home);
+    }
+    #[cfg(windows)]
+    if let Some(root) = std::env::var_os("SystemRoot") {
+        proc.env("SystemRoot", root);
+    }
+    if let Some(cwd) = cwd {
+        proc.current_dir(cwd);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        proc.process_group(0);
+    }
+    let mut child = proc.spawn()?;
+    let mut pipe = child.stdout.take().unwrap();
+    let reader = thread::spawn(move || -> io::Result<Vec<u8>> {
+        let mut out = Vec::new();
+        pipe.by_ref().take(cap as u64 + 1).read_to_end(&mut out)?;
+        if out.len() > cap {
+            return Err(io::Error::other("ответ превысил лимит"));
+        }
+        Ok(out)
+    });
+    let deadline = Instant::now() + Duration::from_secs(seconds);
+    let mut status = None;
+    loop {
+        if status.is_none() {
+            status = child.try_wait()?;
+        }
+        if status.is_some() && reader.is_finished() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            #[cfg(unix)]
+            // Only signal the private group created for this invocation.
+            unsafe {
+                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "превышено время ожидания",
+            ));
+        }
+        thread::sleep(Duration::from_millis(4));
+    }
+    Ok(Reply {
+        code: status.and_then(|s| s.code()),
+        bytes: reader
+            .join()
+            .map_err(|_| io::Error::other("ошибка чтения"))??,
+    })
+}
+
+pub fn git(cwd: &Path, args: &[&str]) -> io::Result<Reply> {
+    let mut opts = vec![
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "core.untrackedCache=false",
+        "-c",
+        "core.hooksPath=/dev/null",
+    ];
+    opts.extend_from_slice(args);
+    command("git", &opts, Some(cwd), 12, 4 * 1024 * 1024)
+}
+
+pub struct Activity(Vec<PathBuf>);
+impl Activity {
+    pub fn observe() -> io::Result<Self> {
+        #[cfg(unix)]
+        {
+            // A user's cwd and mapped/open files are local evidence of use.
+            let uid = unsafe { libc::getuid() }.to_string();
+            let out = command(
+                "lsof",
+                &["-nP", "-a", "-u", &uid, "-F0n"],
+                None,
+                12,
+                16 * 1024 * 1024,
+            )?
+            .output()?;
+            use std::os::unix::ffi::OsStrExt;
+            let paths: Vec<_> = out
+                .split(|b| *b == 0)
+                .filter_map(|field| {
+                    let field = field.strip_prefix(b"\n").unwrap_or(field);
+                    let raw = field.strip_prefix(b"n/")?;
+                    let mut path = vec![b'/'];
+                    path.extend(raw);
+                    Some(PathBuf::from(std::ffi::OsStr::from_bytes(&path)))
+                })
+                .collect();
+            if paths.is_empty() {
+                return Err(io::Error::other("список открытых файлов недоступен"));
+            }
+            Ok(Self(paths))
+        }
+        #[cfg(not(unix))]
+        {
+            Err(io::Error::other("проверка открытых файлов недоступна"))
+        }
+    }
+    pub fn uses(&self, root: &Path) -> bool {
+        self.0.iter().any(|p| p.starts_with(root))
+    }
+}

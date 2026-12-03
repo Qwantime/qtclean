@@ -1,0 +1,407 @@
+{
+  "schema": 1,
+  "revision": "2026.12.1",
+  "rules": [
+    {
+      "id": "npm-content",
+      "anchor": "home",
+      "path": ".npm/_cacache/content-v2/sha512",
+      "title": "npm · объекты SHA-512",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "npm-npx",
+      "anchor": "home",
+      "path": ".npm/_npx",
+      "title": "npm · установки npx",
+      "group": "packages",
+      "verdict": "review",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "cargo-cache",
+      "anchor": "home",
+      "path": ".cargo/registry",
+      "title": "Cargo · реестр пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "uv-cache",
+      "anchor": "home",
+      "path": ".cache/uv",
+      "title": "uv · кэш пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "pnpm-mac",
+      "anchor": "home",
+      "path": "Library/pnpm/store",
+      "title": "pnpm · хранилище пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "pnpm-linux",
+      "anchor": "home",
+      "path": ".local/share/pnpm/store",
+      "title": "pnpm · хранилище пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "pnpm-metadata",
+      "anchor": "home",
+      "path": "Library/Caches/pnpm",
+      "title": "pnpm · метаданные",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "brew-cache",
+      "anchor": "home",
+      "path": "Library/Caches/Homebrew",
+      "title": "Homebrew · загрузки",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "go-mac",
+      "anchor": "home",
+      "path": "Library/Caches/go-build",
+      "title": "Go · кэш компилятора",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "go-linux",
+      "anchor": "home",
+      "path": ".cache/go-build",
+      "title": "Go · кэш компилятора",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "swift-cache",
+      "anchor": "home",
+      "path": "Library/Caches/org.swift.swiftpm",
+      "title": "SwiftPM · кэш пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "bun-cache",
+      "anchor": "home",
+      "path": ".bun/install/cache",
+      "title": "Bun · кэш пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "pip-mac",
+      "anchor": "home",
+      "path": "Library/Caches/pip",
+      "title": "pip · кэш пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "pip-linux",
+      "anchor": "home",
+      "path": ".cache/pip",
+      "title": "pip · кэш пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "playwright-mac",
+      "anchor": "home",
+      "path": "Library/Caches/ms-playwright",
+      "title": "Playwright · браузеры",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "playwright-linux",
+      "anchor": "home",
+      "path": ".cache/ms-playwright",
+      "title": "Playwright · браузеры",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "puppeteer",
+      "anchor": "home",
+      "path": ".cache/puppeteer",
+      "title": "Puppeteer · браузеры",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "devtools-mcp",
+      "anchor": "home",
+      "path": ".cache/chrome-devtools-mcp",
+      "title": "Chrome DevTools MCP · файлы запуска",
+      "group": "packages",
+      "verdict": "review",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "codex-install",
+      "anchor": "home",
+      "path": ".cache/codex-runtimes/codex-runtime-install-*",
+      "title": "Codex · промежуточная установка",
+      "group": "agents",
+      "verdict": "review",
+      "reason": "Совпала сигнатура каталога установки. Для решения важны активный runtime и его ссылки."
+    },
+    {
+      "id": "codex-runtime",
+      "anchor": "home",
+      "path": ".cache/codex-runtimes/codex-primary-runtime",
+      "title": "Codex · установленный runtime",
+      "group": "agents",
+      "verdict": "protected",
+      "reason": "Установленный runtime может обслуживать текущие сеансы."
+    },
+    {
+      "id": "codex-history",
+      "anchor": "home",
+      "path": ".codex/sessions",
+      "title": "Codex · история сеансов",
+      "group": "agents",
+      "verdict": "protected",
+      "reason": "Сеансы могут содержать единственную копию работы. Измеряются только метаданные файлов."
+    },
+    {
+      "id": "claude-history",
+      "anchor": "home",
+      "path": ".claude/projects",
+      "title": "Claude · данные проектов",
+      "group": "agents",
+      "verdict": "protected",
+      "reason": "Истории и данные проектов могут понадобиться для продолжения работы."
+    },
+    {
+      "id": "rust-toolchains",
+      "anchor": "home",
+      "path": ".rustup/toolchains",
+      "title": "Rust · установленные toolchain",
+      "group": "packages",
+      "verdict": "protected",
+      "reason": "Компиляторы используются несколькими проектами."
+    },
+    {
+      "id": "docker-vm",
+      "anchor": "home",
+      "path": "Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw",
+      "title": "Docker Desktop · диск виртуальной машины",
+      "group": "docker",
+      "verdict": "protected",
+      "reason": "Выделенные блоки на Mac. Внутри находятся образы, тома и кэш из отчёта Docker."
+    },
+    {
+      "id": "derived",
+      "anchor": "home",
+      "path": "Library/Developer/Xcode/DerivedData",
+      "title": "Xcode · Derived Data",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Содержит сборки, индексы и журналы Xcode."
+    },
+    {
+      "id": "cargo-target",
+      "anchor": "project",
+      "path": "target",
+      "title": "Cargo · результаты сборки",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Каталог сборки или зависимостей. Внутри могут быть действующие программы и локальные изменения.",
+      "marker": "Cargo.toml"
+    },
+    {
+      "id": "swift-build",
+      "anchor": "project",
+      "path": ".build",
+      "title": "SwiftPM · результаты сборки",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Каталог сборки или зависимостей. Внутри могут быть действующие программы и локальные изменения.",
+      "marker": "Package.swift"
+    },
+    {
+      "id": "next-build",
+      "anchor": "project",
+      "path": ".next",
+      "title": "Next.js · результаты сборки",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Каталог сборки или зависимостей. Внутри могут быть действующие программы и локальные изменения.",
+      "marker": "package.json"
+    },
+    {
+      "id": "node-modules",
+      "anchor": "project",
+      "path": "node_modules",
+      "title": "Node.js · зависимости",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Каталог сборки или зависимостей. Внутри могут быть действующие программы и локальные изменения.",
+      "marker": "package.json"
+    },
+    {
+      "id": "turbo",
+      "anchor": "project",
+      "path": ".turbo",
+      "title": "Turborepo · кэш",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Каталог сборки или зависимостей. Внутри могут быть действующие программы и локальные изменения.",
+      "marker": "package.json"
+    },
+    {
+      "id": "python-env",
+      "anchor": "project",
+      "path": ".venv",
+      "title": "Python · виртуальная среда",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Каталог сборки или зависимостей. Внутри могут быть действующие программы и локальные изменения."
+    },
+    {
+      "id": "workspace-local",
+      "anchor": "project",
+      "path": ".local",
+      "title": "Локальные материалы проекта",
+      "group": "workspace",
+      "verdict": "review",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "workspace-runtime",
+      "anchor": "project",
+      "path": ".runtime",
+      "title": "Рабочие данные проекта",
+      "group": "workspace",
+      "verdict": "review",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "migration",
+      "anchor": "project",
+      "path": ".migration-private",
+      "title": "Материалы миграции",
+      "group": "workspace",
+      "verdict": "protected",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "backups",
+      "anchor": "project",
+      "path": "backups",
+      "title": "Резервные копии",
+      "group": "workspace",
+      "verdict": "protected",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "runtime-backups",
+      "anchor": "project",
+      "path": ".runtime/local-backups",
+      "title": "Резервные копии проекта",
+      "group": "workspace",
+      "verdict": "protected",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "recovery",
+      "anchor": "project",
+      "path": ".local/recovery",
+      "title": "Материалы восстановления",
+      "group": "workspace",
+      "verdict": "protected",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "disaster-recovery",
+      "anchor": "project",
+      "path": ".local/disaster-recovery",
+      "title": "Материалы восстановления",
+      "group": "workspace",
+      "verdict": "protected",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "local-db",
+      "anchor": "project",
+      "path": ".local/mysql",
+      "title": "Локальная база MySQL",
+      "group": "workspace",
+      "verdict": "protected",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "audit-packages",
+      "anchor": "project",
+      "path": ".local/audit-runtime-packages",
+      "title": "Пакеты проверочного окружения",
+      "group": "workspace",
+      "verdict": "review",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "audit-trees",
+      "anchor": "project",
+      "path": ".local/audit-worktrees",
+      "title": "Рабочие копии проверок",
+      "group": "workspace",
+      "verdict": "review",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "preview",
+      "anchor": "project",
+      "path": ".local/design-preview-*",
+      "title": "Каталог предпросмотра",
+      "group": "workspace",
+      "verdict": "review",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "retained-deps",
+      "anchor": "project",
+      "path": ".local/locked-target-deps",
+      "title": "Сохранённые зависимости сборки",
+      "group": "workspace",
+      "verdict": "review",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "runtime-imports",
+      "anchor": "project",
+      "path": ".runtime/legacy-source-imports",
+      "title": "Импортированные исходники",
+      "group": "workspace",
+      "verdict": "protected",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    }
+  ]
+}

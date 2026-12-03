@@ -1,0 +1,279 @@
+mod cargo;
+mod npm;
+
+use crate::{
+    disk,
+    model::{CleanupKind, digest, now},
+};
+use serde::Serialize;
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+    time::UNIX_EPOCH,
+};
+
+const BATCH: usize = 24;
+#[derive(Serialize)]
+pub struct Entry {
+    path: PathBuf,
+    bytes: u64,
+    stamp: String,
+}
+#[derive(Serialize)]
+pub struct Plan {
+    schema: u8,
+    kind: CleanupKind,
+    root: PathBuf,
+    days: u16,
+    entries: Vec<Entry>,
+    token: String,
+}
+#[derive(Serialize)]
+pub struct Outcome {
+    moved: Vec<Transfer>,
+    stopped: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Transfer {
+    source: PathBuf,
+    trash: Option<PathBuf>,
+}
+
+#[cfg(target_os = "macos")]
+fn mac_trash(p: &Path) -> io::Result<Option<PathBuf>> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    let name = NSString::from_str(
+        p.to_str()
+            .ok_or_else(|| io::Error::other("путь не представим в UTF-8"))?,
+    );
+    let mut dest = None;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&NSURL::fileURLWithPath(&name), Some(&mut dest))
+        .map_err(|e| io::Error::other(e.localizedDescription().to_string()))?;
+    Ok(dest
+        .and_then(|url| url.path())
+        .map(|s| PathBuf::from(s.to_string())))
+}
+
+fn metadata_stamp(path: &Path) -> io::Result<String> {
+    let m = fs::symlink_metadata(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok(format!(
+            "{}:{}:{}:{}:{}:{}:{}",
+            m.dev(),
+            m.ino(),
+            m.len(),
+            m.mtime(),
+            m.mtime_nsec(),
+            m.ctime(),
+            m.ctime_nsec()
+        ))
+    }
+    #[cfg(not(unix))]
+    {
+        Ok(format!("{}:{:?}", m.len(), m.modified()?))
+    }
+}
+fn old(path: &Path, cutoff: u64) -> bool {
+    fs::symlink_metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .is_some_and(|d| d.as_secs() < cutoff)
+}
+fn modified(path: &Path) -> Option<std::time::SystemTime> {
+    fs::symlink_metadata(path).ok()?.modified().ok()
+}
+fn regular(path: &Path) -> io::Result<()> {
+    if disk::physical(path) && disk::real_file(path) {
+        Ok(())
+    } else {
+        Err(io::Error::other("файл изменился или является ссылкой"))
+    }
+}
+impl Plan {
+    pub fn prepare(home: &Path, kind: CleanupKind, root: &Path, days: u16) -> io::Result<Self> {
+        if !(1..=3650).contains(&days)
+            || disk::preserved(root)
+            || !disk::physical(root)
+            || !root.is_dir()
+        {
+            return Err(io::Error::other(
+                "проверьте путь к исходной папке и возраст от 1 до 3650 дней",
+            ));
+        }
+        let cutoff = now().saturating_sub(u64::from(days) * 86400);
+        let mut entries = match kind {
+            CleanupKind::Npm => npm::candidates(home, root, cutoff)?,
+            CleanupKind::Cargo => cargo::candidates(root, cutoff)?,
+        };
+        entries.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
+        entries.truncate(BATCH);
+        if kind == CleanupKind::Npm {
+            for e in &entries {
+                npm::verify(root, &e.path)?;
+            }
+        }
+        let token = digest(&serde_json::to_vec(&(1, kind, root, days, &entries))?);
+        Ok(Self {
+            schema: 1,
+            kind,
+            root: root.into(),
+            days,
+            entries,
+            token,
+        })
+    }
+    pub fn apply(
+        home: &Path,
+        kind: CleanupKind,
+        root: &Path,
+        days: u16,
+        confirm: &str,
+    ) -> io::Result<Outcome> {
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = (home, kind, root, days, confirm);
+            Err(io::Error::other(
+                "для этой платформы пока доступна только инвентаризация",
+            ))
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let plan = Self::prepare(home, kind, root, days)?;
+            plan.execute(confirm, mac_trash)
+        }
+    }
+    #[cfg(any(target_os = "macos", test))]
+    fn execute(
+        &self,
+        confirm: &str,
+        mut recycle: impl FnMut(&Path) -> io::Result<Option<PathBuf>>,
+    ) -> io::Result<Outcome> {
+        if self.token != confirm || self.entries.is_empty() {
+            return Err(io::Error::other(
+                "план пуст или изменился. Обновите предварительный просмотр",
+            ));
+        }
+        // Hold the same profile lock as Cargo until all selected sessions have been moved.
+        let _locks = if self.kind == CleanupKind::Cargo {
+            cargo::locks(&self.root, &self.entries)?
+        } else {
+            Vec::new()
+        };
+        if self.kind == CleanupKind::Cargo {
+            let current = Self::prepare(&self.root, self.kind, &self.root, self.days)?;
+            if current.token != self.token {
+                return Err(io::Error::other("состав сборочного кэша изменился"));
+            }
+        }
+        let activity = crate::host::Activity::observe()?;
+        let mut result = Outcome {
+            moved: vec![],
+            stopped: None,
+        };
+        for entry in &self.entries {
+            let mut one = || -> io::Result<Option<PathBuf>> {
+                if !disk::physical(&entry.path) || activity.uses(&entry.path) {
+                    return Err(io::Error::other("путь изменился или занят процессом"));
+                }
+                let stamp = match self.kind {
+                    CleanupKind::Npm => {
+                        npm::verify(&self.root, &entry.path)?;
+                        metadata_stamp(&entry.path)?
+                    }
+                    CleanupKind::Cargo => cargo::session(&entry.path)?.stamp,
+                };
+                if stamp != entry.stamp {
+                    return Err(io::Error::other("содержимое изменилось после просмотра"));
+                }
+                recycle(&entry.path)
+            };
+            match one() {
+                Ok(trash) => result.moved.push(Transfer {
+                    source: entry.path.clone(),
+                    trash,
+                }),
+                Err(e) => {
+                    result.stopped = Some(format!("{} — {e}", entry.path.display()));
+                    break;
+                }
+            }
+        }
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha512};
+    #[cfg(unix)]
+    fn fixture() -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join(".npm/_cacache/content-v2/sha512");
+        let key = format!("{:x}", Sha512::digest(b"sample"));
+        let bucket = root.join(&key[..2]).join(&key[2..4]);
+        fs::create_dir_all(&bucket).unwrap();
+        let file = bucket.join(&key[4..]);
+        fs::write(&file, b"sample").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + std::time::Duration::from_secs(86400))
+            .unwrap();
+        (dir, root, file)
+    }
+    #[test]
+    #[cfg(unix)]
+    fn explicit_consent_and_changed_content() {
+        let (dir, root, file) = fixture();
+        let home = dir.path().canonicalize().unwrap();
+        let p = Plan::prepare(&home, CleanupKind::Npm, &root, 1).unwrap();
+        assert_eq!(p.entries.len(), 1);
+        assert!(p.execute("wrong", |_| panic!()).is_err());
+        fs::write(&file, b"edited").unwrap();
+        assert!(Plan::apply(&home, CleanupKind::Npm, &root, 1, &p.token).is_err());
+        assert!(file.exists());
+    }
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn exact_batch_and_retry() {
+        let (dir, root, file) = fixture();
+        let home = dir.path().canonicalize().unwrap();
+        let p = Plan::prepare(&home, CleanupKind::Npm, &root, 1).unwrap();
+        let dest = home.join("fixture-recycle");
+        let outcome = p
+            .execute(&p.token, |item| {
+                fs::rename(item, &dest)?;
+                Ok(Some(dest.clone()))
+            })
+            .unwrap();
+        assert_eq!(outcome.moved.len(), 1);
+        assert_eq!(outcome.moved[0].source, file);
+        assert_eq!(fs::read(dest).unwrap(), b"sample");
+        assert!(Plan::apply(&home, CleanupKind::Npm, &root, 1, &p.token).is_err());
+    }
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn an_open_cache_object_is_retained() {
+        let (dir, root, file) = fixture();
+        let home = dir.path().canonicalize().unwrap();
+        let plan = Plan::prepare(&home, CleanupKind::Npm, &root, 1).unwrap();
+        let _handle = fs::File::open(&file).unwrap();
+        let result = plan
+            .execute(&plan.token, |_| panic!("open file reached recycler"))
+            .unwrap();
+        assert!(result.moved.is_empty());
+        assert!(result.stopped.is_some());
+        assert!(file.exists());
+    }
+}
