@@ -129,11 +129,11 @@ struct ReviewPanel: View {
         Label("Из прошлой проверки", systemImage: "clock.arrow.circlepath").font(.caption)
           .foregroundStyle(.secondary)
       }
-      Text(turn.answer.assessment).font(.callout)
+      Text(turn.answer.assessment).font(.body).lineSpacing(3)
       ForEach(Array(turn.answer.reasons.prefix(4).enumerated()), id: \.offset) { _, reason in
         HStack(alignment: .firstTextBaseline, spacing: 5) {
           Image(systemName: "circle.fill").font(.system(size: 4)).foregroundStyle(.secondary)
-          Text(reason).font(.caption)
+          Text(reason).font(.callout).lineSpacing(3)
         }
       }
       Text(turn.answer.nextStep).font(.callout.weight(.medium))
@@ -152,6 +152,7 @@ struct BackupContents: View {
   @Binding var focusKey: String?
   @State private var expanded = false
   @State private var scope = Scope.all
+  @AppStorage("backup-order") private var order: InventoryOrder = .newest
   @State private var query = ""
   @Environment(\.accessibilityReduceMotion) private var reduce
   var body: some View {
@@ -179,6 +180,11 @@ struct BackupContents: View {
             && (query.isEmpty || $0.relative.localizedCaseInsensitiveContains(query)
               || $0.role.localizedCaseInsensitiveContains(query))
         }
+        .sorted {
+          order.before(
+            $0.modified > 0 ? $0.modified : nil, $1.modified > 0 ? $1.modified : nil, $0.bytes,
+            $1.bytes, $0.relative, $1.relative)
+        }
         HStack {
           Picker("Тип файлов", selection: $scope) {
             Text("Все файлы").tag(Scope.all)
@@ -188,10 +194,16 @@ struct BackupContents: View {
             }
           }.labelsHidden().controlSize(.small).fixedSize()
           Spacer()
-          if !copies.isEmpty {
-            Text("Копии · " + Finding.format(copies.reduce(0) { $0 + $1.bytes }))
-              .font(.caption.monospacedDigit()).foregroundStyle(Surface.teal)
-          }
+          OrderPicker(order: $order)
+        }
+        if !copies.isEmpty {
+          Button {
+            scope = scope == .copies ? .all : .copies
+          } label: {
+            Label(
+              "Точные копии · \(copies.count) · "
+                + Finding.format(copies.reduce(0) { $0 + $1.bytes }), systemImage: "doc.on.doc")
+          }.buttonStyle(.link).font(.callout)
         }
         if list.partial || list.hashesLimited {
           Text(
@@ -249,6 +261,11 @@ struct BackupContents: View {
       } label: {
         VStack(alignment: .leading, spacing: 3) {
           Text(file.relative).font(.callout.weight(.medium)).lineLimit(2).truncationMode(.middle)
+          HStack(spacing: 6) {
+            if let fact = file.assessment, file.duplicate == nil { StatusLabel(assessment: fact) }
+            Text(Assessment.date(file.modified)).font(.caption.monospacedDigit()).foregroundStyle(
+              .secondary)
+          }
           HStack(spacing: 5) {
             Text(file.duplicate != nil ? "Точная копия" : file.role)
               .foregroundStyle(file.duplicate != nil ? Surface.teal : .secondary)

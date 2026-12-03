@@ -150,6 +150,7 @@ enum NativeContracts {
       Inventory(store: store),
       to: target.deletingLastPathComponent().appendingPathComponent("compact.png"),
       appearance: .aqua, size: NSSize(width: 780, height: 520))
+    try await testOperator(project: sample.projects![0], source: items[0])
     try await testQueue(items[0])
     try await testTwoPresses(report: sample, source: items[0])
     try await testFindingReview(
@@ -158,6 +159,11 @@ enum NativeContracts {
       let f = store.index.items[id], let p = store.index.owners[id]?.first
     {
       await store.inspectBackups(f)
+      _ = try await store.loadOffer(p)
+      try await render(
+        Inventory(store: store, destination: .project(p.id)),
+        to: target.deletingLastPathComponent().appendingPathComponent("proposal-local.png"),
+        appearance: .darkAqua, size: NSSize(width: 1160, height: 720))
       try await render(
         Inventory(store: store, destination: .project(p.id), finding: id),
         to: target.deletingLastPathComponent().appendingPathComponent("review-local.png"),
@@ -235,11 +241,11 @@ enum NativeContracts {
     window.orderBack(nil)
     defer { window.orderOut(nil) }
     for _ in 0..<80 {
-      if button("choose-" + path, in: host) != nil { break }
+      if button("choose-proposal", in: host) != nil { break }
       try await Task.sleep(for: .milliseconds(20))
     }
-    guard let choice = button("choose-" + path, in: host), choice.isEnabled else {
-      throw AppError("В открытом проекте нет доступного чекбокса")
+    guard let choice = button("choose-proposal", in: host), choice.isEnabled else {
+      throw AppError("В открытом проекте нет готового предложения")
     }
     choice.performClick(nil)
     try await Task.sleep(for: .milliseconds(40))

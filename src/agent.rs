@@ -68,7 +68,13 @@ struct Snapshot<'a> {
 }
 impl Snapshot<'_> {
     fn finding(&self, v: &Value) -> Value {
-        let mut out = json!({"id":v["id"],"rule":v["rule"],"verdict":v["verdict"],"group":v["group"],"bytes":v["bytes"],"related":v["related"],"selectable":!v["action"].is_null() || !v["cleanup"].is_null()});
+        let docker_review = v["group"] == "docker" && !v["action"].is_null();
+        let mut out = json!({
+            "id":v["id"], "rule":v["rule"], "verdict":v["verdict"], "group":v["group"],
+            "bytes":v["bytes"], "related":v["related"], "assessment":v["assessment"],
+            "requires_project_review":docker_review,
+            "selectable":!v["cleanup"].is_null() || (!docker_review && !v["action"].is_null())
+        });
         if self.paths {
             out["title"] = v["title"].clone();
             out["path"] = v["path"].clone();

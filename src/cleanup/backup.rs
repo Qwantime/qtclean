@@ -29,6 +29,7 @@ struct BackupFile {
     fingerprint: String,
     role: &'static str,
     duplicate: Option<CopyProof>,
+    assessment: crate::timeline::Assessment,
 }
 #[derive(Serialize)]
 struct CopyProof {
@@ -248,10 +249,16 @@ impl BackupInventory {
                     .map_or(0, |d| d.as_secs()),
                 fingerprint: digest(stamp.as_bytes()),
                 duplicate: None,
+                assessment: crate::timeline::Assessment::new(
+                    crate::timeline::Status::Review,
+                    None,
+                    "Уникальность и назначение требуют проверки.",
+                ),
             });
         }
         result.partial |= skipped;
         result.find_copies(root)?;
+        result.date_snapshots();
         result.files.sort_by(|a, b| {
             b.duplicate
                 .is_some()
@@ -260,6 +267,52 @@ impl BackupInventory {
                 .then(a.relative.cmp(&b.relative))
         });
         Ok(result)
+    }
+    fn date_snapshots(&mut self) {
+        use crate::timeline::{Assessment, Status::*};
+        use chrono::NaiveDateTime;
+        let series = |p: &Path| -> Option<(PathBuf, NaiveDateTime)> {
+            let (stem, ext) = p.file_name()?.to_str()?.split_once('.')?;
+            let (base, time) = stem.rsplit_once('_')?;
+            let (name, date) = base.rsplit_once('_')?;
+            if name.is_empty() || date.len() != 8 || time.len() != 6 {
+                return None;
+            }
+            let when =
+                NaiveDateTime::parse_from_str(&format!("{date}_{time}"), "%Y%m%d_%H%M%S").ok()?;
+            Some((p.with_file_name(format!("{name}.{ext}")), when))
+        };
+        let mut latest = BTreeMap::new();
+        for f in &self.files {
+            if f.bytes > 0
+                && let Some((key, t)) = series(&f.relative)
+            {
+                let last = latest.entry(key).or_insert(t);
+                *last = (*last).max(t);
+            }
+        }
+        for f in &mut self.files {
+            let (status, why) = if f.duplicate.is_some() {
+                (Superseded, "Есть другой экземпляр с тем же SHA-256.")
+            } else if f.bytes == 0 {
+                (Review, "Пустой файл. Для восстановления нужна проверка.")
+            } else if let Some((key, t)) = series(&f.relative) {
+                if !self.partial && latest.get(&key) == Some(&t) {
+                    (
+                        Current,
+                        "Последний непустой снимок по дате в имени внутри этой серии.",
+                    )
+                } else {
+                    (
+                        Review,
+                        "Исторический снимок. Может содержать уникальное состояние.",
+                    )
+                }
+            } else {
+                (Review, "Место файла в серии не подтверждено.")
+            };
+            f.assessment = Assessment::new(status, (f.modified > 0).then_some(f.modified), why);
+        }
     }
     fn find_copies(&mut self, root: &Path) -> io::Result<()> {
         let mut groups = BTreeMap::new();

@@ -16,7 +16,7 @@ struct DockerOverview: View {
           LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 9) {
             ForEach(dockerSummary) { group in
               let children = (group.related ?? []).compactMap { store.index.items[$0] }
-              let selectable = children.filter(\.canChoose).count
+              let selectable = children.compactMap(Pick.init).filter(store.canSelect).count
               let color = dockerColor(group.rule)
               Button {
                 open(group.rule, nil)
@@ -85,7 +85,7 @@ struct DockerOverview: View {
           }.compactMap { CleanupOption(object: $0) }
           if !candidates.isEmpty {
             HStack {
-              Text("К выбору · \(candidates.count)").font(.headline)
+              Text("Объекты для проверки · \(candidates.count)").font(.headline)
               Spacer()
               TextField("Найти образ или слой", text: $query).textFieldStyle(.roundedBorder).frame(
                 maxWidth: 215)

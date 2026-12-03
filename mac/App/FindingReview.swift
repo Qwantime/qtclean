@@ -11,6 +11,7 @@ struct BackupInventory: Decodable {
     let bytes: Int64
     let modified: Double
     let duplicate: Duplicate?
+    var assessment: Assessment? = nil
     var id: String { relative }
   }
   let files: [File]
@@ -69,6 +70,7 @@ struct ReviewEntry: Codable, Identifiable {
   let target: ReviewTarget
   var mark: OwnerMark?
   var turns: [ReviewTurn] = []
+  var changedAt: Date? = nil
   var id: String { target.key }
 }
 /// Human decisions and agent replies share a subject. Only a human action writes a mark.
@@ -93,6 +95,7 @@ final class ReviewNotebook: ObservableObject {
   func mark(_ value: OwnerMark?, for target: ReviewTarget) throws {
     var entry = entries[target.key] ?? ReviewEntry(target: target)
     entry.mark = value
+    entry.changedAt = Date()
     try save(entry)
   }
   func ask(
@@ -131,6 +134,7 @@ final class ReviewNotebook: ObservableObject {
             question: String(q.prefix(2000)), model: SolClient.model, scan: scan, date: Date(),
             answer: answer))
         entry.turns = Array(entry.turns.suffix(12))
+        entry.changedAt = Date()
         try save(entry)
       } catch { if !Task.isCancelled { errors[key] = error.localizedDescription } }
     }

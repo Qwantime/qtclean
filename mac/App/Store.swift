@@ -10,16 +10,39 @@ final class Store: ObservableObject {
     didSet {
       index = InventoryIndex(report)
       choiceCache.removeAll()
+      offers = [:]
+      tailFindings = [:]
+      dockerPermits = [:]
+      rootPreviews = [:]
+      agentDraft = nil
       backupInventories = [:]
       backupErrors = [:]
+      priorDates = [:]
     }
   }
   private(set) var index = InventoryIndex(nil)
+  @Published private(set) var priorDates: [String: Assessment] = [:]
+  func assessment(_ item: Finding) -> Assessment? { item.assessment ?? priorDates[item.id] }
+  func loadDates() async {
+    guard readsSavedReports, let report, !report.findings.contains(where: { $0.assessment != nil })
+    else { return }
+    let saved = folder.appendingPathComponent("last.json")
+    guard FileManager.default.fileExists(atPath: saved.path) else { return }
+    do {
+      let bytes = try await run(["dates", "--report", saved.path, "--scan", report.scanId])
+      let dates = try JSONDecoder.wire.decode([String: Assessment].self, from: bytes)
+      if self.report?.scanId == report.scanId { priorDates = dates }
+    } catch {
+      if !Task.isCancelled && self.report?.scanId == report.scanId {
+        message = "Даты старого отчёта недоступны. Полная проверка обновит их."
+      }
+    }
+  }
   let notebook: ReviewNotebook
   private var reviewChanges: AnyCancellable?
   @Published private(set) var backupInventories: [String: BackupInventory] = [:]
   @Published private(set) var backupErrors: [String: String] = [:]
-  private var loadingBackups: Set<String> = []
+  private var loadingBackups: [String: Task<BackupInventory, Error>] = [:]
   @Published var notes: [String: String] = [:]
   @Published var history: [CleanupRecord] = []
   @Published var receipt: Outcome?
@@ -43,16 +66,27 @@ final class Store: ObservableObject {
   private var task: Task<Void, Never>?
   private var cancellable = false
   var canCancel: Bool { busy != nil && cancellable }
-  private let run: ([String]) async throws -> Data
-  private let folder: URL
+  var tailFindings: [String: (Finding, Project)] = [:]
+  var executionReasons: [String: String] = [:]
+  @Published var offers: [String: ProjectOffer] = [:]
+  @Published var rootPreviews: [String: RootPreview] = [:]
+  @Published var agentDraft: AgentDraft?
+  @Published var dockerPermits: [String: DockerPermit] = [:]
+  let operatorReply: (String) async throws -> AgentReply
+  let run: ([String]) async throws -> Data
+  let folder: URL
   private let preferences: UserDefaults
+  private let readsSavedReports: Bool
 
   init(
     load: Bool = true, defaults: UserDefaults = .standard, storage: URL? = nil,
     reviewer: @escaping ReviewNotebook.Reply = SolClient.ask,
+    operatorReply: @escaping (String) async throws -> AgentReply = SolOperator.reply,
     runner: @escaping ([String]) async throws -> Data = Engine.run
   ) {
+    self.operatorReply = operatorReply
     run = runner
+    readsSavedReports = load
     preferences = defaults
     folder =
       storage
@@ -84,17 +118,27 @@ final class Store: ObservableObject {
       reload || backupInventories[item.id] == nil
     else { return }
     let key = scan + "/" + item.id
-    guard loadingBackups.insert(key).inserted else { return }
-    defer { loadingBackups.remove(key) }
+    let work: Task<BackupInventory, Error>
+    if let pending = loadingBackups[key] {
+      work = pending
+    } else {
+      let runner = run
+      work = Task {
+        let bytes = try await runner(["inspect-backups", "--path", path])
+        return try await Task.detached(priority: .utility) {
+          try JSONDecoder.wire.decode(BackupInventory.self, from: bytes)
+        }.value
+      }
+      loadingBackups[key] = work
+    }
     backupErrors[item.id] = nil
     do {
-      let bytes = try await run(["inspect-backups", "--path", path])
-      let contents = try await Task.detached(priority: .utility) {
-        try JSONDecoder.wire.decode(BackupInventory.self, from: bytes)
-      }.value
+      let contents = try await work.value
+      loadingBackups[key] = nil
       guard report?.scanId == scan else { return }
       backupInventories[item.id] = contents
     } catch {
+      loadingBackups[key] = nil
       guard report?.scanId == scan else { return }
       backupInventories[item.id] = nil
       backupErrors[item.id] = error.localizedDescription
@@ -105,15 +149,33 @@ final class Store: ObservableObject {
     do {
       try notebook.mark(mark, for: target)
       if mark?.holds == true {
-        picks = picks.filter {
-          $0.key != target.key && (target.relative != nil || $0.value.parentID != target.finding)
-        }
+        picks = picks.filter { canSelect($0.value) }
       }
     } catch { issue = error.localizedDescription }
   }
+  func ownerAllows(_ pick: Pick) -> Bool {
+    guard !finished.contains(pick.id), notebook.entries[pick.parentID]?.mark?.holds != true,
+      notebook.entries[pick.id]?.mark?.holds != true, (index.owners[pick.parentID]?.count ?? 0) <= 1
+    else { return false }
+    guard let path = pick.filePath else { return true }
+    for entry in notebook.entries.values where entry.mark?.holds == true {
+      guard
+        let folder = (index.items[entry.target.finding] ?? tailFindings[entry.target.finding]?.0)?
+          .path
+      else { continue }
+      let held =
+        entry.target.relative.map { (folder as NSString).appendingPathComponent($0) } ?? folder
+      if path == held || path.hasPrefix(held + "/") || held.hasPrefix(path + "/") { return false }
+    }
+    return true
+  }
   func canSelect(_ pick: Pick) -> Bool {
-    !finished.contains(pick.id) && notebook.entries[pick.parentID]?.mark?.holds != true
-      && notebook.entries[pick.id]?.mark?.holds != true
+    guard ownerAllows(pick) else { return false }
+    if case .project(let p, let token) = pick.source {
+      return rootPreviews[p.id]?.token == token && !projectHasHold(p)
+    }
+    if pick.method == .docker { return validPermit(pick) != nil }
+    return true
   }
 
   func operation(
@@ -164,7 +226,8 @@ final class Store: ObservableObject {
     } catch { issue = "Отчёт готов. Общие настройки виджета недоступны." }
   }
 
-  func choices(for item: Finding, days: Int, eligibleOnly: Bool = false) async throws
+  func choices(for item: Finding, days: Int, eligibleOnly: Bool = false, reload: Bool = false)
+    async throws
     -> CacheListing
   {
     guard let path = item.path, let kind = item.cleanup, let scan = report?.scanId else {
@@ -172,9 +235,10 @@ final class Store: ObservableObject {
     }
     let quickList = eligibleOnly && kind == "dependency"
     let key = "\(item.id)/\(days)/\(quickList)"
-    if let previous = choiceCache[key] { return previous }
+    if !reload, let previous = choiceCache[key] { return previous }
     var args = ["choices", "--kind", kind, "--path", path, "--days", String(days)]
     if quickList { args.append("--eligible-only") }
+    if kind == "cargo" || kind == "webpack" { args.append("--build-status") }
     let data = try await run(args)
     try Task.checkCancellation()
     let entries = try await Task.detached(priority: .utility) {
@@ -190,21 +254,24 @@ final class Store: ObservableObject {
     guard busy == nil else { return }
     let available = visible.filter(canSelect)
     let remove = available.allSatisfy { picks[$0.id] != nil }
-    var updated = picks
-    for pick in available {
-      if remove { updated.removeValue(forKey: pick.id) } else { updated[pick.id] = pick }
+    if remove {
+      for pick in available { picks.removeValue(forKey: pick.id) }
+    } else {
+      addPicks(available)
     }
-    picks = updated
   }
   func toggle(_ pick: Pick) {
-    guard busy == nil, canSelect(pick) else { return }
-    if picks.removeValue(forKey: pick.id) == nil { picks[pick.id] = pick }
+    guard busy == nil else { return }
+    if picks.removeValue(forKey: pick.id) != nil { return }
+    guard canSelect(pick) else { return }
+    addPicks([pick])
   }
   var selected: [Pick] {
     picks.values.sorted { $0.detail.localizedStandardCompare($1.detail) == .orderedAscending }
   }
   var selectedSize: String {
     let known = picks.values.compactMap(\.bytes)
+    if known.isEmpty { return "размер не определён" }
     return Finding.format(known.reduce(0, +)) + (known.count < picks.count ? " +" : "")
   }
   var confirmationTitle: String {
@@ -231,67 +298,109 @@ final class Store: ObservableObject {
 
   }
   func confirmSelection() {
-    let batch = selected
+    guard selected.allSatisfy(canSelect) else {
+      issue =
+        "Состояние выбора изменилось. Перепроверьте Docker с Sol или исключите защищённый объект."
+      return
+    }
+    runBatch(selected, assisted: false)
+  }
+
+  private func execute(_ item: Pick) async throws -> [Outcome.Transfer] {
+    var scope: [String] = []
+    if item.method != .docker, let p = projectFor(item), let scan = report?.scanId {
+      let auth = [
+        "report": folder.appendingPathComponent("last.json").path, "scan": scan, "project": p.id,
+        "parent": item.parentID,
+      ]
+      scope = ["--scope", String(decoding: try JSONEncoder().encode(auth), as: UTF8.self)]
+    }
+    var args: [String]
+    switch item.source {
+    case .project(let project, let token):
+      args = ["recycle-project"] + (try scopeArgs(project)) + ["--confirm", token]
+    case .duplicate(let root, let relative, let token):
+      args = ["recycle-copy", "--path", root, "--item", relative, "--confirm", token] + scope
+    case .file(let kind, let root, let days, let choice):
+      args =
+        [
+          "recycle", "--kind", kind, "--path", root, "--days", String(days), "--item", choice.path,
+          "--confirm", choice.token,
+        ] + scope
+    case .object(let ticket):
+      let encoded = String(decoding: try JSONEncoder.wire.encode(ticket), as: UTF8.self)
+      if item.method == .docker {
+        guard let p = projectFor(item), let permit = validPermit(item) else {
+          throw AppError("Перепроверьте объект Docker с Sol.")
+        }
+        let grant = String(decoding: try JSONEncoder.wire.encode(permit), as: UTF8.self)
+        args =
+          ["remove-project-docker"] + (try scopeArgs(p)) + ["--ticket", encoded, "--permit", grant]
+      } else {
+        args = ["remove-object", "--ticket", encoded] + scope
+      }
+      struct Removal: Decodable { let removed: Bool }
+      let data = try await run(args)
+      guard try JSONDecoder().decode(Removal.self, from: data).removed else {
+        throw AppError("Ядро не подтвердило операцию.")
+      }
+      return []
+    }
+    let data = try await run(args)
+    let outcome = try JSONDecoder.wire.decode(Outcome.self, from: data)
+    guard outcome.moved.count == 1, outcome.moved[0].source == item.filePath else {
+      throw AppError(outcome.stopped ?? "Объект остался на месте.")
+    }
+    return outcome.moved
+  }
+  func runBatch(_ batch: [Pick], assisted: Bool) {
     guard !batch.isEmpty, batch.allSatisfy(canSelect), busy == nil else { return }
     reviewing = false
     stopping = false
     message = nil
-    operation("Очистка", mayCancel: false) {
+    operation(assisted ? "Sol выполняет выбор" : "Очистка", mayCancel: false) {
       var transfers: [Outcome.Transfer] = []
-      var completed = 0
       var records: [CleanupRecord] = []
       defer {
         self.progress = nil
         self.stopping = false
       }
-      for item in batch {
+      for start in stride(from: 0, to: batch.count, by: 16) {
         if self.stopping { break }
-        self.progress = (completed, batch.count, item.name)
-        switch item.source {
-        case .duplicate(let root, let relative, let token):
-          let data = try await self.run([
-            "recycle-copy", "--path", root, "--item", relative, "--confirm", token,
-          ])
-          let outcome = try JSONDecoder.wire.decode(Outcome.self, from: data)
-          let expected = URL(fileURLWithPath: root).appendingPathComponent(relative).path
-          guard outcome.moved.count == 1, outcome.moved[0].source == expected else {
-            throw AppError(outcome.stopped ?? "Копия осталась на месте.")
+        let chunk = Array(batch.dropFirst(start).prefix(16))
+        self.progress = (
+          records.count, batch.count,
+          assisted ? "Sol сверяет подтверждённые операции" : chunk[0].name
+        )
+        let calls = assisted ? try await self.dispatchAgent(chunk, completed: records) : chunk
+        for item in calls {
+          if self.stopping { break }
+          guard self.canSelect(item), self.picks[item.id]?.token == item.token else {
+            throw AppError("Выбор или состояние объекта изменились. Перепроверьте операцию.")
           }
-          transfers += outcome.moved
-        case .file(let kind, let root, let days, let choice):
-          let data = try await self.run([
-            "recycle", "--kind", kind, "--path", root, "--days", String(days), "--item",
-            choice.path, "--confirm", choice.token,
-          ])
-          let outcome = try JSONDecoder.wire.decode(Outcome.self, from: data)
-          guard outcome.moved.count == 1, outcome.moved[0].source == choice.path else {
-            throw AppError(outcome.stopped ?? "Объект остался на месте.")
+          self.progress = (records.count, batch.count, item.name)
+          transfers += try await self.execute(item)
+          self.picks.removeValue(forKey: item.id)
+          self.finished.insert(item.id)
+          records.append(
+            .init(
+              id: item.id, name: item.name, detail: item.detail, effect: item.effect,
+              executor: assisted ? SolClient.model : nil))
+          self.history = records
+          try self.persist(try JSONEncoder.wire.encode(records), name: "last-cleanup.json")
+          if !transfers.isEmpty {
+            let receipt = Outcome(moved: transfers, stopped: nil)
+            self.receipt = receipt
+            try self.persist(try JSONEncoder.wire.encode(receipt), name: "last-move.json")
           }
-          transfers += outcome.moved
-        case .object(let ticket):
-          let encoded = String(decoding: try JSONEncoder.wire.encode(ticket), as: UTF8.self)
-          _ = try await self.run(["remove-object", "--ticket", encoded])
-        }
-        self.picks.removeValue(forKey: item.id)
-        self.finished.insert(item.id)
-        completed += 1
-        records.append(
-          CleanupRecord(id: item.id, name: item.name, detail: item.detail, effect: item.effect))
-        self.history = records
-        try self.persist(try JSONEncoder.wire.encode(records), name: "last-cleanup.json")
-        self.progress = (completed, batch.count, item.name)
-        self.message = "Обработано \(completed) из \(batch.count)."
-        if !transfers.isEmpty {
-          let receipt = Outcome(moved: transfers, stopped: nil)
-          self.receipt = receipt
-          try self.persist(try JSONEncoder.wire.encode(receipt), name: "last-move.json")
+          self.message = "Обработано \(records.count) из \(batch.count)."
         }
       }
-      if self.stopping {
+      if self.stopping || records.count < batch.count {
         self.message =
-          "Остановлено после \(completed) из \(batch.count). Остальные объекты остались в выборе."
-      } else {
-        self.progress = (completed, batch.count, "Обновляем находки")
+          "Выполнено \(records.count) из \(batch.count). Остальные объекты остались в выборе."
+      } else if self.picks.isEmpty {
+        self.progress = (records.count, batch.count, "Обновляем находки")
         try await self.refresh()
       }
     }

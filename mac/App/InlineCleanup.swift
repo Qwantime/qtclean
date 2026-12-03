@@ -2,23 +2,43 @@ import SwiftUI
 
 /// Each row owns one exact preview token. The parent folder is only provenance.
 struct CleanupOption: Identifiable {
-  let pick: Pick
+  let pick: Pick?
+  let entry: CacheChoice?
   let parent: Finding
   let name: String
   let location: String
-  var id: String { pick.id }
+  var id: String { entry?.path ?? parent.id }
+  var bytes: Int64? {
+    if let entry { return entry.sizeKnown == false ? nil : entry.bytes }
+    return parent.bytes
+  }
+  @MainActor func assessment(in store: Store) -> Assessment? {
+    entry?.assessment ?? store.assessment(parent)
+  }
   init?(object: Finding, project: String? = nil) {
-    guard let pick = Pick(object) else { return nil }
-    self.pick = pick
+    guard Pick(object) != nil || (object.group == .build && object.cleanup == nil) else {
+      return nil
+    }
+    self.pick = Pick(object)
+    entry = nil
     parent = object
     name = object.title
     location =
       object.shortPath
       ?? (object.rule == "docker-cache" ? "BuildKit · отдельный слой" : "Docker · образ без тега")
   }
+  init(folder: Finding) {
+    parent = folder
+    pick = nil
+    entry = nil
+    name = folder.title
+    location = folder.shortPath ?? folder.title
+  }
   init?(entry: CacheChoice, list: CacheListing, project: String?) {
-    guard let pick = Pick(list.item, entry: entry, days: list.days) else { return nil }
+    let pick = Pick(list.item, entry: entry, days: list.days)
+    guard pick != nil || (list.item.group == .build && entry.assessment != nil) else { return nil }
     self.pick = pick
+    self.entry = entry
     parent = list.item
     let path = URL(fileURLWithPath: entry.path)
     switch list.item.cleanup {
@@ -38,12 +58,12 @@ struct CleanupOption: Identifiable {
     if let project, entry.path.hasPrefix(project + "/") {
       location = String(entry.path.dropFirst(project.count + 1))
     } else {
-      location = pick.detail
+      location = (entry.path as NSString).abbreviatingWithTildeInPath
     }
   }
   func matches(_ query: String) -> Bool {
     query.isEmpty || name.localizedCaseInsensitiveContains(query)
-      || pick.detail.localizedCaseInsensitiveContains(query)
+      || location.localizedCaseInsensitiveContains(query)
       || parent.title.localizedCaseInsensitiveContains(query)
   }
 }
@@ -55,15 +75,24 @@ struct CleanupOptionRow: View {
   var body: some View {
     let selected = store.picks[option.id] != nil
     HStack(spacing: 8) {
-      let toggle = {
-        withAnimation(reduce ? nil : .snappy(duration: 0.24)) { store.toggle(option.pick) }
+      let toggle: () -> Void = {
+        if let pick = option.pick, store.canSelect(pick) || selected {
+          withAnimation(reduce ? nil : .snappy(duration: 0.24)) { store.toggle(pick) }
+        } else {
+          info?()
+        }
       }
-      InventoryControl(
-        kind: .checkbox(selected), title: "Выбрать " + option.name,
-        identifier: "choose-" + option.id,
-        enabled: store.busy == nil && store.canSelect(option.pick), action: toggle
-      )
-      .fixedSize().padding(.leading, 12)
+      if let pick = option.pick, store.canSelect(pick) || selected {
+        InventoryControl(
+          kind: .checkbox(selected), title: "Выбрать " + option.name,
+          identifier: "choose-" + option.id,
+          enabled: store.busy == nil && store.canSelect(pick), action: toggle
+        )
+        .fixedSize().padding(.leading, 12)
+      } else {
+        Image(systemName: "lock").font(.caption).foregroundStyle(.secondary).frame(width: 18)
+          .padding(.leading, 12)
+      }
       HStack(spacing: 12) {
         Image(systemName: option.parent.group.icon).font(.system(size: 14, weight: .medium))
           .foregroundStyle(Surface.tone(option.parent.group)).frame(width: 30, height: 30)
@@ -73,16 +102,25 @@ struct CleanupOptionRow: View {
         VStack(alignment: .leading, spacing: 4) {
           Text(option.name).font(.system(size: 14, weight: .medium)).lineLimit(1).truncationMode(
             .middle)
+          if let note = option.assessment(in: store) {
+            HStack(spacing: 6) {
+              StatusLabel(assessment: note)
+              Text(Assessment.date(note.at)).font(.caption.monospacedDigit()).foregroundStyle(
+                .secondary)
+            }
+            Text(note.reason).font(.caption).foregroundStyle(.secondary).lineLimit(2).help(
+              note.reason)
+          }
           Text(option.location).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
             .truncationMode(.middle)
         }
         Spacer(minLength: 10)
-        Text(option.pick.bytes.map(Finding.format) ?? "—").font(
+        Text(option.bytes.map(Finding.format) ?? "—").font(
           .system(.body, design: .rounded).monospacedDigit().weight(.semibold)
         ).lineLimit(1)
       }.padding(.vertical, 10).contentShape(Rectangle())
         .onTapGesture { if store.busy == nil { toggle() } }
-        .help(option.pick.detail + "\n" + option.pick.effect)
+        .help(option.entry?.reason ?? option.pick?.effect ?? option.location)
       if let info {
         Button(action: info) {
           Image(systemName: "info.circle").font(.callout).foregroundStyle(.secondary)
@@ -115,7 +153,7 @@ private final class ProjectChoices: ObservableObject {
       return (a.bytes ?? 0) > (b.bytes ?? 0)
     }
     available = items.compactMap { CleanupOption(object: $0, project: project) }.sorted {
-      ($0.pick.bytes ?? 0) > ($1.pick.bytes ?? 0)
+      ($0.bytes ?? 0) > ($1.bytes ?? 0)
     }
     lists = []
     issues = [:]
@@ -127,6 +165,7 @@ private final class ProjectChoices: ObservableObject {
         try Task.checkCancellation()
         lists.append(list)
         let new = list.entries.compactMap { CleanupOption(entry: $0, list: list, project: project) }
+        if new.isEmpty && item.group == .build { available.append(CleanupOption(folder: item)) }
         if !new.isEmpty {
           // Keep existing click targets in place as another directory finishes loading.
           available.append(contentsOf: new)
@@ -134,6 +173,7 @@ private final class ProjectChoices: ObservableObject {
       } catch {
         if Task.isCancelled { return }
         issues[item.id] = error.localizedDescription
+        if item.group == .build { available.append(CleanupOption(folder: item)) }
       }
     }
     working = false
@@ -148,6 +188,8 @@ struct InlineCleanup: View {
   @StateObject private var model = ProjectChoices()
   @State private var search = ""
   @State private var other = false
+  @AppStorage("cleanup-order") private var order: InventoryOrder = .oldest
+  @State private var status: Assessment.State?
   @State private var category: Category?
   @Environment(\.accessibilityReduceMotion) private var reduce
   private struct Source: Hashable {
@@ -162,7 +204,11 @@ struct InlineCleanup: View {
   private var visible: [CleanupOption] {
     model.available.filter {
       !store.finished.contains($0.id) && (category == nil || $0.parent.group == category)
-        && $0.matches(search)
+        && $0.matches(search) && (status == nil || $0.assessment(in: store)?.state == status)
+    }.sorted {
+      order.before(
+        $0.assessment(in: store)?.at, $1.assessment(in: store)?.at, $0.bytes, $1.bytes, $0.id, $1.id
+      )
     }
   }
   var body: some View {
@@ -185,6 +231,7 @@ struct InlineCleanup: View {
         } label: {
           Label(category?.label ?? "Все типы", systemImage: "line.3.horizontal.decrease")
         }.fixedSize().help("Фильтр по типу объекта")
+        OrderPicker(order: $order)
         Menu {
           ForEach([1, 3, 7, 30, 90], id: \.self) { age in
             Button("Старше \(age) дн.") { store.days = age }
@@ -197,6 +244,12 @@ struct InlineCleanup: View {
       )
       .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Surface.line) }.padding(
         .horizontal, 22)
+      Picker("Оценка ядра", selection: $status) {
+        Text("Все").tag(Optional<Assessment.State>.none)
+        ForEach(Assessment.State.allCases, id: \.self) { value in
+          Text(value.title).tag(Optional(value))
+        }
+      }.pickerStyle(.segmented).labelsHidden().padding(.horizontal, 22).padding(.top, 8)
       HStack(alignment: .center, spacing: 8) {
         if model.working {
           ProgressView().controlSize(.mini).help("Проверяем файлы текущего проекта")
@@ -208,18 +261,20 @@ struct InlineCleanup: View {
         )
         .font(.headline).contentTransition(reduce ? .identity : .numericText())
         if !rows.isEmpty {
-          Text(Finding.format(rows.compactMap { $0.pick.bytes }.reduce(0, +))).font(
+          Text(Finding.format(rows.compactMap(\.bytes).reduce(0, +))).font(
             .callout.monospacedDigit()
           ).foregroundStyle(.secondary)
           Spacer()
-          let selectable = rows.map(\.pick).filter(store.canSelect)
+          let selectable = rows.compactMap(\.pick).filter(store.canSelect)
           let all = !selectable.isEmpty && selectable.allSatisfy { store.picks[$0.id] != nil }
-          Button(all ? "Снять выбор" : "Выбрать все \(rows.count)") {
-            withAnimation(reduce ? nil : .smooth(duration: 0.2)) {
-              store.toggleAll(selectable)
+          if !selectable.isEmpty {
+            Button(all ? "Снять выбор" : "Выбрать все \(selectable.count)") {
+              withAnimation(reduce ? nil : .smooth(duration: 0.2)) {
+                store.toggleAll(selectable)
+              }
             }
+            .buttonStyle(.link).disabled(store.busy != nil)
           }
-          .buttonStyle(.link).disabled(store.busy != nil || selectable.isEmpty)
         } else {
           Spacer()
         }
@@ -236,7 +291,7 @@ struct InlineCleanup: View {
           if !model.working && rows.isEmpty {
             Text(
               search.isEmpty && category == nil
-                ? "Для этого возраста доступных объектов нет." : "По этому фильтру совпадений нет."
+                ? "По выбранным условиям объектов нет." : "По этому фильтру совпадений нет."
             )
             .font(.body).foregroundStyle(.secondary).padding(.horizontal, 12).padding(.vertical, 18)
           }

@@ -76,9 +76,9 @@ pub(super) fn session(path: &Path) -> io::Result<Entry> {
         stamp: digest(marks.join("\n").as_bytes()),
     })
 }
-pub(super) fn candidates(root: &Path, cutoff: u64) -> io::Result<Vec<Entry>> {
+fn inspect(root: &Path, cutoff: u64, mut emit: impl FnMut(super::Generation)) -> io::Result<()> {
+    use crate::timeline::{Assessment, Status::*};
     validate(root)?;
-    let mut result = Vec::new();
     for profile in ["debug", "release"] {
         let inc = root.join(profile).join("incremental");
         if !disk::physical(&inc) {
@@ -89,38 +89,66 @@ pub(super) fn candidates(root: &Path, cutoff: u64) -> io::Result<Vec<Entry>> {
             if !unit.file_type()?.is_dir() {
                 continue;
             }
-            let mut sessions = Vec::new();
-            let mut unfinished = false;
-            for entry in fs::read_dir(unit.path())? {
-                let e = entry?;
+            let mut rows = Vec::new();
+            for e in fs::read_dir(unit.path())? {
+                let e = e?;
                 if e.file_type()?.is_dir() {
-                    if session_lock(&e.path()).is_none() {
-                        unfinished = true;
-                        break;
-                    }
-                    let Some(time) = modified(&e.path()) else {
-                        unfinished = true;
-                        break;
-                    };
-                    sessions.push((time, e.path()));
+                    let p = e.path();
+                    rows.push((modified(&p), session(&p).ok(), p));
                 }
             }
-            if unfinished {
-                continue;
-            }
-            let latest = sessions.iter().map(|(t, _)| *t).max();
-            for (time, p) in sessions {
-                if Some(time) != latest
-                    && old(&p, cutoff)
-                    && fs::read_dir(&p)?.all(|f| f.is_ok_and(|e| old(&e.path(), cutoff)))
-                    && let Ok(e) = session(&p)
-                {
-                    result.push(e);
-                }
+            let incomplete = rows
+                .iter()
+                .any(|(t, entry, _)| t.is_none() || entry.is_none());
+            let latest = rows.iter().filter_map(|(t, _, _)| *t).max();
+            for (time, entry, path) in rows {
+                let (state, reason) = if incomplete {
+                    (
+                        Review,
+                        "В модуле есть незавершённая или неподтверждённая сессия.",
+                    )
+                } else if time == latest {
+                    (
+                        Current,
+                        "Последняя завершённая сессия этого модуля и профиля Cargo.",
+                    )
+                } else {
+                    (
+                        Superseded,
+                        "Для этого модуля в том же профиле есть более новая завершённая сессия.",
+                    )
+                };
+                let eligible = state == Superseded
+                    && old(&path, cutoff)
+                    && fs::read_dir(&path)?.all(|f| f.is_ok_and(|e| old(&e.path(), cutoff)));
+                emit(super::Generation {
+                    note: Assessment::new(state, crate::timeline::changed(&path), reason),
+                    path,
+                    entry,
+                    eligible,
+                });
             }
         }
     }
-    Ok(result)
+    Ok(())
+}
+pub(super) fn candidates(root: &Path, cutoff: u64) -> io::Result<Vec<Entry>> {
+    let mut entries = Vec::new();
+    inspect(root, cutoff, |g| {
+        if g.eligible
+            && let Some(e) = g.entry
+        {
+            entries.push(e);
+        }
+    })?;
+    Ok(entries)
+}
+pub(super) fn generations(root: &Path, cutoff: u64, days: u16) -> io::Result<Vec<super::Choice>> {
+    let mut choices = Vec::new();
+    inspect(root, cutoff, |g| {
+        choices.push(g.choice(crate::model::CleanupKind::Cargo, root, days))
+    })?;
+    Ok(choices)
 }
 #[cfg(any(target_os = "macos", test))]
 pub(super) fn locks(root: &Path, entries: &[Entry]) -> io::Result<Vec<fs::File>> {

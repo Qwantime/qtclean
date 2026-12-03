@@ -37,16 +37,57 @@ pub struct Choice {
     path: PathBuf,
     bytes: u64,
     token: String,
+    assessment: crate::timeline::Assessment,
+    size_known: bool,
 }
 impl Choice {
     fn new(entry: Entry, kind: CleanupKind, root: &Path, days: u16) -> Self {
         let token = entry.selection_token(kind, root, days);
         Self {
+            assessment: crate::timeline::Assessment::new(
+                crate::timeline::Status::Review,
+                crate::timeline::changed(&entry.path),
+                "Дата изменения объекта кэша.",
+            ),
+            size_known: true,
             title: None,
             reason: None,
             path: entry.path,
             bytes: entry.bytes,
             token,
+        }
+    }
+}
+struct Generation {
+    path: PathBuf,
+    note: crate::timeline::Assessment,
+    entry: Option<Entry>,
+    eligible: bool,
+}
+impl Generation {
+    fn choice(self, kind: CleanupKind, root: &Path, days: u16) -> Choice {
+        let known = self.entry.is_some();
+        let bytes = self.entry.as_ref().map_or(0, |e| e.bytes);
+        let token = self
+            .entry
+            .as_ref()
+            .filter(|_| self.eligible)
+            .map(|e| e.selection_token(kind, root, days));
+        let reason = if token.is_some() {
+            None
+        } else if self.note.state == crate::timeline::Status::Superseded {
+            Some(format!("Изменения новее выбранного порога в {days} дн."))
+        } else {
+            Some(self.note.reason.into())
+        };
+        Choice {
+            title: None,
+            reason,
+            path: self.path,
+            bytes,
+            token: token.unwrap_or_default(),
+            assessment: self.note,
+            size_known: known,
         }
     }
 }
@@ -65,6 +106,15 @@ pub struct Outcome {
     stopped: Option<String>,
 }
 
+#[cfg(target_os = "macos")]
+impl Outcome {
+    pub(crate) fn project_move(source: PathBuf, trash: Option<PathBuf>) -> io::Result<Self> {
+        Ok(Self {
+            moved: vec![Transfer { source, trash }],
+            stopped: None,
+        })
+    }
+}
 #[derive(Serialize)]
 struct Transfer {
     source: PathBuf,
@@ -72,7 +122,7 @@ struct Transfer {
 }
 
 #[cfg(target_os = "macos")]
-fn mac_trash(p: &Path) -> io::Result<Option<PathBuf>> {
+pub(crate) fn mac_trash(p: &Path) -> io::Result<Option<PathBuf>> {
     use objc2_foundation::{NSFileManager, NSString, NSURL};
     let name = NSString::from_str(
         p.to_str()
@@ -87,7 +137,7 @@ fn mac_trash(p: &Path) -> io::Result<Option<PathBuf>> {
         .map(|s| PathBuf::from(s.to_string())))
 }
 
-fn metadata_stamp(path: &Path) -> io::Result<String> {
+pub(crate) fn metadata_stamp(path: &Path) -> io::Result<String> {
     let m = fs::symlink_metadata(path)?;
     #[cfg(unix)]
     {
@@ -126,6 +176,21 @@ fn regular(path: &Path) -> io::Result<()> {
     }
 }
 impl Plan {
+    pub fn generations(kind: CleanupKind, root: &Path, days: u16) -> io::Result<Vec<Choice>> {
+        if !(1..=3650).contains(&days) || !disk::physical(root) || disk::preserved(root) {
+            return Err(io::Error::other(
+                "Недоступная папка сборки или неверный порог возраста.",
+            ));
+        }
+        let cutoff = now().saturating_sub(u64::from(days) * 86400);
+        match kind {
+            CleanupKind::Cargo => cargo::generations(root, cutoff, days),
+            CleanupKind::Webpack => webpack::generations(root, cutoff, days),
+            _ => Err(io::Error::other(
+                "Поколения поддерживаются для Cargo и webpack.",
+            )),
+        }
+    }
     fn candidates(
         home: &Path,
         kind: CleanupKind,
@@ -297,7 +362,7 @@ impl Plan {
                     CleanupKind::Dependency => {
                         return Err(io::Error::other("нужен отдельный выбор пакета"));
                     }
-                    CleanupKind::Webpack => metadata_stamp(&entry.path)?,
+                    CleanupKind::Webpack => webpack::recheck(&entry.path)?,
                     CleanupKind::Cargo => cargo::session(&entry.path)?.stamp,
                 };
                 if stamp != entry.stamp {

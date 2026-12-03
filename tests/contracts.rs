@@ -268,6 +268,31 @@ fn cargo_keeps_latest_unknown_tracked_symlinked_and_changed_sessions() {
             ],
         ))
     };
+    let generations = json_out(cli(
+        &home,
+        &[
+            "choices",
+            "--kind",
+            "cargo",
+            "--path",
+            text(&target),
+            "--days",
+            "3",
+            "--build-status",
+        ],
+    ));
+    let generations = generations.as_array().unwrap();
+    assert!(
+        generations
+            .iter()
+            .any(|g| g["assessment"]["state"] == "current" && g["token"] == "")
+    );
+    assert!(
+        generations
+            .iter()
+            .any(|g| g["assessment"]["state"] == "superseded"
+                && g["token"].as_str().is_some_and(|t| !t.is_empty()))
+    );
     let p = plan();
     let rows = p["entries"].as_array().unwrap();
     assert_eq!(rows.len(), 1);
@@ -405,6 +430,29 @@ fn manual_choice_recycles_only_its_own_pack_and_rechecks() {
     fs::rename(moved["trash"].as_str().unwrap(), path).unwrap();
     fs::write(path, "edited").unwrap();
     assert!(!act(pick, token).status.success());
+    let rotated = dir.join("index.pack.old");
+    let replacement = dir.join("index.pack");
+    fs::write(&rotated, "older").unwrap();
+    aged(&rotated);
+    fs::write(&replacement, "newer").unwrap();
+    let generations = json_out(cli(
+        &home,
+        &[&["choices", "--build-status"][..], &base].concat(),
+    ));
+    let previous = generations
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["path"] == text(&rotated))
+        .unwrap();
+    assert_eq!(previous["assessment"]["state"], "superseded");
+    fs::remove_file(&replacement).unwrap();
+    assert!(
+        !act(previous, previous["token"].as_str().unwrap())
+            .status
+            .success()
+    );
+    assert!(rotated.is_file());
 }
 #[test]
 fn session_and_mcp_proposals_preserve_the_evidence_boundary() {
@@ -532,4 +580,129 @@ fn inline_dependency_preview_matches_the_selectable_rows_in_the_full_inventory()
     assert_eq!(full.as_array().unwrap().len(), 2);
     assert_eq!(allowed.len(), 1);
     assert_eq!(quick, json!(allowed));
+}
+
+#[test]
+fn project_dependencies_protect_consumed_sources_and_retirement() {
+    let (_tmp, home) = temp();
+    let workspace = home.join("Work");
+    let library = workspace.join("library");
+    let client = workspace.join("client");
+    repo(&library);
+    repo(&client);
+    git(
+        &library,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    let inspect = || {
+        json_out(cli(
+            &home,
+            &[
+                "scan",
+                "--root",
+                text(&workspace),
+                "--workspace-only",
+                "--no-docker",
+            ],
+        ))
+    };
+    let report = inspect();
+    let report_path = home.join("snapshot.json");
+    fs::write(&report_path, serde_json::to_vec(&report).unwrap()).unwrap();
+    let p = report["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["path"] == text(&library))
+        .unwrap();
+    let scan = report["scan_id"].as_str().unwrap();
+    let id = p["id"].as_str().unwrap();
+    let preview = || {
+        json_out(cli(
+            &home,
+            &[
+                "project-root",
+                "--report",
+                text(&report_path),
+                "--scan",
+                scan,
+                "--project",
+                id,
+            ],
+        ))
+    };
+    let before = preview();
+    assert!(before["token"].is_string(), "{before}");
+    fs::write(
+        client.join("package.json"),
+        r#"{"dependencies":{"lib":"file:../library"}}"#,
+    )
+    .unwrap();
+    assert!(preview()["token"].is_null());
+    let apply = cli(
+        &home,
+        &[
+            "recycle-project",
+            "--report",
+            text(&report_path),
+            "--scan",
+            scan,
+            "--project",
+            id,
+            "--confirm",
+            before["token"].as_str().unwrap(),
+        ],
+    );
+    assert!(!apply.status.success());
+    assert!(library.join("source").is_file());
+    let linked = inspect();
+    let hit = linked["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["rule"] == "local-library")
+        .unwrap();
+    assert_eq!(hit["path"], text(&library));
+    assert_eq!(
+        linked["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|p| p["links"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|l| l["finding_id"] == hit["id"]))
+            .count(),
+        2
+    );
+    fs::write(client.join("package.json"), "{}").unwrap();
+    fs::write(
+        client.join("Cargo.toml"),
+        "[dependencies]\nlib={path='../library'}\n",
+    )
+    .unwrap();
+    assert!(preview()["token"].is_null());
+    #[cfg(target_os = "macos")]
+    {
+        fs::write(client.join("Cargo.toml"), "[workspace]").unwrap();
+        let ready = preview();
+        let outcome = json_out(cli(
+            &home,
+            &[
+                "recycle-project",
+                "--report",
+                text(&report_path),
+                "--scan",
+                scan,
+                "--project",
+                id,
+                "--confirm",
+                ready["token"].as_str().unwrap(),
+            ],
+        ));
+        assert!(!library.exists());
+        fs::rename(outcome["moved"][0]["trash"].as_str().unwrap(), &library).unwrap();
+        assert_eq!(fs::read(library.join("source")).unwrap(), b"original");
+    }
 }

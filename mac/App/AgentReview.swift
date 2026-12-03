@@ -5,6 +5,7 @@ struct AgentBrief: Encodable {
     let id, rule: String
     let group: Category
     let verdict: Verdict
+    let assessment: Assessment?
     let bytes: Int64?
     let evidence: [String]
     let related: [String]
@@ -41,7 +42,8 @@ struct AgentBrief: Encodable {
         ? [f.title] + [f.path].compactMap { $0 } + f.evidence
         : (git ? f.evidence.filter { !$0.hasPrefix("Ветка:") } : [])
       return Item(
-        id: f.id, rule: f.rule, group: f.group, verdict: f.verdict, bytes: f.bytes, evidence: facts,
+        id: f.id, rule: f.rule, group: f.group, verdict: f.verdict, assessment: f.assessment,
+        bytes: f.bytes, evidence: facts,
         related: f.related ?? [])
     }
   }

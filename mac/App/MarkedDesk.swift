@@ -5,6 +5,18 @@ struct MarkedDesk: View {
   let open: (ReviewEntry, Finding) -> Void
   @State private var filter: OwnerMark?
   @State private var query = ""
+  @AppStorage("review-order") private var order: InventoryOrder = .newest
+  private func date(_ entry: ReviewEntry) -> Double? {
+    (entry.changedAt ?? entry.turns.last?.date)?.timeIntervalSince1970
+  }
+  private func size(_ entry: ReviewEntry) -> Int64? {
+    if let relative = entry.target.relative {
+      return store.backupInventories[entry.target.finding]?.files.first {
+        $0.relative == relative && $0.fingerprint == entry.target.fingerprint
+      }?.bytes
+    }
+    return store.index.items[entry.target.finding]?.bytes
+  }
   private var entries: [ReviewEntry] {
     store.notebook.entries.values.filter { e in
       guard let item = store.index.items[e.target.finding] else { return false }
@@ -12,16 +24,14 @@ struct MarkedDesk: View {
       return (filter == nil || e.mark == filter)
         && (query.isEmpty || text.contains { $0.localizedCaseInsensitiveContains(query) })
     }.sorted { a, b in
-      let order = { (e: ReviewEntry) in
-        (e.target.relative ?? store.index.items[e.target.finding]?.shortPath ?? e.id)
-      }
-      return order(a).localizedStandardCompare(order(b)) == .orderedAscending
+      order.before(date(a), date(b), size(a), size(b), a.id, b.id)
     }
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
         TextField("Найти проект или файл", text: $query).textFieldStyle(.roundedBorder)
+        OrderPicker(order: $order)
         Picker("Пометка", selection: $filter) {
           Text("Все записи").tag(Optional<OwnerMark>.none)
           ForEach(OwnerMark.allCases) { mark in Text(mark.label).tag(Optional(mark)) }
@@ -60,6 +70,8 @@ struct MarkedDesk: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                   }.buttonStyle(.plain)
                   MarkMenu(store: store, target: entry.target, compact: true)
+                  Text(Assessment.date(date(entry))).font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
                 }.padding(.horizontal, 12).padding(.vertical, 10)
                 Divider()
               }

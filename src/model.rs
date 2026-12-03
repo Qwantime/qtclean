@@ -167,6 +167,8 @@ pub struct Finding {
     evidence: Vec<String>,
     cleanup: Option<CleanupKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    assessment: Option<crate::timeline::Assessment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     action: Option<Ticket>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     related: Vec<String>,
@@ -192,6 +194,7 @@ impl Finding {
             path: path.map(Path::to_owned),
             bytes: None,
             partial: false,
+            assessment: crate::timeline::observed(rule, path, &evidence),
             evidence,
             cleanup: None,
             action: None,
@@ -203,6 +206,10 @@ impl Finding {
         self.id = digest(format!("{}:{key}", self.rule).as_bytes());
         self
     }
+    pub fn assessed(mut self, assessment: crate::timeline::Assessment) -> Self {
+        self.assessment = Some(assessment);
+        self
+    }
     pub fn measured(mut self, bytes: u64, partial: bool) -> Self {
         self.bytes = Some(bytes);
         self.partial = partial;
@@ -211,6 +218,15 @@ impl Finding {
     pub fn with_cleanup(mut self, kind: CleanupKind) -> Self {
         self.cleanup = Some(kind);
         self
+    }
+    pub(crate) fn title(&self) -> &str {
+        &self.title
+    }
+    pub(crate) fn evidence(&self) -> &[String] {
+        &self.evidence
+    }
+    pub(crate) fn rule(&self) -> &str {
+        &self.rule
     }
     pub fn id(&self) -> &str {
         &self.id
@@ -246,8 +262,10 @@ impl Finding {
     }
     pub fn measurable_at(&self, home: &Path, roots: &[PathBuf]) -> Option<&Path> {
         self.location().filter(|p| {
-            (self.group != Group::Worktrees && p.starts_with(home))
-                || roots.iter().any(|r| p.starts_with(r))
+            self.rule != "local-library" && {
+                (self.group != Group::Worktrees && p.starts_with(home))
+                    || roots.iter().any(|r| p.starts_with(r))
+            }
         })
     }
     pub fn by_size(a: &Self, b: &Self) -> std::cmp::Ordering {
@@ -263,6 +281,7 @@ pub struct Report {
     scanned_at: u64,
     quick: bool,
     roots: Vec<PathBuf>,
+    manifests: Vec<PathBuf>,
     projects: Vec<Project>,
     findings: Vec<Finding>,
     warnings: Vec<String>,
@@ -272,6 +291,7 @@ impl Report {
         revision: String,
         quick: bool,
         roots: Vec<PathBuf>,
+        manifests: Vec<PathBuf>,
         projects: Vec<Project>,
         mut findings: Vec<Finding>,
         warnings: Vec<String>,
@@ -292,6 +312,7 @@ impl Report {
             scanned_at,
             quick,
             roots,
+            manifests,
             projects,
             findings,
             warnings,

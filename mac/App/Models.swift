@@ -52,6 +52,7 @@ struct Finding: Codable, Identifiable {
   let cleanup: String?
   var action: ObjectTicket? = nil
   var related: [String]? = nil
+  var assessment: Assessment? = nil
   var canChoose: Bool { cleanup != nil || action != nil }
   var isDockerSummary: Bool {
     ["docker-volumes", "docker-images", "docker-containers", "docker-build"].contains(rule)
@@ -119,6 +120,8 @@ struct CacheChoice: Codable, Identifiable {
   let path: String
   let bytes: Int64
   let token: String
+  var assessment: Assessment? = nil
+  var sizeKnown: Bool? = nil
   var id: String { path }
 }
 struct CacheListing: Identifiable {
@@ -129,6 +132,7 @@ struct CacheListing: Identifiable {
 }
 struct Pick: Identifiable {
   enum Source {
+    case project(Project, token: String)
     case object(ObjectTicket)
     case duplicate(root: String, relative: String, token: String)
     case file(kind: String, root: String, days: Int, choice: CacheChoice)
@@ -139,7 +143,7 @@ struct Pick: Identifiable {
   enum Method: String { case trash, docker, git }
   var method: Method {
     switch source {
-    case .duplicate, .file: .trash
+    case .duplicate, .file, .project: .trash
     case .object(let t): t.object.kind == "worktree" ? .git : .docker
     }
   }
@@ -148,6 +152,29 @@ struct Pick: Identifiable {
     case .trash: "В Корзину"
     case .git: "Удалить копию Git · ветка сохранится"
     case .docker: "Удалить из Docker"
+    }
+  }
+  init(project: Project, token: String, bytes: Int64? = nil) {
+    id = "project/" + project.id
+    parentID = project.id
+    name = project.name + " целиком"
+    detail = project.path
+    self.bytes = bytes
+    source = .project(project, token: token)
+  }
+  var token: String {
+    switch source {
+    case .project(_, let token), .duplicate(_, _, let token): token
+    case .object(let ticket): ticket.token
+    case .file(_, _, _, let choice): choice.token
+    }
+  }
+  var filePath: String? {
+    switch source {
+    case .project(let p, _): p.path
+    case .duplicate(let root, let relative, _): (root as NSString).appendingPathComponent(relative)
+    case .file(_, _, _, let choice): choice.path
+    case .object(let ticket): ticket.object.path
     }
   }
   init?(_ f: Finding) {
@@ -160,7 +187,9 @@ struct Pick: Identifiable {
     source = .object(ticket)
   }
   init?(_ f: Finding, entry: CacheChoice, days: Int) {
-    guard entry.reason == nil, let root = f.path, let kind = f.cleanup else { return nil }
+    guard entry.reason == nil, !entry.token.isEmpty, let root = f.path, let kind = f.cleanup else {
+      return nil
+    }
     id = entry.path
     parentID = f.id
     name = entry.title ?? (entry.path as NSString).lastPathComponent
@@ -217,6 +246,7 @@ struct InventoryIndex {
 }
 struct CleanupRecord: Codable {
   let id, name, detail, effect: String
+  var executor: String? = nil
 }
 struct Outcome: Codable {
   struct Transfer: Codable {

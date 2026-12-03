@@ -9,9 +9,11 @@ The app targets macOS 14 or later. Building requires Rust via rustup and Apple C
     scripts/build-macos.sh
     open build/QtClean.app
 
-Open **Проверить** for a full inventory. Choose a project in the sidebar. **Очистка** shows development artifacts, **Все связи** includes protected data, and **Сессии** opens the local session index. Category buttons jump directly to that project's Docker resources, builds or checkouts. **Docker** in the sidebar opens the engine-wide breakdown. **Все находки** includes every measured item.
+Choose **Проверить** to inventory the configured roots. Each project opens on **Предложение очистки** with the size of exact eligible items. Expand a group to inspect individual files or select the proposal in one click. The bottom button confirms the selection. **Подробности проекта** opens build generations, all relationships and sessions. Selecting a finding opens its full-width review, evidence and file inventory. The date menus show oldest first, newest first or largest first.
 
-In **Очистка**, eligible files and objects appear inline as soon as the current project is checked. One click on a row selects it. The bottom button confirms the displayed action, such as **В Корзину** or **Удалить из Docker**. **Выбрать все** selects the current filtered set. The optional list icon shows the exact selection across projects. **Папки и основания** expands the underlying folders, including packages available for inspection. The progress view tracks completed operations and can stop after the current object. The settings menu includes the cleanup journal and Finder receipt. Files moved to the Trash occupy disk space until Finder empties it.
+**Docker** groups resources by the projects that own them, with shared and unassigned resources shown separately. **Технический состав** opens the full engine inventory. Within a project, **Проверить с Sol** reads fresh Compose and container relationships. **Проект целиком** checks whether the primary checkout can move to Finder’s Trash. The engine checks for ignored and uncommitted files, local-only commits, stashes, linked checkouts, protected data, live processes, Docker mounts and known manifest consumers. A held project still offers individually verified cleanup actions.
+
+The progress display supports stopping after the current object. The journal records successful operations, the executor and the Finder receipt when available. Files in the Trash occupy disk space until Finder empties it.
 
 Add **Диск и проверка QtClean** in the macOS widget gallery. The widget measures free space on its own volume. A manual scan requests a timeline refresh. Clicking the widget opens the saved report. The bundle uses a local ad-hoc signature for development. Distribution signing, a team-owned App Group, provisioning and notarization belong to a public release.
 
@@ -22,9 +24,10 @@ Add **Диск и проверка QtClean** in the macOS widget gallery. The wi
 | Cargo | Manifest, cache signature, ignored target, tracked-file check, compiler files and session locks | Preview and recycle older completed incremental sessions. Keep the newest session per compilation unit. |
 | npm | Fixed SHA-512 cache layout, age, content digest and filesystem identity | Preview and recycle verified objects. Packages may need downloading again. |
 | Git worktrees | Registered primary and linked checkouts, local changes including ignored files, locks, open files, submodules, branch ancestry and Docker binds | Retire one verified clean, merged checkout with Git. Its branch survives. |
-| Docker | All running and stopped containers, Compose working directory, bind mounts, image IDs, named volumes and BuildKit records | Inspect individual objects. Remove one eligible untagged image or one private, immutable, reclaimable regular BuildKit record by exact ID. |
-| Next.js | Ignored webpack compiler cache, build profile, pack filename, age and identity | Move individually selected pack files to the Trash. |
+| Docker | All running and stopped containers, Compose working directory, bind mounts, image IDs, named volumes and BuildKit records | Review per-project ownership with Sol. An eligible untagged image requires one proven Compose owner and a fresh per-object approval. Unattributed BuildKit entries, volumes and containers stay available for inspection. |
+| Next.js | Ignored webpack compiler cache, build profile, pack filename, age and identity | The project proposal includes aged rotations with a matching newer replacement. An index and unproven shards are labeled separately. |
 | Node installations | Package directories, lockfile versions, installed sizes and local SHA-512 reference archives | Inspect packages. Recycle a selected package only after comparing the entire installed tree with the local archive. A subsequent build can require dependency installation. |
+| Local libraries | Cargo path dependencies, workspace dependencies and patches, npm local file and link specifications | Show the consuming projects and preserve shared resources. |
 | Other tool stores | Signatures for SwiftPM, Go, uv, pnpm, Homebrew, browser binaries and other developer tools | Inspect and reveal. |
 | Project and agent leftovers | Runtime staging, preview workspaces, audit packages, hidden project data, backup and recovery directories, agent histories | Inspect sizes and provenance. Preserved data carries a separate status. |
 
@@ -37,7 +40,8 @@ The default project roots are available directories among ~/Work, ~/.codex/workt
     cargo run --locked --release -- scan --quick
     cargo run --locked --release -- scan --root /path/to/projects
     cargo run --locked --release -- scan --root /path/to/projects --workspace-only
-    cargo run --locked --release -- choices --kind cargo --path /path/to/project/target --days 3
+    cargo run --locked --release -- choices --kind cargo --path /path/to/project/target --days 3 --build-status
+    cargo run --locked --release -- project-docker --report last.json --scan SCAN_ID --project PROJECT_ID
     cargo run --locked --release -- choices --kind dependency --path /path/to/project/node_modules --days 3
 
 The native client uses the per-object choices and captures one receipt per completed operation. A preview token binds the resource, its identity and evidence. The engine checks current state again before applying it. The original batch commands `plan` and `apply` remain available for Cargo and npm callers. Their preview contains up to 24 entries.
@@ -63,6 +67,8 @@ The bundled signatures live in rules/catalog.json. An additional local JSON cata
     }
 
 ## Bring an agent
+
+The Rust scanner and generation classifier run locally without a model. **Найти ещё с Sol…** checks the project again and presents optional related items. **Очистить с Sol…** reviews the current selection. Each extra starts unchecked. After **Поручить Sol**, the agent calls exact operations from the confirmed list in bounded groups and receives completion records. QtClean rejects foreign IDs, respects owner holds and revalidates every resource before its native operation. Model failure leaves pending items in the queue. Docker additionally requires a fresh project-bound review, a final decision from the bundled Sol client and a live engine check. A plain object ticket cannot remove Docker resources.
 
 Open a finding and press **Спросить Sol** to ask GPT‑6.2‑Sol about that folder, file or Docker object. The macOS client uses the installed Codex CLI and its ChatGPT login. A question sends the selected object's metadata, project relationships, relevant filenames and recent questions about that object. The inspector displays the answer in place and accepts follow-ups. Browsing and marking work offline.
 

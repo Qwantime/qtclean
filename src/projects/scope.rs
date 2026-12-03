@@ -1,0 +1,463 @@
+//! The saved graph defines the owner's selection. Live evidence may narrow that scope.
+use crate::{
+    cleanup::metadata_stamp,
+    disk,
+    model::{Finding, Ticket, digest, now},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeSet,
+    io,
+    path::{Path, PathBuf},
+};
+
+#[derive(Deserialize)]
+pub(crate) struct Snapshot {
+    schema: u8,
+    pub(crate) scan_id: String,
+    roots: Vec<PathBuf>,
+    #[serde(default)]
+    manifests: Vec<PathBuf>,
+    projects: Vec<Project>,
+    findings: Vec<Row>,
+}
+#[derive(Deserialize)]
+pub(crate) struct Project {
+    pub(crate) id: String,
+    pub(crate) path: PathBuf,
+    links: Vec<Link>,
+}
+#[derive(Deserialize)]
+struct Link {
+    finding_id: String,
+    relation: String,
+}
+#[derive(Deserialize)]
+pub(crate) struct Row {
+    pub(crate) id: String,
+    pub(crate) rule: String,
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) action: Option<Ticket>,
+}
+impl Snapshot {
+    pub(super) fn sources(&self) -> io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+        crate::discovery::project_sources(&self.roots)
+    }
+    fn row(&self, id: &str) -> Option<&Row> {
+        self.findings.iter().find(|f| f.id == id)
+    }
+    fn candidates_in<'a>(&'a self, p: &'a Project) -> impl Iterator<Item = &'a Row> {
+        self.findings
+            .iter()
+            .filter(|r| r.action.is_some() && self.contains(p, &r.id))
+    }
+    pub(super) fn check_bounds(&self, p: &Project, home: &Path) -> io::Result<()> {
+        let root = &p.path;
+        if !disk::physical(root)
+            || disk::preserved(root)
+            || root
+                .parent()
+                .is_none_or(|parent| parent == home || !parent.starts_with(home))
+            || !self.roots.iter().any(|r| root.starts_with(r))
+            || self
+                .projects
+                .iter()
+                .any(|other| other.id != p.id && other.path.starts_with(root))
+        {
+            return Err(io::Error::other(
+                "Корень вне доступной области или содержит другой проект.",
+            ));
+        }
+        for row in self.findings.iter().filter(|f| self.contains(p, &f.id)) {
+            if matches!(
+                row.rule.as_str(),
+                "docker-container"
+                    | "docker-volume"
+                    | "runtime-backups"
+                    | "backups"
+                    | "recovery"
+                    | "migration-private"
+            ) || row
+                .path
+                .as_ref()
+                .is_some_and(|path| path.starts_with(root) && disk::preserved(path))
+            {
+                return Err(io::Error::other(
+                    "В проекте есть связи с Docker или защищённые данные. Доступен точечный разбор.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn load(file: &Path, scan: &str) -> io::Result<Self> {
+        let s: Self = serde_json::from_slice(&disk::small_file(file, 64 * 1024 * 1024)?)?;
+        if s.schema != 1 || s.scan_id != scan {
+            return Err(io::Error::other(
+                "Отчёт сменился. Откройте предложение заново.",
+            ));
+        }
+        Ok(s)
+    }
+    pub(crate) fn project(&self, id: &str) -> io::Result<&Project> {
+        self.projects
+            .iter()
+            .find(|p| p.id == id && p.id == digest(p.path.as_os_str().as_encoded_bytes()))
+            .ok_or_else(|| io::Error::other("У проекта нет подтверждённого корня в отчёте."))
+    }
+    fn owners(&self, finding: &str) -> Vec<&Project> {
+        self.projects
+            .iter()
+            .filter(|p| p.links.iter().any(|l| l.finding_id == finding))
+            .collect()
+    }
+    pub(crate) fn contains(&self, p: &Project, id: &str) -> bool {
+        p.links.iter().any(|l| l.finding_id == id)
+    }
+    fn directory_owner(&self, path: &Path) -> Option<&Project> {
+        self.projects
+            .iter()
+            .filter(|p| path.starts_with(&p.path))
+            .max_by_key(|p| p.path.components().count())
+    }
+    fn fingerprint(&self, project: &Project, saved: &Row, live: &Finding) -> Option<String> {
+        let id = live.id();
+        let ticket = saved.action.as_ref()?;
+        if saved.id != id
+            || !live.authorizes(ticket)
+            || !disk::physical(&project.path)
+            || self.owners(id).as_slice().first()?.id != project.id
+            || self.owners(id).len() != 1
+            || !project.links.iter().any(|l| {
+                l.finding_id == id && matches!(l.relation.as_str(), "compose" | "compose_label")
+            })
+        {
+            return None;
+        }
+        let mut origins = BTreeSet::new();
+        let mut bindings = BTreeSet::new();
+        let mut foreign = false;
+        live.visit_origins(|origin| {
+            bindings.insert(origin.clone());
+            if !disk::physical(&origin.directory)
+                || self
+                    .directory_owner(&origin.directory)
+                    .is_none_or(|p| p.id != project.id)
+            {
+                foreign = true;
+            }
+            if origin.relation == "compose_label" {
+                origins.insert(origin.directory.clone());
+            }
+        });
+        if foreign || origins.len() != 1 {
+            return None;
+        }
+        let directory = origins.first()?;
+        Some(digest(
+            &serde_json::to_vec(&(
+                &self.scan_id,
+                &project.id,
+                id,
+                ticket,
+                directory,
+                bindings,
+                metadata_stamp(directory).ok()?,
+            ))
+            .ok()?,
+        ))
+    }
+}
+#[derive(Serialize)]
+pub struct DockerProof {
+    id: String,
+    fingerprint: String,
+}
+#[derive(Serialize)]
+pub struct DockerReview {
+    candidates: Vec<DockerProof>,
+    resources: Vec<Resource>,
+    warning: Option<String>,
+}
+#[derive(Serialize)]
+struct Resource {
+    name: String,
+    kind: String,
+    owners: BTreeSet<PathBuf>,
+    evidence: Vec<String>,
+}
+pub fn docker_candidates(file: &Path, scan: &str, project: &str) -> io::Result<DockerReview> {
+    let snapshot = Snapshot::load(file, scan)?;
+    let p = snapshot.project(project)?;
+    let (rows, warning) = crate::docker::inventory(true)?;
+    let mut resources = Vec::new();
+    for row in &rows {
+        let mut owners = BTreeSet::new();
+        row.visit_origins(|o| {
+            if let Some(owner) = snapshot.directory_owner(&o.directory) {
+                owners.insert(owner.path.clone());
+            }
+        });
+        if owners.contains(&p.path) {
+            resources.push(Resource {
+                name: row.title().into(),
+                kind: row.rule().into(),
+                owners,
+                evidence: row.evidence().iter().take(8).cloned().collect(),
+            });
+        }
+    }
+    let mut proofs = Vec::new();
+    for saved in snapshot.candidates_in(p) {
+        if let Some(proof) = rows
+            .iter()
+            .find(|f| f.id() == saved.id)
+            .and_then(|f| snapshot.fingerprint(p, saved, f))
+        {
+            proofs.push(DockerProof {
+                id: saved.id.clone(),
+                fingerprint: proof,
+            });
+        }
+    }
+    Ok(DockerReview {
+        candidates: proofs,
+        resources,
+        warning,
+    })
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DockerPermit {
+    pub model: String,
+    pub decision: String,
+    pub checked_at: u64,
+    pub scan: String,
+    pub project: String,
+    pub id: String,
+    pub fingerprint: String,
+}
+impl DockerPermit {
+    fn valid(&self, current: u64, scan: &str, project: &str, id: &str, fingerprint: &str) -> bool {
+        self.model == "gpt-6.2-sol"
+            && self.decision == "allow"
+            && self.scan == scan
+            && self.project == project
+            && self.id == id
+            && self.checked_at <= current
+            && current - self.checked_at <= 1800
+            && self.fingerprint == fingerprint
+    }
+}
+pub fn remove_docker(
+    file: &Path,
+    scan: &str,
+    project: &str,
+    ticket: &Ticket,
+    permit: &DockerPermit,
+) -> io::Result<()> {
+    let no =
+        || io::Error::other("Решение Sol или связи Docker изменились. Повторите проверку проекта.");
+    if !permit.valid(now(), scan, project, &permit.id, &permit.fingerprint) {
+        return Err(no());
+    }
+    let s = Snapshot::load(file, scan)?;
+    let p = s.project(project)?;
+    let saved = s
+        .row(&permit.id)
+        .filter(|f| f.action.as_ref() == Some(ticket))
+        .ok_or_else(no)?;
+    // Ask the bundled provider with fresh evidence. A caller-supplied allow field alone
+    // can never authorize a Docker mutation, including from the command line.
+    let (current, _) = crate::docker::inventory(true)?;
+    let live = current
+        .iter()
+        .find(|row| row.id() == saved.id)
+        .ok_or_else(no)?;
+    let fingerprint = s.fingerprint(p, saved, live).ok_or_else(no)?;
+    if !permit.valid(now(), scan, project, &saved.id, &fingerprint) {
+        return Err(no());
+    }
+    check_with_sol(&fingerprint, p, live)?;
+    crate::docker::remove(ticket, |rows| {
+        let fingerprint = rows
+            .iter()
+            .find(|f| f.id() == saved.id)
+            .and_then(|live| s.fingerprint(p, saved, live))
+            .ok_or_else(no)?;
+        if !permit.valid(now(), scan, project, &saved.id, &fingerprint) {
+            return Err(no());
+        }
+        Ok(())
+    })
+}
+
+fn check_with_sol(fingerprint: &str, project: &Project, live: &Finding) -> io::Result<()> {
+    let binary = std::env::current_exe()?.with_file_name("QtClean");
+    if !binary.is_file() {
+        return Err(io::Error::other(
+            "Проверка Sol доступна в установленном QtClean для macOS.",
+        ));
+    }
+    let data = serde_json::json!({"fingerprint":fingerprint, "project":project.path, "name":live.title(),"facts":live.evidence()});
+    let reply = crate::host::command(
+        binary
+            .to_str()
+            .ok_or_else(|| io::Error::other("Недоступен клиент Sol"))?,
+        &["--verify-docker-operation", &data.to_string()],
+        None,
+        135,
+        4096,
+    )?
+    .output()?;
+    #[derive(Deserialize)]
+    struct Decision {
+        id: String,
+        action: String,
+    }
+    let decision: Decision = serde_json::from_slice(&reply)?;
+    if decision.id != fingerprint || decision.action != "execute" {
+        return Err(io::Error::other(
+            "Sol сохранил объект Docker после заключительной проверки.",
+        ));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalAuthorization {
+    report: PathBuf,
+    scan: String,
+    project: String,
+    parent: String,
+}
+impl LocalAuthorization {
+    pub fn validate(&self, root: &Path, target: &Path) -> io::Result<()> {
+        let snapshot = Snapshot::load(&self.report, &self.scan)?;
+        snapshot.validate_path(&self.project, &self.parent, root, target)
+    }
+}
+impl Snapshot {
+    fn validate_path(
+        &self,
+        project: &str,
+        parent: &str,
+        root: &Path,
+        target: &Path,
+    ) -> io::Result<()> {
+        let p = self.project(project)?;
+        let denied =
+            || io::Error::other("Связи объекта с проектами изменились. Обновите проверку.");
+        if !disk::physical(root) || !disk::physical(target) || !target.starts_with(root) {
+            return Err(denied());
+        }
+        if let Some(saved) = self.row(parent) {
+            let owners = self.owners(&saved.id);
+            if saved.path.as_deref() != Some(root) || owners.len() != 1 || owners[0].id != p.id {
+                return Err(denied());
+            }
+        } else if self.directory_owner(root).is_none_or(|o| o.id != p.id) {
+            return Err(denied());
+        }
+        if self.directory_owner(target).is_some_and(|o| o.id != p.id) {
+            return Err(denied());
+        }
+        let sources: BTreeSet<_> = self
+            .manifests
+            .iter()
+            .chain(self.projects.iter().map(|p| &p.path))
+            .collect();
+        for dir in sources {
+            if !dir.is_dir() || self.directory_owner(dir).is_some_and(|o| o.id == p.id) {
+                continue;
+            }
+            if crate::projects::libraries::targets(dir)?
+                .iter()
+                .any(|path| path.starts_with(target) || target.starts_with(path))
+            {
+                return Err(io::Error::other(format!(
+                    "Объект нужен локальной зависимости из {}",
+                    dir.display()
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Group, Object, Verdict};
+    use serde_json::json;
+    #[test]
+    fn permit_binds_live_owner_ticket_time_and_scan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let other = root.join("second");
+        std::fs::create_dir(&other).unwrap();
+        let t = Ticket::new(
+            Object::DockerImage {
+                daemon: "local".into(),
+                id: "image1".into(),
+            },
+            1,
+        );
+        let image = || {
+            Finding::new(
+                "docker-image",
+                "preview",
+                Group::Docker,
+                Verdict::Review,
+                None,
+                vec![],
+            )
+            .with_ticket(t.clone())
+        };
+        let id = image().id().to_owned();
+        let owner = digest(root.as_os_str().as_encoded_bytes());
+        let data = json!({"schema":1,"scan_id":"s","roots":[root],"projects":[{"id":owner,"path":root,"links":[{"finding_id":id,"relation":"compose_label"}]},{"id":"second","path":other,"links":[]}],"findings":[{"id":id,"rule":"docker-image","action":t}]});
+        let s: Snapshot = serde_json::from_value(data.clone()).unwrap();
+        let p = s.project(&owner).unwrap();
+        let row = &s.findings[0];
+        assert!(s.fingerprint(p, row, &image()).is_none());
+        let live = || image().with_origin(&root, "compose_label");
+        let fingerprint = s.fingerprint(p, row, &live()).unwrap();
+        let permit = DockerPermit {
+            model: "gpt-6.2-sol".into(),
+            decision: "allow".into(),
+            checked_at: 100,
+            scan: "s".into(),
+            project: owner.clone(),
+            id: id.clone(),
+            fingerprint: fingerprint.clone(),
+        };
+        assert!(permit.valid(110, "s", &owner, &id, &fingerprint));
+        assert!(!permit.valid(1901, "s", &owner, &id, &fingerprint));
+        assert!(!permit.valid(99, "s", &owner, &id, &fingerprint));
+        assert!(!permit.valid(110, "other", &owner, &id, &fingerprint));
+        assert!(!permit.valid(110, "s", &owner, &id, "changed"));
+        assert!(
+            s.fingerprint(p, row, &live().with_origin(&other, "compose_label"))
+                .is_none()
+        );
+        let changed = live().with_ticket(Ticket::new(
+            Object::DockerImage {
+                daemon: "different".into(),
+                id: "image1".into(),
+            },
+            1,
+        ));
+        assert!(s.fingerprint(p, row, &changed).is_none());
+        let mut shared = data;
+        shared["projects"][1]["links"] = json!([{"finding_id":id,"relation":"bind"}]);
+        let multi: Snapshot = serde_json::from_value(shared).unwrap();
+        assert!(
+            multi
+                .fingerprint(&multi.projects[0], &multi.findings[0], &live())
+                .is_none()
+        );
+        assert!(crate::apply_object(&t).is_err());
+    }
+}

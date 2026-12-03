@@ -142,7 +142,7 @@ fn new(rule: &str, title: &str, state: Verdict, facts: Vec<String>, id: &str) ->
 }
 struct Graph {
     refs: HashMap<String, References>,
-    compose: HashMap<String, BTreeSet<std::path::PathBuf>>,
+    compose: HashMap<String, BTreeSet<Origin>>,
 }
 impl Graph {
     fn container(&mut self, v: &Value) -> Option<Finding> {
@@ -160,10 +160,6 @@ impl Graph {
         let project = compose(v, "project");
         if cwd.is_absolute() {
             origins.insert(Origin::new(cwd, "compose"));
-            self.compose
-                .entry(project.into())
-                .or_default()
-                .insert(cwd.into());
             facts.push(format!("Compose · {project} / {}", compose(v, "service")));
             facts.push(cwd.display().to_string());
         }
@@ -189,6 +185,12 @@ impl Graph {
                 _ => {}
             }
         }
+        if !project.is_empty() && cwd.is_absolute() {
+            self.compose
+                .entry(project.into())
+                .or_default()
+                .extend(origins.iter().cloned());
+        }
         let mut row = new("docker-container", name, Verdict::Protected, facts, id);
         for resource in &related {
             let r = self.refs.entry(resource.clone()).or_default();
@@ -207,9 +209,18 @@ impl Graph {
         if let Some(dirs) = self
             .compose
             .get(compose(v, "project"))
-            .filter(|s| s.len() == 1 && !compose(v, "project").is_empty())
+            .filter(|_| !compose(v, "project").is_empty())
         {
-            row = row.with_origin(dirs.first().unwrap(), "compose_label");
+            for origin in dirs {
+                row = row.with_origin(
+                    &origin.directory,
+                    if origin.relation == "compose" {
+                        "compose_label"
+                    } else {
+                        &origin.relation
+                    },
+                );
+            }
         }
         row
     }
@@ -253,6 +264,22 @@ fn image(v: &Value, graph: &Graph, daemon: &str) -> Option<Finding> {
     if let Some(action) = ticket {
         row = row.with_ticket(action);
     }
+    let used = graph.refs.contains_key(&key("docker-image", object))
+        || v["Containers"].as_i64().is_some_and(|n| n > 0);
+    let state = if used {
+        crate::timeline::Status::Current
+    } else {
+        crate::timeline::Status::Review
+    };
+    row = row.assessed(crate::timeline::Assessment::new(
+        state,
+        v["Created"].as_u64().filter(|n| *n > 0),
+        if used {
+            "Образ привязан к контейнеру. Показана дата создания."
+        } else {
+            "Показана дата создания образа. Возможна уникальная локальная сборка."
+        },
+    ));
     Some(sized(graph.resource(v, row), unique))
 }
 fn volume(v: &Value, graph: &Graph) -> Option<Finding> {

@@ -44,6 +44,15 @@ struct ResourceRow: View {
             Text(relation ?? item.shortPath ?? item.evidence.first ?? item.group.label).font(
               .caption
             ).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            if let assessment = store.assessment(item) {
+              HStack(spacing: 7) {
+                if item.group == .build || item.rule == "docker-cache" {
+                  StatusLabel(assessment: assessment)
+                }
+                Text(Assessment.date(assessment.at)).font(.caption.monospacedDigit())
+                  .foregroundStyle(.secondary)
+              }
+            }
           }
           Spacer(minLength: 4)
           Text(store.finished.contains(item.id) ? "Готово" : item.size).font(
@@ -69,8 +78,7 @@ struct Inspector: View {
   @ObservedObject var store: Store
   let item: Finding
   @Binding var focusKey: String?
-  let inlineFiles: Bool
-  var compact = false
+  let backTitle: String
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let open: (Finding) -> Void
   let project: (String) -> Void
@@ -91,143 +99,152 @@ struct Inspector: View {
     return file.map { URL(fileURLWithPath: path).appendingPathComponent($0.relative).path } ?? path
   }
   var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      HStack {
-        Label("Разбор", systemImage: "text.magnifyingglass").font(.callout.weight(.medium))
-          .foregroundStyle(Surface.tone(item.group))
-        Spacer()
-        Button(action: close) { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
-          .buttonStyle(.plain).accessibilityLabel("Закрыть сведения")
-      }.padding(.horizontal, 16).frame(height: 42)
-      Divider()
+    GeometryReader { geo in
+      let columns = geo.size.width >= 900
       ScrollViewReader { scroll in
         ScrollView {
-          VStack(alignment: .leading, spacing: 12) {
-            if focusKey != nil {
-              Button {
-                focusKey = nil
-              } label: {
-                Label(item.title, systemImage: "chevron.backward")
-              }.buttonStyle(.link).font(.callout)
-            }
-            Text(file?.relative ?? item.title).font(.title2.weight(.semibold)).textSelection(
-              .enabled
-            )
-            .fixedSize(
-              horizontal: false, vertical: true)
-            HStack(alignment: .firstTextBaseline, spacing: 9) {
-              Text(file.map { Finding.format($0.bytes) } ?? item.size)
-                .font(.system(size: 24, weight: .medium, design: .rounded)).monospacedDigit()
-              Label(
-                file.map { $0.duplicate == nil ? $0.role : "Точная копия" } ?? item.verdict.label,
-                systemImage: file?.duplicate != nil ? "doc.on.doc" : item.verdict.icon
-              )
-              .font(.caption).foregroundStyle(.secondary)
-            }
-            if let path = reviewPath {
-              HStack {
-                Text((path as NSString).abbreviatingWithTildeInPath).font(
-                  .system(.caption, design: .monospaced)
-                )
-                .foregroundStyle(.secondary).textSelection(.enabled).fixedSize(
-                  horizontal: false, vertical: true)
-                Spacer(minLength: 2)
-                Button {
-                  reveal(path)
-                } label: {
-                  Image(systemName: "arrow.up.forward.square")
-                }
-                .buttonStyle(.plain).help("Показать в Finder").accessibilityLabel(
-                  "Показать в Finder")
+          VStack(alignment: .leading, spacing: 18) {
+            Button(action: close) { Label(backTitle, systemImage: "chevron.backward") }
+              .buttonStyle(.link).keyboardShortcut(.escape, modifiers: []).accessibilityLabel(
+                "Вернуться · " + backTitle)
+            header
+            if columns {
+              HStack(alignment: .top, spacing: 22) {
+                VStack(alignment: .leading, spacing: 16) {
+                  conversation
+                  if item.hasBackupInventory { provenance }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 12) {
+                  if item.hasBackupInventory {
+                    BackupContents(store: store, item: item, focusKey: $focusKey)
+                  } else {
+                    provenance
+                  }
+                }.frame(width: min(470, geo.size.width * 0.39), alignment: .leading)
               }
-            }
-            if focusKey == nil || file != nil {
-              decisions
-              ReviewPanel(store: store, item: item, file: file).id(target.key)
             } else {
-              Text(
-                store.backupInventories[item.id] == nil
-                  ? "Проверяем выбранный файл…" : "Файл изменился или исчез после пометки."
-              )
-              .font(.callout).foregroundStyle(.secondary)
-            }
-            if inlineFiles && item.hasBackupInventory {
-              BackupContents(store: store, item: item, focusKey: $focusKey)
-            }
-            if let owners = store.index.owners[item.id], !owners.isEmpty {
-              Divider()
-              Text("Проекты").font(.headline)
-              ForEach(owners) { p in
-                Button {
-                  project(p.id)
-                } label: {
-                  Label(p.name, systemImage: "folder").lineLimit(1)
-                }.buttonStyle(.link).help(p.shortPath)
+              conversation
+              if item.hasBackupInventory {
+                BackupContents(store: store, item: item, focusKey: $focusKey)
               }
+              provenance
             }
-            if !neighbours.isEmpty {
-              Divider()
-              Text("Связанные объекты · \(neighbours.count)").font(.headline)
-              ForEach(allNeighbours ? neighbours : Array(neighbours.prefix(8))) { f in
-                Button {
-                  open(f)
-                } label: {
-                  HStack {
-                    Image(systemName: f.group.icon)
-                    Text(f.title).lineLimit(2).truncationMode(.middle)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption2)
-                  }.contentShape(Rectangle())
-                }.buttonStyle(.plain).font(.callout).help(f.title)
-              }
-              if neighbours.count > 8 {
-                Button(
-                  allNeighbours ? "Свернуть связи" : "Показать все связи (\(neighbours.count))"
-                ) {
-                  allNeighbours.toggle()
-                }.buttonStyle(.link)
-              }
-            }
-            if !item.evidence.isEmpty {
-              Divider()
-              Text("Основания").font(.headline)
-              ForEach(Array(item.evidence.enumerated()), id: \.offset) { _, fact in
-                Text(fact).font(.callout).textSelection(.enabled).fixedSize(
-                  horizontal: false, vertical: true)
-              }
-            }
-            if item.partial { Text("Размер измерен частично.").foregroundStyle(.secondary) }
-            if let note = store.notes[item.id] {
-              Divider()
-              Label(
-                store.historical.contains(item.id)
-                  ? "Пометка из прошлой проверки" : "Пометка агента",
-                systemImage: "text.bubble"
-              ).font(.headline)
-              Text(note).font(.callout).textSelection(.enabled)
-            }
-          }.padding(16).frame(maxWidth: .infinity, alignment: .leading).id("review-top")
+          }.padding(.horizontal, columns ? 28 : 20).padding(.vertical, 18)
+            .frame(maxWidth: 1220, alignment: .leading).frame(
+              maxWidth: .infinity, alignment: .leading
+            ).id("review-top")
         }.onChange(of: focusKey) { _, _ in
-          withAnimation(reduceMotion ? nil : .smooth(duration: 0.23)) {
+          withAnimation(reduceMotion ? nil : .smooth(duration: 0.22)) {
             scroll.scrollTo("review-top", anchor: .top)
           }
         }
       }
-      if compact, !store.picks.isEmpty {
-        Divider()
-        HStack {
-          Text("Выбрано \(store.picks.count) · \(store.selectedSize)").font(.callout)
-          Spacer()
-          InventoryControl(
-            kind: .confirmation(destructive: store.picks.values.contains { $0.method != .trash }),
-            title: store.confirmationTitle, identifier: "confirm-detail-selection",
-            enabled: store.busy == nil,
-            action: store.confirmSelection
-          ).fixedSize()
-        }.padding(10)
+    }.task(id: store.report?.scanId) { await store.inspectBackups(item) }
+  }
+  private var header: some View {
+    VStack(alignment: .leading, spacing: 9) {
+      if focusKey != nil {
+        Button {
+          focusKey = nil
+        } label: {
+          Label(item.title, systemImage: "chevron.backward")
+        }.buttonStyle(.link)
       }
-    }.background(Surface.panel)
-      .task(id: store.report?.scanId) { await store.inspectBackups(item) }
+      HStack(alignment: .firstTextBaseline, spacing: 14) {
+        Text(file?.relative ?? item.title).font(
+          .system(size: 29, weight: .semibold, design: .rounded)
+        ).textSelection(.enabled)
+        Spacer(minLength: 8)
+        Text(file.map { Finding.format($0.bytes) } ?? item.size).font(.title.monospacedDigit())
+      }
+      if let path = reviewPath {
+        HStack {
+          Text((path as NSString).abbreviatingWithTildeInPath).font(
+            .system(.callout, design: .monospaced)
+          ).foregroundStyle(.secondary).textSelection(.enabled)
+          Button {
+            reveal(path)
+          } label: {
+            Image(systemName: "arrow.up.forward.square")
+          }.buttonStyle(.plain).help("Показать в Finder")
+        }
+      }
+      if let assessment = file?.assessment ?? store.assessment(item) {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+          StatusLabel(assessment: assessment)
+          Text(Assessment.date(assessment.at)).font(.callout.monospacedDigit())
+          Text(assessment.reason).font(.callout).foregroundStyle(.secondary)
+        }
+      }
+      if focusKey == nil || file != nil { decisions }
+    }
+  }
+  @ViewBuilder private var conversation: some View {
+    if focusKey == nil || file != nil {
+      ReviewPanel(store: store, item: item, file: file).id(target.key)
+    } else {
+      Text(
+        store.backupInventories[item.id] == nil
+          ? "Проверяем выбранный файл…" : "Файл изменился или исчез после пометки."
+      ).foregroundStyle(.secondary)
+    }
+  }
+  private var provenance: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      if let owners = store.index.owners[item.id], !owners.isEmpty {
+        Divider()
+        Text("Проекты").font(.headline)
+        ForEach(owners) { p in
+          Button {
+            project(p.id)
+          } label: {
+            Label(p.name, systemImage: "folder").lineLimit(1)
+          }.buttonStyle(.link).help(p.shortPath)
+        }
+      }
+      if !neighbours.isEmpty {
+        Divider()
+        Text("Связанные объекты · \(neighbours.count)").font(.headline)
+        ForEach(allNeighbours ? neighbours : Array(neighbours.prefix(8))) { f in
+          Button {
+            open(f)
+          } label: {
+            HStack {
+              Image(systemName: f.group.icon)
+              Text(f.title).lineLimit(2).truncationMode(.middle)
+              Spacer()
+              Image(systemName: "chevron.right").font(.caption2)
+            }.contentShape(Rectangle())
+          }.buttonStyle(.plain).font(.callout).help(f.title)
+        }
+        if neighbours.count > 8 {
+          Button(
+            allNeighbours ? "Свернуть связи" : "Показать все связи (\(neighbours.count))"
+          ) {
+            allNeighbours.toggle()
+          }.buttonStyle(.link)
+        }
+      }
+      if !item.evidence.isEmpty {
+        Divider()
+        Text("Основания").font(.headline)
+        ForEach(Array(item.evidence.enumerated()), id: \.offset) { _, fact in
+          Text(fact).font(.callout).textSelection(.enabled).fixedSize(
+            horizontal: false, vertical: true)
+        }
+      }
+      if item.partial { Text("Размер измерен частично.").foregroundStyle(.secondary) }
+      if let note = store.notes[item.id] {
+        Divider()
+        Label(
+          store.historical.contains(item.id)
+            ? "Пометка из прошлой проверки" : "Пометка агента",
+          systemImage: "text.bubble"
+        ).font(.headline)
+        Text(note).font(.callout).textSelection(.enabled)
+      }
+
+    }.frame(maxWidth: .infinity, alignment: .leading)
   }
   private var decisions: some View {
     VStack(alignment: .leading, spacing: 7) {

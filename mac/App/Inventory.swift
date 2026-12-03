@@ -6,7 +6,8 @@ enum Destination: Hashable {
   case docker, shared, all, triage
 }
 private enum ProjectTab: String, CaseIterable {
-  case cleanup = "Очистка"
+  case proposal = "Предложение"
+  case cleanup = "Файлы и сборки"
   case links = "Все связи"
   case sessions = "Сессии"
 }
@@ -34,12 +35,13 @@ struct Inventory: View {
   @State private var selection: String?
   @State private var focusKey: String?
   @State private var session: String?
+  @State private var dockerDetails = false
   @State private var dockerKind: String?
   @State private var facet: Category?
   @State private var candidatesOnly = false
   @State private var query = ""
   @State private var projectQuery = ""
-  @State private var details = false
+  @AppStorage("finding-order") private var order: InventoryOrder = .largest
   @State private var showWarnings = false
   @State private var showHistory = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -64,15 +66,7 @@ struct Inventory: View {
   }
   private var thread: Project.Session? { project?.sessions.first { $0.id == session } }
   private var tab: ProjectTab {
-    get {
-      if let chosenTab { return chosenTab }
-      if let project, !project.links.isEmpty,
-        !project.links.contains(where: { store.index.items[$0.findingId]?.isCandidate == true })
-      {
-        return .links
-      }
-      return .cleanup
-    }
+    get { chosenTab ?? .proposal }
     nonmutating set { chosenTab = newValue }
   }
   private var dockerSummary: [Finding] {
@@ -109,7 +103,8 @@ struct Inventory: View {
     case .triage: return []
     }
     return base.filter { item in
-      (facet == nil || item.group == facet) && (!candidatesOnly || item.canChoose)
+      (facet == nil || item.group == facet)
+        && (!candidatesOnly || (Pick(item).map(store.canSelect) ?? (item.cleanup != nil)))
         && (query.isEmpty
           || [
             item.title, item.shortPath ?? "", store.notes[item.id] ?? "",
@@ -119,8 +114,8 @@ struct Inventory: View {
       if tab == .cleanup && destination != .docker && a.canChoose != b.canChoose {
         return a.canChoose
       }
-      if a.bytes != b.bytes { return (a.bytes ?? -1) > (b.bytes ?? -1) }
-      return a.id < b.id
+      return order.before(
+        store.assessment(a)?.at, store.assessment(b)?.at, a.bytes, b.bytes, a.id, b.id)
     }
   }
   var body: some View {
@@ -142,63 +137,54 @@ struct Inventory: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
           } else {
-            header(wide: wide)
-            if destination == .triage {
-              MarkedDesk(store: store) { entry, item in
-                selection = item.id
-                focusKey = entry.target.relative == nil ? nil : entry.id
-                details = !wide
-              }
-            } else if (project != nil && tab == .cleanup) || destination == .shared {
-              InlineCleanup(
-                store: store, items: rows, project: project, inspect: { goTo($0, detail: !wide) }
+            if let item = selected {
+              Inspector(
+                store: store, item: item, focusKey: $focusKey, backTitle: title,
+                open: { goTo($0) }, project: { navigate(.project($0)) },
+                close: {
+                  selection = nil
+                  focusKey = nil
+                }
               )
-              .id(project?.id ?? "shared").transition(.opacity)
-            } else if destination == .docker && dockerKind == nil {
-              DockerOverview(store: store, dockerSummary: dockerSummary) { kind, id in
-                dockerKind = kind
-                focusKey = nil
-                selection = id ?? (wide ? dockerSummary.first(where: { $0.rule == kind })?.id : nil)
-                candidatesOnly = false
-                query = ""
-                if !wide && id != nil { details = true }
-              }
-            } else if tab == .sessions && project != nil && session == nil {
-              sessions
+              .id(item.id).transition(.opacity)
             } else {
-              resourceList(wide: wide)
+              header(wide: wide)
+              if destination == .triage {
+                MarkedDesk(store: store) { entry, item in
+                  selection = item.id
+                  focusKey = entry.target.relative == nil ? nil : entry.id
+                }
+              } else if let project, tab == .proposal {
+                ProjectProposalView(
+                  store: store, project: project, inspect: goTo, links: { tab = .links }
+                ).id(project.id)
+              } else if (project != nil && tab == .cleanup) || destination == .shared {
+                InlineCleanup(
+                  store: store, items: rows, project: project, inspect: { goTo($0) }
+                )
+                .id(project?.id ?? "shared").transition(.opacity)
+              } else if destination == .docker && dockerKind == nil && !dockerDetails {
+                ProjectDockerList(store: store, open: { navigate(.project($0.id)) })
+              } else if destination == .docker && dockerKind == nil {
+                DockerOverview(store: store, dockerSummary: dockerSummary) { kind, id in
+                  dockerKind = kind
+                  focusKey = nil
+                  selection = id
+                  candidatesOnly = false
+                  query = ""
+                }
+              } else if tab == .sessions && project != nil && session == nil {
+                sessions
+              } else {
+                resourceList(wide: wide)
+              }
             }
           }
           tray
         }.frame(maxWidth: .infinity)
-        if wide, let item = selected {
-          Divider()
-          Inspector(
-            store: store, item: item, focusKey: $focusKey,
-            inlineFiles: destination == .triage || destination == .shared || tab == .cleanup,
-            open: { goTo($0, detail: false) },
-            project: { navigate(.project($0)) }, close: { selection = nil }
-          )
-          .id(item.id).frame(width: min(400, max(335, geo.size.width * 0.31))).transition(
-            .move(edge: .trailing).combined(with: .opacity))
-        }
       }
-      .animation(reduceMotion ? nil : .smooth(duration: 0.27), value: wide && selected != nil)
-      .sheet(isPresented: $details) {
-        if let item = selected {
-          Inspector(
-            store: store, item: item, focusKey: $focusKey, inlineFiles: true, compact: true,
-            open: { goTo($0, detail: true) },
-            project: {
-              details = false
-              navigate(.project($0))
-            }, close: { details = false }
-          ).id(item.id).frame(
-            width: min(470, geo.size.width - 64), height: min(650, geo.size.height - 20))
-        }
-      }
-      .onChange(of: wide) { _, full in if full { details = false } }
-      .onAppear { if wide, selection == nil, let project { selection = soleReviewItem(project) } }
+      .animation(reduceMotion ? nil : .smooth(duration: 0.22), value: selected?.id)
+
       .onOpenURL { url in
         guard url.scheme == "qtclean" else { return }
         NSApp.activate(ignoringOtherApps: true)
@@ -208,15 +194,16 @@ struct Inventory: View {
         navigate(store.index.owners[item.id]?.first.map { .project($0.id) } ?? .all)
         tab = .links
         selection = item.id
-        details = !wide
       }
     }
     .frame(minWidth: 730, minHeight: 490)
     .background(Color(nsColor: .windowBackgroundColor))
+    .task(id: store.report?.scanId) { await store.loadDates() }
     .onChange(of: store.report?.scanId) { _, _ in
       if case .project(let id) = route, !projects.contains(where: { $0.id == id }) { route = nil }
       if let selection, store.index.items[selection] == nil { self.selection = nil }
     }
+    .sheet(item: $store.agentDraft) { draft in AgentOperationSheet(store: store, draft: draft) }
     .sheet(isPresented: $showHistory) {
       VStack(alignment: .leading, spacing: 12) {
         Text("Последняя очистка").font(.title2.weight(.semibold))
@@ -224,7 +211,7 @@ struct Inventory: View {
           VStack(alignment: .leading, spacing: 4) {
             Text(row.name).font(.headline)
             Text(row.detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-            Text(row.effect).font(.caption)
+            Text(row.effect + (row.executor.map { " · " + $0 } ?? "")).font(.caption)
           }
         }
         HStack {
@@ -259,30 +246,17 @@ struct Inventory: View {
       chosenTab = nil
       session = nil
       dockerKind = nil
+      dockerDetails = false
       selection = nil
       focusKey = nil
-      if case .project(let id) = next, let p = projects.first(where: { $0.id == id }) {
-        selection = soleReviewItem(p)
-      }
       query = ""
       candidatesOnly = false
     }
   }
-  private func soleReviewItem(_ p: Project) -> String? {
-    let ids = store.index.ids(in: p)
-    guard ids.count == 1, let id = ids.first, store.index.items[id]?.isCandidate == false else {
-      return nil
-    }
-    return id
-  }
-  private func goTo(_ item: Finding, detail: Bool) {
-    if item.isDockerSummary || item.rule == "docker-vm" {
-      navigate(.docker)
-      dockerKind = item.isDockerSummary ? item.rule : nil
-    }
+  private func goTo(_ item: Finding) {
+
     focusKey = nil
     selection = item.id
-    details = detail
   }
   private var sidebar: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -439,57 +413,45 @@ struct Inventory: View {
           } label: {
             Image(systemName: "arrow.up.forward.square")
           }.buttonStyle(.plain).foregroundStyle(.secondary).help("Показать проект в Finder")
-        } else if destination == .docker,
-          let item = dockerSummary.first(where: { $0.rule == dockerKind })
-            ?? store.report?.findings.first(where: { $0.rule == "docker-vm" })
-        {
-          Button {
-            goTo(item, detail: !wide)
-          } label: {
-            Label("Разобрать с Sol", systemImage: "text.bubble")
-          }.controlSize(.small)
+        } else if destination == .docker {
+          Button(dockerDetails ? "По проектам" : "Технический состав") {
+            dockerDetails.toggle()
+            dockerKind = nil
+            query = ""
+            candidatesOnly = false
+          }
         }
       }
       if let project {
         Text(project.shortPath).font(.system(.caption, design: .monospaced)).foregroundStyle(
           .secondary
         ).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-        HStack(spacing: 6) {
-          ForEach(ProjectTab.allCases, id: \.self) { value in
-            let count =
-              value == .sessions
-              ? project.sessions.count
-              : value == .links
-                ? associations.count
-                : associations.compactMap { store.index.items[$0] }.filter(\.isCandidate).count
-            Button {
-              withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
-                tab = value
-                facet = nil
-                selection = nil
-                session = nil
-                candidatesOnly = false
-                query = ""
-              }
-            } label: {
-              HStack(spacing: 4) {
-                Text(value.rawValue)
-                if value != .cleanup {
-                  Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
-                }
-              }
-              .font(.callout.weight(tab == value ? .semibold : .regular)).padding(.horizontal, 9)
-              .padding(.vertical, 5)
-              .background {
-                if tab == value {
-                  RoundedRectangle(cornerRadius: 7).fill(Surface.teal.opacity(0.17))
-                    .matchedGeometryEffect(id: "project-tab", in: navigation)
-                }
-              }
-
-            }.buttonStyle(.plain).accessibilityAddTraits(tab == value ? .isSelected : [])
+        HStack(spacing: 10) {
+          if tab != .proposal {
+            Button("К предложению") {
+              tab = .proposal
+              facet = nil
+              session = nil
+            }
           }
-        }.padding(.top, 3)
+          Menu {
+            ForEach([ProjectTab.cleanup, .links, .sessions], id: \.self) { value in
+              Button(value.rawValue) {
+                withAnimation(reduceMotion ? nil : .smooth(duration: 0.2)) {
+                  tab = value
+                  facet = nil
+                  selection = nil
+                  session = nil
+                  candidatesOnly = false
+                  query = ""
+                }
+              }
+            }
+          } label: {
+            Label(
+              tab == .proposal ? "Подробности проекта" : tab.rawValue, systemImage: "list.bullet")
+          }.fixedSize()
+        }
         if tab == .links {
           let counts = Dictionary(
             grouping: associations.compactMap { store.index.items[$0] }, by: \.group)
@@ -598,6 +560,7 @@ struct Inventory: View {
         Button {
           session = nil
           selection = nil
+          focusKey = nil
           query = ""
         } label: {
           Label("Сессии   /   Codex · \(thread.id.prefix(8))", systemImage: "chevron.left")
@@ -608,6 +571,7 @@ struct Inventory: View {
         Button {
           dockerKind = nil
           selection = nil
+          focusKey = nil
           query = ""
           candidatesOnly = false
         } label: {
@@ -620,6 +584,7 @@ struct Inventory: View {
           .caption.weight(.semibold)
         ).foregroundStyle(.secondary)
         Spacer()
+        OrderPicker(order: $order)
         Toggle("Только с выбором", isOn: $candidatesOnly).toggleStyle(.checkbox).font(.caption)
       }.padding(.horizontal, 20).padding(.vertical, 7)
       Divider()
@@ -634,18 +599,14 @@ struct Inventory: View {
           LazyVStack(spacing: 0) {
             ForEach(list) { item in
               if item.cleanup != nil {
-                InspectableFolder(store: store, item: item, inspect: { goTo(item, detail: !wide) })
+                InspectableFolder(store: store, item: item, inspect: { goTo(item) })
               } else if let option = CleanupOption(object: item) {
-                CleanupOptionRow(store: store, option: option, info: { goTo(item, detail: !wide) })
+                CleanupOptionRow(store: store, option: option, info: { goTo(item) })
               } else {
                 ResourceRow(
                   store: store, item: item, selected: item.id == selection,
                   relation: relation(for: item) ?? relativePath(item)
-                ) { goTo(item, detail: !wide) }
-              }
-              if wide, item.hasBackupInventory, item.id == selection {
-                BackupContents(store: store, item: item, focusKey: $focusKey)
-                  .padding(.leading, 23).padding(.vertical, 5).transition(.opacity)
+                ) { goTo(item) }
               }
               Divider().padding(.leading, 46)
             }
@@ -720,6 +681,12 @@ struct Inventory: View {
           }
           Spacer()
           if !store.picks.isEmpty {
+            Button {
+              store.prepareAgent()
+            } label: {
+              Label("Очистить с Sol…", systemImage: "text.bubble")
+            }
+            .disabled(store.busy != nil)
             Button {
               store.reviewing = true
             } label: {

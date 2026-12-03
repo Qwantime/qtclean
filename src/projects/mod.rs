@@ -1,3 +1,6 @@
+pub(crate) mod libraries;
+pub mod retire;
+pub mod scope;
 use crate::{
     disk,
     host::command,
@@ -19,6 +22,7 @@ pub struct Index {
 impl Index {
     pub fn register(&mut self, checkout: &Path, primary: &Path) {
         self.directories.insert(checkout.into(), primary.into());
+        self.project(primary);
     }
     fn owner(&self, path: &Path) -> Option<&PathBuf> {
         path.ancestors().find_map(|dir| self.directories.get(dir))
@@ -72,7 +76,24 @@ impl Index {
                 f.connect(ids, []);
             }
         }
+        let libraries: Vec<_> = rows
+            .iter()
+            .filter(|r| r.rule() == "local-library")
+            .filter_map(|row| {
+                let mut consumers = Vec::new();
+                row.visit_origins(|origin| consumers.push(origin.clone()));
+                Some((row.location()?.to_owned(), consumers))
+            })
+            .collect();
         for row in rows {
+            if let Some(path) = row.location().map(Path::to_owned) {
+                for (_, origins) in libraries
+                    .iter()
+                    .filter(|(library, _)| path.starts_with(library) || library.starts_with(&path))
+                {
+                    row.connect([], origins.iter().cloned());
+                }
+            }
             if let Some(path) = row.location()
                 && let Some(owner) = self.owner(path).cloned().or_else(|| {
                     let parent = path.parent()?;

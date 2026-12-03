@@ -6,6 +6,14 @@ enum Launcher {
     @MainActor
     static func main() async {
         let mode = CommandLine.arguments.dropFirst().first
+        if mode == "--verify-docker-operation" {
+            do {
+                guard CommandLine.arguments.count == 3 else { throw AppError("Нет доказательств объекта Docker.") }
+                let response = try await SolOperator.finalDocker(Data(CommandLine.arguments[2].utf8))
+                FileHandle.standardOutput.write(response)
+            } catch { FileHandle.standardError.write(Data(error.localizedDescription.utf8)); exit(1) }
+            return
+        }
         guard mode == "--scan-once" || mode == "--refresh-widget" else {
             QtCleanApp.main()
             return

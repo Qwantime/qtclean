@@ -40,7 +40,7 @@ func testFindingReview(at output: URL) async throws {
       case "inspect-backups": return manifest
       case "recycle-copy":
         precondition(
-          args == [
+          Array(args.prefix(7)) == [
             "recycle-copy", "--path", root, "--item", "site-copy.tgz", "--confirm",
             "private-preview-token",
           ])

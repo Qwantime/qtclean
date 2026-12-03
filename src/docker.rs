@@ -174,7 +174,13 @@ pub fn inventory(detailed: bool) -> io::Result<(Vec<Finding>, Option<String>)> {
     ))
 }
 
+pub(crate) fn check_project(root: &Path) -> io::Result<()> {
+    check_host(&[root], true)
+}
 pub(crate) fn check_mounts(paths: &[&Path]) -> io::Result<()> {
+    check_host(paths, false)
+}
+fn check_host(paths: &[&Path], compose: bool) -> io::Result<()> {
     // A stopped Compose service still retains its host data. For paths unrelated to Docker
     // installations the absence of a client is normal.
     if !std::env::home_dir().is_some_and(|h| h.join(".docker").is_dir())
@@ -185,6 +191,18 @@ pub(crate) fn check_mounts(paths: &[&Path]) -> io::Result<()> {
     let engine = Engine::connect()?;
     let list = engine.request("GET", "/containers/json?all=1")?;
     for c in list.as_array().ok_or_else(bad)? {
+        if compose && let Some(cwd) = c["Labels"]["com.docker.compose.project.working_dir"].as_str()
+        {
+            let cwd = objects::host_path(cwd);
+            if paths
+                .iter()
+                .any(|p| cwd.starts_with(p) || p.starts_with(cwd))
+            {
+                return Err(io::Error::other(
+                    "Корень связан с зарегистрированным проектом Compose.",
+                ));
+            }
+        }
         for mount in c["Mounts"].as_array().ok_or_else(bad)? {
             if mount["Type"] == "bind" {
                 let source = objects::host_path(mount["Source"].as_str().ok_or_else(bad)?);
@@ -202,9 +220,21 @@ pub(crate) fn check_mounts(paths: &[&Path]) -> io::Result<()> {
     Ok(())
 }
 
-pub fn remove(ticket: &Ticket) -> io::Result<()> {
+pub(crate) fn remove(
+    ticket: &Ticket,
+    check_scope: impl FnOnce(&[Finding]) -> io::Result<()>,
+) -> io::Result<()> {
     let engine = Engine::connect()?;
     let data = engine.usage()?;
+    // The ownership check and deletion share this daemon connection and usage snapshot.
+    let cache = match &ticket.object {
+        Object::DockerCache { id, .. } if objects::cache_id(id) => {
+            engine.builder()?;
+            engine.cache(Some(id))?
+        }
+        _ => Vec::new(),
+    };
+    check_scope(&objects::inventory(&data, &cache, &engine.identity, true)?)?;
     match &ticket.object {
         Object::DockerImage { daemon, id }
             if daemon == &engine.identity && objects::image_id(id) =>

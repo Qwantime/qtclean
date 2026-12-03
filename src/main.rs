@@ -10,6 +10,31 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Commands {
+    /// Find Docker tickets with fresh, exclusive project ownership for Sol review.
+    ProjectDocker(ProjectScope),
+    /// Check whether the complete primary checkout can move to Finder Trash.
+    ProjectRoot(ProjectScope),
+    RecycleProject {
+        #[command(flatten)]
+        scope: ProjectScope,
+        #[arg(long)]
+        confirm: String,
+    },
+    RemoveProjectDocker {
+        #[command(flatten)]
+        scope: ProjectScope,
+        #[arg(long)]
+        ticket: String,
+        #[arg(long)]
+        permit: String,
+    },
+    /// Read local date evidence for an existing inventory, including older saved reports.
+    Dates {
+        #[arg(long)]
+        report: PathBuf,
+        #[arg(long)]
+        scan: String,
+    },
     /// Inspect backup file metadata and prove identical sibling archives locally.
     InspectBackups {
         #[arg(long)]
@@ -17,6 +42,8 @@ enum Commands {
     },
     /// Recheck an individual duplicate, then move it to the native Trash.
     RecycleCopy {
+        #[arg(long)]
+        scope: Option<String>,
         #[arg(long)]
         path: PathBuf,
         #[arg(long)]
@@ -51,9 +78,14 @@ enum Commands {
         /// For inline selection avoid sizing packages that have no reference archive.
         #[arg(long)]
         eligible_only: bool,
+        /// Include current and retained build generations with the reason for their status.
+        #[arg(long)]
+        build_status: bool,
     },
     /// Revalidate and recycle one cache object from a preview.
     Recycle {
+        #[arg(long)]
+        scope: Option<String>,
         #[command(flatten)]
         selection: Selection,
         #[arg(long)]
@@ -63,6 +95,8 @@ enum Commands {
     },
     /// Revalidate a selected Git or Docker object, then remove that exact object.
     RemoveObject {
+        #[arg(long)]
+        scope: Option<String>,
         #[arg(long)]
         ticket: String,
     },
@@ -75,6 +109,15 @@ enum Commands {
         #[arg(long)]
         confirm: String,
     },
+}
+#[derive(Args)]
+struct ProjectScope {
+    #[arg(long)]
+    report: PathBuf,
+    #[arg(long)]
+    scan: String,
+    #[arg(long)]
+    project: String,
 }
 #[derive(Args)]
 struct Selection {
@@ -90,12 +133,47 @@ fn print<T: Serialize>(v: &T) -> io::Result<()> {
     println!();
     Ok(())
 }
+fn validate(
+    scope: Option<String>,
+    root: &std::path::Path,
+    target: &std::path::Path,
+) -> io::Result<()> {
+    if let Some(auth) = scope {
+        serde_json::from_str::<qtclean::scope::LocalAuthorization>(&auth)?
+            .validate(root, target)?;
+    }
+    Ok(())
+}
 fn run() -> io::Result<()> {
     let cli = Cli::parse();
     let home = std::env::home_dir()
         .ok_or_else(|| io::Error::other("домашняя папка недоступна"))?
         .canonicalize()?;
     match cli.command {
+        Commands::ProjectDocker(s) => print(&qtclean::scope::docker_candidates(
+            &s.report, &s.scan, &s.project,
+        )?),
+        Commands::ProjectRoot(s) => print(&qtclean::retire::preview(
+            &s.report, &s.scan, &s.project, &home,
+        )?),
+        Commands::RecycleProject { scope: s, confirm } => print(&qtclean::retire::apply(
+            &s.report, &s.scan, &s.project, &home, &confirm,
+        )?),
+        Commands::RemoveProjectDocker {
+            scope: s,
+            ticket,
+            permit,
+        } => {
+            qtclean::scope::remove_docker(
+                &s.report,
+                &s.scan,
+                &s.project,
+                &serde_json::from_str(&ticket)?,
+                &serde_json::from_str(&permit)?,
+            )?;
+            print(&serde_json::json!({"removed":true}))
+        }
+        Commands::Dates { report, scan } => print(&qtclean::timeline::saved(&report, &scan)?),
         Commands::InspectBackups { path } => {
             print(&qtclean::cleanup::backup::BackupInventory::inspect(&path)?)
         }
@@ -103,9 +181,13 @@ fn run() -> io::Result<()> {
             path,
             item,
             confirm,
-        } => print(&qtclean::cleanup::backup::BackupInventory::recycle(
-            &path, &item, &confirm,
-        )?),
+            scope,
+        } => {
+            validate(scope, &path, &path.join(&item))?;
+            print(&qtclean::cleanup::backup::BackupInventory::recycle(
+                &path, &item, &confirm,
+            )?)
+        }
         Commands::Mcp {
             local_paths,
             report_dir,
@@ -135,7 +217,13 @@ fn run() -> io::Result<()> {
         )?),
         Commands::Choices {
             selection: s,
+            build_status: true,
+            ..
+        } => print(&Plan::generations(s.kind, &s.path, s.days)?),
+        Commands::Choices {
+            selection: s,
             eligible_only,
+            ..
         } => print(&Plan::choices(
             &home,
             s.kind,
@@ -147,9 +235,17 @@ fn run() -> io::Result<()> {
             selection: s,
             item,
             confirm,
-        } => print(&Plan::one(&home, s.kind, &s.path, s.days, &item, &confirm)?),
-        Commands::RemoveObject { ticket } => {
-            qtclean::apply_object(&serde_json::from_str(&ticket)?)?;
+            scope,
+        } => {
+            validate(scope, &s.path, &item)?;
+            print(&Plan::one(&home, s.kind, &s.path, s.days, &item, &confirm)?)
+        }
+        Commands::RemoveObject { ticket, scope } => {
+            let t: qtclean::model::Ticket = serde_json::from_str(&ticket)?;
+            if let qtclean::model::Object::Worktree { path, .. } = &t.object {
+                validate(scope, path, path)?;
+            }
+            qtclean::apply_object(&t)?;
             print(&serde_json::json!({"removed":true}))
         }
         Commands::Plan(s) => print(&Plan::prepare(&home, s.kind, &s.path, s.days)?),

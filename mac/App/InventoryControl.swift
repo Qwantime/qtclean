@@ -6,6 +6,7 @@ struct InventoryControl: View {
   enum Kind {
     case checkbox(Bool)
     case confirmation(destructive: Bool)
+    case proposal(Bool)
     case ask
   }
   let kind: Kind
@@ -35,7 +36,7 @@ private struct NativeInventoryControl: NSViewRepresentable {
       button.setButtonType(.switch)
       button.controlSize = .regular
       button.title = ""
-    case .confirmation, .ask:
+    case .confirmation, .ask, .proposal:
       button.setButtonType(.momentaryPushIn)
       button.bezelStyle = .rounded
       button.controlSize = .large
@@ -56,6 +57,12 @@ private struct NativeInventoryControl: NSViewRepresentable {
       button.title = control.title
       button.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
       button.bezelColor = button.isEnabled ? (destructive ? .systemRed : .systemTeal) : nil
+    case .proposal(let selected):
+      button.title = control.title
+      button.image = NSImage(
+        systemSymbolName: selected ? "checkmark.circle.fill" : "checklist",
+        accessibilityDescription: nil)
+      button.bezelColor = button.isEnabled ? .systemTeal : nil
     case .ask:
       button.title = control.title
       button.image = NSImage(
