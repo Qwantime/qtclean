@@ -130,24 +130,90 @@ extension NativeContracts {
     precondition(
       dockerActions == 1 && reviewStore.history.count == 1 && reviewStore.dockerPermits.isEmpty)
     if ProcessInfo.processInfo.environment["QTCLEAN_TEST_SOL_OPERATOR"] == "1" {
-      let sample = SolOperator.Item(
-        id: "synthetic-cache-old", name: "Предыдущее поколение компиляции",
-        location: "Demo/target/debug/incremental/example/old", operation: "В Корзину",
-        project: "Demo",
-        evidence:
-          "Есть более новая завершённая сборка того же модуля. Проект единственный владелец. Тестовый объект.",
-        selected: true, bytes: 4096)
-      let response = try await SolOperator.reply(
-        SolOperator.prompt(
-          .init(phase: "execute", items: [sample], dependencies: [], completed: [])))
-      let result = try SolOperator.decisions(response, for: [sample.id])
-      guard let decision = result[sample.id] else {
-        throw AppError("Модель не распознала тестовую операцию")
-      }
-      print("Live Sol structured dispatch with synthetic metadata: " + decision.action)
+      try await testLiveOperator()
     }
     print(
       "Verified offline selection, optional Sol dispatch, held and unapproved extras, orphan Docker and date order."
+    )
+  }
+}
+
+extension NativeContracts {
+  /// Exercise the real provider, scoped Rust command, Finder receipt and restoration on a disposable project.
+  @MainActor static func testLiveOperator() async throws {
+    let fm = FileManager.default
+    let base = URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent(
+      "build", isDirectory: true
+    )
+    .appendingPathComponent("qtclean-operator-" + UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: base, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: base) }
+    let project = base.resolvingSymlinksInPath().appendingPathComponent("Demo")
+    let support = base.appendingPathComponent("QtClean")
+    let profile = project.appendingPathComponent(".next/cache/webpack/client-production")
+    try fm.createDirectory(at: profile, withIntermediateDirectories: true)
+    try fm.createDirectory(at: support, withIntermediateDirectories: true)
+    let old = profile.appendingPathComponent("index.pack.old")
+    let current = profile.appendingPathComponent("index.pack")
+    let original = Data("old test index".utf8)
+    try original.write(to: old)
+    try Data("current test index".utf8).write(to: current)
+    try fm.setAttributes(
+      [.modificationDate: Date(timeIntervalSinceNow: -10 * 86400)], ofItemAtPath: old.path)
+    try Data("{}".utf8).write(to: project.appendingPathComponent("package.json"))
+    try Data(".next/\n".utf8).write(to: project.appendingPathComponent(".gitignore"))
+    _ = try await Engine.run(
+      ["init", "-q"], using: URL(fileURLWithPath: "/usr/bin/git"), directory: project)
+    let binary = URL(fileURLWithPath: fm.currentDirectoryPath).appendingPathComponent(
+      "target/release/qtclean")
+    let scanArgs = ["scan", "--root", project.path, "--workspace-only", "--no-docker"]
+    let report = try await Engine.run(scanArgs, using: binary)
+    try report.write(to: support.appendingPathComponent("last.json"))
+    let store = Store(
+      load: false, storage: support,
+      runner: { args in
+        // All scan calls and all mutations in this test belong to this fixture.
+        if args.first == "scan" { return try await Engine.run(scanArgs, using: binary) }
+        guard ["choices", "recycle"].contains(args.first),
+          let pathFlag = args.firstIndex(of: "--path"),
+          args[pathFlag + 1] == project.appendingPathComponent(".next").path
+        else { throw AppError("Команда вышла за границы тестового проекта") }
+        if args.first == "recycle" {
+          guard let flag = args.firstIndex(of: "--item"), args[flag + 1] == old.path else {
+            throw AppError("Тест разрешает одну ротацию webpack")
+          }
+        }
+        return try await Engine.run(args, using: binary)
+      })
+    store.report = try Report.parse(report)
+    guard let root = store.index.projects.first(where: { $0.path == project.path }) else {
+      throw AppError("Тестовый проект не найден")
+    }
+    let offer = try await store.loadOffer(root)
+    guard let pick = offer.items.first(where: { $0.pick.filePath == old.path })?.pick else {
+      throw AppError("Тестовая ротация не найдена")
+    }
+    store.toggle(pick)
+    store.prepareAgent()
+    while store.busy != nil { try await Task.sleep(for: .milliseconds(50)) }
+    guard let draft = store.agentDraft,
+      draft.lines.contains(where: { $0.id == pick.id && $0.decision == "execute" }),
+      fm.fileExists(atPath: old.path)
+    else {
+      throw AppError(store.issue ?? "Sol сохранил тестовый объект во время разбора.")
+    }
+    store.acceptAgent(draft, chosen: [pick.id], execute: true)
+    while store.busy != nil { try await Task.sleep(for: .milliseconds(50)) }
+    guard let moved = store.receipt?.moved.first, moved.source == old.path, let trash = moved.trash
+    else {
+      throw AppError(store.issue ?? "Нет квитанции о выполнении тестовой операции.")
+    }
+    try fm.moveItem(at: URL(fileURLWithPath: trash), to: old)
+    guard try Data(contentsOf: old) == original, fm.fileExists(atPath: current.path),
+      store.history.first?.executor == SolClient.model
+    else { throw AppError("Не удалось проверить восстановление тестовой ротации.") }
+    print(
+      "Live GPT-6.2-Sol dispatched one real Rust operation. The disposable webpack rotation was restored from Finder Trash; its current index was preserved."
     )
   }
 }

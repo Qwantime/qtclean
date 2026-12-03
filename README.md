@@ -101,6 +101,8 @@ Run the local checks:
 
 The structural check uses deslop-please 0.1.6 with the pinned rust-analyzer component. The native contracts exercise wire decoding, annotation boundaries and off-screen rendering. The macOS recycling test moves a disposable fixture into Finder's Trash, verifies the returned path and restores it inside the fixture.
 
+For an opt-in operator integration check, build the release app and run `QTCLEAN_TEST_SOL_OPERATOR=1 scripts/check-native.sh`. It uses the existing Codex login to review and execute an operation on a disposable webpack fixture, verifies the Finder receipt and restores the file.
+
 GitHub Actions includes Linux and macOS jobs for future pushes. The license is MIT.
 
 Git metadata follows the porcelain format and status flags documented by Git. [Worktrees](https://git-scm.com/docs/git-worktree) · [Status](https://git-scm.com/docs/git-status)
