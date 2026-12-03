@@ -50,10 +50,6 @@ struct ResourceRow: View {
             .foregroundStyle(.tertiary)
         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
       }.buttonStyle(.plain)
-      if item.cleanup != nil {
-        Button("Состав…") { store.preview(item) }.controlSize(.small).disabled(store.busy != nil)
-          .help("Посмотреть и выбрать отдельные объекты")
-      }
     }.padding(.horizontal, 7).padding(.vertical, 7)
       .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selected)
       .background(
@@ -72,7 +68,6 @@ struct Inspector: View {
   let open: (Finding) -> Void
   let project: (String) -> Void
   let close: () -> Void
-  var closeBeforePreview = false
   private var neighbours: [Finding] { (item.related ?? []).compactMap { store.index.items[$0] } }
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -147,28 +142,12 @@ struct Inspector: View {
           }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
       }
-      if item.cleanup != nil || item.action != nil {
+      if let pick = Pick(item) {
         Divider()
-        VStack(alignment: .leading, spacing: 8) {
-          if item.cleanup != nil {
-            AgePicker(days: $store.days)
-            Button {
-              if closeBeforePreview { close() }
-              store.preview(item)
-            } label: {
-              Label("Выбрать файлы…", systemImage: "checklist")
-            }.buttonStyle(.borderedProminent).tint(Surface.teal)
-          } else if let pick = Pick(item) {
-            Button {
-              store.toggle(pick)
-            } label: {
-              Label(
-                store.picks[pick.id] == nil ? "Добавить в выбор" : "Убрать из выбора",
-                systemImage: store.picks[pick.id] == nil ? "plus" : "minus")
-            }
-            .disabled(store.finished.contains(item.id))
-          }
-        }.padding(13).disabled(store.busy != nil)
+        Button(store.picks[pick.id] == nil ? "Добавить в выбор" : "Убрать из выбора") {
+          store.toggle(pick)
+        }
+        .disabled(store.busy != nil || store.finished.contains(pick.id)).padding(12)
       }
     }.background(Surface.panel)
   }

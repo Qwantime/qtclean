@@ -31,7 +31,13 @@ enum Commands {
         no_docker: bool,
     },
     /// List individually selectable cache objects.
-    Choices(Selection),
+    Choices {
+        #[command(flatten)]
+        selection: Selection,
+        /// For inline selection avoid sizing packages that have no reference archive.
+        #[arg(long)]
+        eligible_only: bool,
+    },
     /// Revalidate and recycle one cache object from a preview.
     Recycle {
         #[command(flatten)]
@@ -103,7 +109,16 @@ fn run() -> io::Result<()> {
             workspace_only,
             !no_docker,
         )?),
-        Commands::Choices(s) => print(&Plan::list(&home, s.kind, &s.path, s.days)?),
+        Commands::Choices {
+            selection: s,
+            eligible_only,
+        } => print(&Plan::choices(
+            &home,
+            s.kind,
+            &s.path,
+            s.days,
+            eligible_only,
+        )?),
         Commands::Recycle {
             selection: s,
             item,

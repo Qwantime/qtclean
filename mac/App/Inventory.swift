@@ -27,6 +27,8 @@ enum Surface {
 }
 struct Inventory: View {
   @ObservedObject var store: Store
+  @SceneStorage("last-project") private var lastProject: String?
+  @Namespace private var navigation
   @State private var route: Destination?
   @State private var tab: ProjectTab = .cleanup
   @State private var selection: String?
@@ -47,7 +49,13 @@ struct Inventory: View {
     _selection = State(initialValue: finding)
   }
   private var projects: [Project] { store.index.projects }
-  private var destination: Destination { route ?? projects.first.map { .project($0.id) } ?? .all }
+  private var destination: Destination {
+    if let route { return route }
+    if let lastProject, projects.contains(where: { $0.id == lastProject }) {
+      return .project(lastProject)
+    }
+    return projects.first.map { .project($0.id) } ?? .all
+  }
   private var project: Project? {
     if case .project(let id) = destination { return projects.first { $0.id == id } }
     return nil
@@ -102,9 +110,9 @@ struct Inventory: View {
   }
   var body: some View {
     GeometryReader { geo in
-      let wide = geo.size.width >= 1020
+      let wide = geo.size.width >= 1180
       HStack(spacing: 0) {
-        sidebar.frame(width: wide ? 204 : 173)
+        sidebar.frame(width: geo.size.width >= 1000 ? 205 : 165)
         Divider()
         VStack(spacing: 0) {
           topbar
@@ -120,7 +128,12 @@ struct Inventory: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
           } else {
             header
-            if destination == .docker && dockerKind == nil {
+            if (project != nil && tab == .cleanup) || destination == .shared {
+              InlineCleanup(
+                store: store, items: rows, project: project, inspect: { goTo($0, detail: !wide) }
+              )
+              .id(project?.id ?? "shared").transition(.opacity)
+            } else if destination == .docker && dockerKind == nil {
               DockerOverview(store: store, dockerSummary: dockerSummary) { kind, id in
                 dockerKind = kind
                 selection = id
@@ -142,9 +155,11 @@ struct Inventory: View {
             store: store, item: item, open: { goTo($0, detail: false) },
             project: { navigate(.project($0)) }, close: { selection = nil }
           )
-          .frame(width: min(302, geo.size.width * 0.255))
+          .frame(width: min(302, geo.size.width * 0.255)).transition(
+            .move(edge: .trailing).combined(with: .opacity))
         }
       }
+      .animation(reduceMotion ? nil : .smooth(duration: 0.27), value: wide && selected != nil)
       .sheet(isPresented: $details) {
         if let item = selected {
           Inspector(
@@ -152,7 +167,7 @@ struct Inventory: View {
             project: {
               details = false
               navigate(.project($0))
-            }, close: { details = false }, closeBeforePreview: true
+            }, close: { details = false }
           ).frame(width: 410, height: 540)
         }
       }
@@ -182,7 +197,6 @@ struct Inventory: View {
     }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
     { _ in store.checkInbox() }
-    .sheet(item: $store.listing) { CacheSheet(store: store, listing: $0) }
     .sheet(isPresented: $store.reviewing) { QueueSheet(store: store) }
     .sheet(
       isPresented: Binding(
@@ -200,14 +214,17 @@ struct Inventory: View {
     }
   }
   private func navigate(_ next: Destination) {
-    route = next
-    facet = nil
-    tab = .cleanup
-    session = nil
-    dockerKind = nil
-    selection = nil
-    query = ""
-    candidatesOnly = false
+    withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
+      route = next
+      if case .project(let id) = next { lastProject = id }
+      facet = nil
+      tab = .cleanup
+      session = nil
+      dockerKind = nil
+      selection = nil
+      query = ""
+      candidatesOnly = false
+    }
   }
   private func goTo(_ item: Finding, detail: Bool) {
     if item.isDockerSummary || item.rule == "docker-vm" {
@@ -269,8 +286,13 @@ struct Inventory: View {
           width: 17)
         Text(title).lineLimit(1).font(.callout.weight(active ? .semibold : .regular))
         Spacer(minLength: 0)
-      }.padding(.horizontal, 8).frame(height: 29).contentShape(Rectangle()).background(
-        active ? Surface.teal.opacity(0.17) : .clear, in: RoundedRectangle(cornerRadius: 6))
+      }.padding(.horizontal, 8).frame(height: 32).contentShape(Rectangle()).background {
+        if active {
+          RoundedRectangle(cornerRadius: 7).fill(Surface.teal.opacity(0.17)).matchedGeometryEffect(
+            id: "sidebar-selection", in: navigation)
+        }
+      }
+
     }.buttonStyle(.plain).help(tip ?? title).accessibilityAddTraits(active ? .isSelected : [])
   }
   private var topbar: some View {
@@ -380,26 +402,34 @@ struct Inventory: View {
                 ? associations.count
                 : associations.compactMap { store.index.items[$0] }.filter(\.isCandidate).count
             Button {
-              tab = value
-              facet = nil
-              selection = nil
-              session = nil
-              candidatesOnly = false
-              query = ""
+              withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) {
+                tab = value
+                facet = nil
+                selection = nil
+                session = nil
+                candidatesOnly = false
+                query = ""
+              }
             } label: {
               HStack(spacing: 4) {
                 Text(value.rawValue)
-                Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+                if value != .cleanup {
+                  Text("\(count)").monospacedDigit().foregroundStyle(.secondary)
+                }
               }
               .font(.callout.weight(tab == value ? .semibold : .regular)).padding(.horizontal, 9)
               .padding(.vertical, 5)
-              .background(
-                tab == value ? Surface.teal.opacity(0.16) : .clear,
-                in: RoundedRectangle(cornerRadius: 6))
+              .background {
+                if tab == value {
+                  RoundedRectangle(cornerRadius: 7).fill(Surface.teal.opacity(0.17))
+                    .matchedGeometryEffect(id: "project-tab", in: navigation)
+                }
+              }
+
             }.buttonStyle(.plain).accessibilityAddTraits(tab == value ? .isSelected : [])
           }
         }.padding(.top, 3)
-        if tab != .sessions {
+        if tab == .links {
           let counts = Dictionary(
             grouping: associations.compactMap { store.index.items[$0] }, by: \.group)
           ScrollView(.horizontal) {
@@ -443,7 +473,7 @@ struct Inventory: View {
         Text(report.date.formatted(date: .abbreviated, time: .shortened)).font(.callout)
           .foregroundStyle(.secondary)
       }
-    }.padding(.horizontal, 19).padding(.vertical, 14).frame(
+    }.padding(.horizontal, 24).padding(.vertical, 16).frame(
       maxWidth: .infinity, alignment: .leading)
   }
   private var sessions: some View {
@@ -501,7 +531,7 @@ struct Inventory: View {
     ).padding(.horizontal, 18).padding(.vertical, 5)
   }
   private func resourceList(wide: Bool) -> some View {
-    let list = rows
+    let list = rows.filter { !store.finished.contains($0.id) }
     return VStack(alignment: .leading, spacing: 0) {
       if let thread {
         Button {
@@ -542,10 +572,16 @@ struct Inventory: View {
         ScrollView {
           LazyVStack(spacing: 0) {
             ForEach(list) { item in
-              ResourceRow(
-                store: store, item: item, selected: item.id == selection,
-                relation: relation(for: item) ?? relativePath(item)
-              ) { goTo(item, detail: !wide) }
+              if item.cleanup != nil {
+                InspectableFolder(store: store, item: item, inspect: { goTo(item, detail: !wide) })
+              } else if let option = CleanupOption(object: item) {
+                CleanupOptionRow(store: store, option: option, info: { goTo(item, detail: !wide) })
+              } else {
+                ResourceRow(
+                  store: store, item: item, selected: item.id == selection,
+                  relation: relation(for: item) ?? relativePath(item)
+                ) { goTo(item, detail: !wide) }
+              }
               Divider().padding(.leading, 46)
             }
           }.padding(.horizontal, 10)
@@ -599,19 +635,34 @@ struct Inventory: View {
             ProgressView().controlSize(.small)
             Text(p.name).font(.caption).lineLimit(1).truncationMode(.middle)
           }
-        }.padding(14)
+        }.padding(14).transition(.opacity.combined(with: .move(edge: .bottom)))
       } else {
         HStack(spacing: 9) {
-          Image(systemName: "checklist").font(.title3).foregroundStyle(
-            store.picks.isEmpty ? Color.secondary : Surface.teal)
-          VStack(alignment: .leading, spacing: 2) {
-            Text(store.picks.isEmpty ? "Ничего не выбрано" : "Выбрано · \(store.picks.count)").font(
-              .callout.weight(.semibold))
+          Image(systemName: store.picks.isEmpty ? "checklist" : "checkmark.circle.fill").font(
+            .title2
+          )
+          .foregroundStyle(store.picks.isEmpty ? Color.secondary : Surface.teal)
+          VStack(alignment: .leading, spacing: 3) {
+            Text(
+              store.picks.isEmpty
+                ? "Ничего не выбрано" : "Выбрано \(store.picks.count) · \(store.selectedSize)"
+            )
+            .font(.headline.monospacedDigit()).contentTransition(.numericText())
             if !store.picks.isEmpty {
-              Text(store.selectedSize).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+              Text(store.selectionEffects).font(.caption).foregroundStyle(.secondary).transition(
+                .opacity.combined(with: .offset(y: 4)))
             }
           }
           Spacer()
+          if !store.picks.isEmpty {
+            Button {
+              store.reviewing = true
+            } label: {
+              Image(systemName: "list.bullet.rectangle")
+            }
+            .buttonStyle(.plain).help("Посмотреть выбранные объекты").accessibilityLabel(
+              "Посмотреть выбор")
+          }
           if let warnings = store.report?.warnings, !warnings.isEmpty {
             Button {
               showWarnings.toggle()
@@ -624,11 +675,19 @@ struct Inventory: View {
                 }.padding().frame(width: 320)
               }
           }
-          Button("Посмотреть выбор…") { store.reviewing = true }.buttonStyle(.borderedProminent)
-            .tint(Surface.teal).disabled(store.busy != nil || store.picks.isEmpty)
-        }.padding(.horizontal, 17).frame(height: 51)
+          CleanupControl(
+            kind: .confirmation(destructive: store.picks.values.contains { $0.method != .trash }),
+            title: store.picks.isEmpty ? "Очистить выбранное" : store.confirmationTitle,
+            identifier: "confirm-selection", enabled: store.busy == nil && !store.picks.isEmpty,
+            action: store.confirmSelection
+          )
+          .fixedSize()
+        }.padding(.horizontal, 20).frame(height: 63).animation(
+          reduceMotion ? nil : .smooth(duration: 0.23), value: store.picks.isEmpty)
+
       }
-    }.background(.regularMaterial)
+    }.background(.regularMaterial).clipped()
+      .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: store.progress != nil)
   }
 }
 func numberWord(_ value: Int, _ one: String, _ few: String, _ many: String) -> String {

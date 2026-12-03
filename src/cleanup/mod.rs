@@ -154,8 +154,17 @@ impl Plan {
     }
     /// The listing only reads metadata. Content hashes are verified for the selected npm object before recycling.
     pub fn list(home: &Path, kind: CleanupKind, root: &Path, days: u16) -> io::Result<Vec<Choice>> {
+        Self::choices(home, kind, root, days, false)
+    }
+    pub fn choices(
+        home: &Path,
+        kind: CleanupKind,
+        root: &Path,
+        days: u16,
+        eligible_only: bool,
+    ) -> io::Result<Vec<Choice>> {
         if kind == CleanupKind::Dependency {
-            return dependencies::choices(home, root, days);
+            return dependencies::choices(home, root, days, eligible_only);
         }
         Ok(Self::candidates(home, kind, root, days)?
             .into_iter()

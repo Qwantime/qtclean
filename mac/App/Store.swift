@@ -5,12 +5,17 @@ import WidgetKit
 
 @MainActor
 final class Store: ObservableObject {
-  @Published var report: Report? { didSet { index = InventoryIndex(report) } }
+  @Published var report: Report? {
+    didSet {
+      index = InventoryIndex(report)
+      choiceCache.removeAll()
+    }
+  }
   private(set) var index = InventoryIndex(nil)
   @Published var notes: [String: String] = [:]
   @Published var history: [CleanupRecord] = []
   @Published var receipt: Outcome?
-  @Published var listing: CacheListing?
+  private var choiceCache: [String: CacheListing] = [:]
   @Published var picks: [String: Pick] = [:]
   @Published var reviewing = false
   @Published var finished: Set<String> = []
@@ -95,7 +100,6 @@ final class Store: ObservableObject {
     let updated = try Report.parse(data)
     try persist(data, name: "last.json")
     report = updated
-    listing = nil
     finished = []
     picks = [:]
     loadNotes(for: updated)
@@ -112,16 +116,37 @@ final class Store: ObservableObject {
     } catch { issue = "Отчёт готов. Общие настройки виджета недоступны." }
   }
 
-  func preview(_ item: Finding) {
-    guard let path = item.path, let kind = item.cleanup else { return }
-    let age = days
-    operation("Проверяем объекты") {
-      let bytes = try await self.run([
-        "choices", "--kind", kind, "--path", path, "--days", String(age),
-      ])
-      let entries = try JSONDecoder.wire.decode([CacheChoice].self, from: bytes)
-      self.listing = CacheListing(item: item, days: age, entries: entries)
+  func choices(for item: Finding, days: Int, eligibleOnly: Bool = false) async throws
+    -> CacheListing
+  {
+    guard let path = item.path, let kind = item.cleanup, let scan = report?.scanId else {
+      throw AppError("Нет актуальной проверки")
     }
+    let quickList = eligibleOnly && kind == "dependency"
+    let key = "\(item.id)/\(days)/\(quickList)"
+    if let previous = choiceCache[key] { return previous }
+    var args = ["choices", "--kind", kind, "--path", path, "--days", String(days)]
+    if quickList { args.append("--eligible-only") }
+    let data = try await run(args)
+    try Task.checkCancellation()
+    let entries = try await Task.detached(priority: .utility) {
+      try JSONDecoder.wire.decode([CacheChoice].self, from: data)
+    }.value
+    guard report?.scanId == scan else { throw CancellationError() }
+    let result = CacheListing(item: item, days: days, entries: entries)
+    if choiceCache.count >= 48 { choiceCache.removeAll(keepingCapacity: true) }
+    choiceCache[key] = result
+    return result
+  }
+  func toggleAll(_ visible: [Pick]) {
+    guard busy == nil else { return }
+    let available = visible.filter { !finished.contains($0.id) }
+    let remove = available.allSatisfy { picks[$0.id] != nil }
+    var updated = picks
+    for pick in available {
+      if remove { updated.removeValue(forKey: pick.id) } else { updated[pick.id] = pick }
+    }
+    picks = updated
   }
   func toggle(_ pick: Pick) {
     guard busy == nil, !finished.contains(pick.id) else { return }
@@ -134,9 +159,32 @@ final class Store: ObservableObject {
     let known = picks.values.compactMap(\.bytes)
     return Finding.format(known.reduce(0, +)) + (known.count < picks.count ? " +" : "")
   }
-  func applySelection() {
+  var confirmationTitle: String {
+    let methods = Set(picks.values.map(\.method))
+    if methods == [.trash] { return "В Корзину" }
+    if methods == [.docker] { return "Удалить из Docker" }
+    if methods == [.git] {
+      return picks.count == 1 ? "Удалить worktree" : "Удалить worktree (\(picks.count))"
+    }
+    return "Очистить выбранное"
+  }
+  var selectionEffects: String {
+    let counts = Dictionary(grouping: picks.values, by: \.method).mapValues(\.count)
+    if counts.count == 1 {
+      if counts[.trash] != nil { return "Можно вернуть из Корзины" }
+      if counts[.docker] != nil { return "Docker удалит выбранные объекты сразу" }
+      return "Git сохранит ветку и её коммиты"
+    }
+    return [
+      (Pick.Method.trash, "в Корзину"), (.docker, "удалить из Docker"),
+      (.git, "удалить из Git worktree"),
+    ]
+    .compactMap { method, name in counts[method].map { "\($0) " + name } }.joined(separator: " · ")
+
+  }
+  func confirmSelection() {
     let batch = selected
-    guard reviewing, !batch.isEmpty, busy == nil else { return }
+    guard !batch.isEmpty, busy == nil else { return }
     reviewing = false
     stopping = false
     message = nil

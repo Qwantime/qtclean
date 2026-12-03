@@ -135,11 +135,18 @@ struct Pick: Identifiable {
   let id, name, detail: String
   let bytes: Int64?
   let source: Source
-  var effect: String {
+  enum Method: String { case trash, docker, git }
+  var method: Method {
     switch source {
-    case .file: "В Корзину"
-    case .object(let t):
-      t.object.kind == "worktree" ? "Удалить копию Git · ветка сохранится" : "Удалить из Docker"
+    case .file: .trash
+    case .object(let t): t.object.kind == "worktree" ? .git : .docker
+    }
+  }
+  var effect: String {
+    switch method {
+    case .trash: "В Корзину"
+    case .git: "Удалить копию Git · ветка сохранится"
+    case .docker: "Удалить из Docker"
     }
   }
   init?(_ f: Finding) {

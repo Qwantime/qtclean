@@ -4,6 +4,7 @@ struct DockerOverview: View {
   @ObservedObject var store: Store
   let dockerSummary: [Finding]
   let open: (String, String?) -> Void
+  @State private var query = ""
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 9) {
@@ -56,29 +57,58 @@ struct DockerOverview: View {
             .compactMap { store.index.items[$0] }.sorted { ($0.bytes ?? 0) > ($1.bytes ?? 0) }
           if !volumes.isEmpty {
             Text("Крупные тома").font(.headline).padding(.top, 6)
-            ForEach(Array(volumes.prefix(4))) { f in
-              Button {
-                open("docker-volumes", f.id)
-              } label: {
-                HStack {
-                  Image(systemName: "externaldrive").foregroundStyle(.purple)
-                  VStack(alignment: .leading, spacing: 2) {
-                    Text(f.title).font(.callout.weight(.medium)).lineLimit(1).truncationMode(
-                      .middle)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150))], alignment: .leading, spacing: 8)
+            {
+              ForEach(Array(volumes.prefix(3))) { f in
+                Button {
+                  open("docker-volumes", f.id)
+                } label: {
+                  VStack(alignment: .leading, spacing: 4) {
+                    Label(f.size, systemImage: "externaldrive").font(.callout.weight(.semibold))
+                      .foregroundStyle(.purple)
+                    Text(f.title).font(.caption).lineLimit(1).truncationMode(.middle)
                     Text(
                       store.index.owners[f.id]?.map(\.name).joined(separator: ", ")
-                        ?? "Привязка к проекту не подтверждена"
-                    ).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                  }
-                  Spacer()
-                  Text(f.size).font(.callout.monospacedDigit())
-                  Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
-                }.padding(.vertical, 3).contentShape(Rectangle())
-              }.buttonStyle(.plain)
+                        ?? "Проект не определён"
+                    )
+                    .font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                  }.frame(maxWidth: .infinity, alignment: .leading).padding(8).background(
+                    .primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 7))
+                }.buttonStyle(.plain).help(f.title)
+              }
             }
           }
           Text("Размеры категорий рассчитаны Docker. Образы и кэш могут использовать общие слои.")
             .font(.caption).foregroundStyle(.secondary).padding(.top, 3)
+          let candidates = (store.report?.findings ?? []).filter {
+            $0.group == .docker && $0.action != nil && !store.finished.contains($0.id)
+          }.compactMap { CleanupOption(object: $0) }
+          if !candidates.isEmpty {
+            HStack {
+              Text("К выбору · \(candidates.count)").font(.headline)
+              Spacer()
+              TextField("Найти образ или слой", text: $query).textFieldStyle(.roundedBorder).frame(
+                maxWidth: 215)
+            }.padding(.top, 8)
+            LazyVStack(spacing: 0) {
+              ForEach(
+                candidates.filter {
+                  $0.matches(query)
+                    || $0.parent.action?.object.id?.localizedCaseInsensitiveContains(query) == true
+                }
+              ) { row in
+                CleanupOptionRow(
+                  store: store, option: row,
+                  info: {
+                    open(
+                      row.parent.rule == "docker-cache" ? "docker-build" : "docker-images",
+                      row.parent.id)
+                  })
+                Divider().padding(.leading, 40)
+              }
+            }
+          }
+
         }
       }.padding(.horizontal, 19).padding(.bottom, 14)
     }.frame(maxWidth: .infinity, maxHeight: .infinity)

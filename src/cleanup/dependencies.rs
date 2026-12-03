@@ -145,9 +145,26 @@ impl<'a> Install<'a> {
         Ok(choice)
     }
 }
-pub(super) fn choices(home: &Path, root: &Path, days: u16) -> io::Result<Vec<Choice>> {
+pub(super) fn choices(
+    home: &Path,
+    root: &Path,
+    days: u16,
+    eligible_only: bool,
+) -> io::Result<Vec<Choice>> {
     let install = Install::open(home, root, days)?;
     let mut result = Vec::new();
+    if eligible_only && !install.ignored {
+        return Ok(result);
+    }
+    let mut add = |path: &Path| -> io::Result<()> {
+        if !eligible_only || install.reference(path).is_ok() {
+            let choice = install.choice(path)?;
+            if !eligible_only || choice.reason.is_none() {
+                result.push(choice);
+            }
+        }
+        Ok(())
+    };
     for entry in fs::read_dir(root)? {
         let e = entry?;
         let name = e.file_name();
@@ -159,11 +176,11 @@ pub(super) fn choices(home: &Path, root: &Path, days: u16) -> io::Result<Vec<Cho
             for child in fs::read_dir(e.path())? {
                 let child = child?;
                 if child.file_type()?.is_dir() || child.file_type()?.is_symlink() {
-                    result.push(install.choice(&child.path())?);
+                    add(&child.path())?;
                 }
             }
         } else if e.file_type()?.is_dir() || e.file_type()?.is_symlink() {
-            result.push(install.choice(&e.path())?);
+            add(&e.path())?;
         }
     }
     result.sort_by(|a, b| {

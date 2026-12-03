@@ -483,3 +483,53 @@ fn session_and_mcp_proposals_preserve_the_evidence_boundary() {
     assert_eq!(fs::read_dir(home.join("Proposals")).unwrap().count(), 1);
     assert!(log.exists());
 }
+
+#[test]
+fn inline_dependency_preview_matches_the_selectable_rows_in_the_full_inventory() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use sha2::{Digest, Sha512};
+    let (_tmp, home) = temp();
+    let project = home.join("web");
+    repo(&project);
+    fs::write(project.join("package.json"), "{}").unwrap();
+    fs::write(project.join(".gitignore"), "node_modules/\n").unwrap();
+    let root = project.join("node_modules");
+    let bytes = b"local reference";
+    let hash = Sha512::digest(bytes);
+    let hex = format!("{hash:x}");
+    let archive = home
+        .join(".npm/_cacache/content-v2/sha512")
+        .join(&hex[..2])
+        .join(&hex[2..4]);
+    fs::create_dir_all(&archive).unwrap();
+    fs::write(archive.join(&hex[4..]), bytes).unwrap();
+    for name in ["@scope/installed", "without-archive"] {
+        let package = root.join(name);
+        fs::create_dir_all(&package).unwrap();
+        fs::write(package.join("package.json"), "{}").unwrap();
+        aged(&package);
+    }
+    let lock = json!({"packages":{"node_modules/@scope/installed":{"version":"1.0.0","integrity":format!("sha512-{}",STANDARD.encode(hash))}}});
+    fs::write(project.join("package-lock.json"), lock.to_string()).unwrap();
+    let args = [
+        "choices",
+        "--kind",
+        "dependency",
+        "--path",
+        text(&root),
+        "--days",
+        "3",
+    ];
+    let full = json_out(cli(&home, &args));
+    let quick = json_out(cli(&home, &[&args[..], &["--eligible-only"]].concat()));
+    let allowed: Vec<_> = full
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["reason"].is_null())
+        .cloned()
+        .collect();
+    assert_eq!(full.as_array().unwrap().len(), 2);
+    assert_eq!(allowed.len(), 1);
+    assert_eq!(quick, json!(allowed));
+}

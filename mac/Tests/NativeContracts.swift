@@ -7,7 +7,22 @@ enum NativeContracts {
   static func main() async throws {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
-    let store = Store(load: false)
+    let store = Store(load: false) { args in
+      guard args.first == "choices" else {
+        throw AppError("Визуальная проверка допускает только чтение")
+      }
+      if CommandLine.arguments.count > 2 {
+        let binary = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+          .appendingPathComponent("target/release/qtclean")
+        return try await Engine.run(args, using: binary)
+      }
+      return try JSONEncoder.wire.encode([
+        CacheChoice(
+          title: nil, reason: nil,
+          path: "/Work/Projects/Studio/target/debug/incremental/studio-1/s-build", bytes: 2048,
+          token: "preview")
+      ])
+    }
     let items = [
       Finding(
         id: "1", rule: "cargo-target", title: "Cargo · результаты сборки", group: .build,
@@ -106,8 +121,8 @@ enum NativeContracts {
       if local.projects?.isEmpty == false { store.report = local }
     }
     let target = URL(fileURLWithPath: CommandLine.arguments[1])
-    try render(Inventory(store: store), to: target, appearance: .aqua)
-    try render(
+    try await render(Inventory(store: store), to: target, appearance: .aqua)
+    try await render(
       Inventory(store: store, destination: .docker),
       to: target.deletingLastPathComponent().appendingPathComponent("docker-dark.png"),
       appearance: .darkAqua)
@@ -116,16 +131,17 @@ enum NativeContracts {
         store.index.ids(in: project).contains($0.id) && $0.group == .docker
       })
     {
-      try render(
+      try await render(
         Inventory(store: store, destination: .project(project.id), finding: f.id),
         to: target.deletingLastPathComponent().appendingPathComponent("project-dark.png"),
         appearance: .darkAqua)
     }
-    try render(
+    try await render(
       Inventory(store: store),
       to: target.deletingLastPathComponent().appendingPathComponent("compact.png"),
       appearance: .aqua, size: NSSize(width: 780, height: 520))
     try await testQueue(items[0])
+    try await testTwoPresses(report: sample, source: items[0])
     print("Native contracts passed.")
   }
   @MainActor
@@ -141,15 +157,15 @@ enum NativeContracts {
       return try JSONEncoder.wire.encode(
         Outcome(moved: [.init(source: path, trash: nil)], stopped: nil))
     }
+    store.confirmSelection()
+    precondition(store.busy == nil && requests.isEmpty)
     for name in ["a", "b", "c"] {
       let entry = CacheChoice(
         title: nil, reason: nil, path: "/fixture/" + name, bytes: 25, token: name)
       store.toggle(Pick(source, entry: entry, days: 3)!)
     }
-    store.applySelection()
-    precondition(store.busy == nil && requests.isEmpty)
-    store.reviewing = true
-    store.applySelection()
+    precondition(!store.reviewing && store.confirmationTitle == "В Корзину")
+    store.confirmSelection()
     while store.busy != nil { try await Task.sleep(for: .milliseconds(5)) }
     precondition(
       requests == ["/fixture/a", "/fixture/b"] && store.history.count == 1 && store.picks.count == 2
@@ -158,10 +174,66 @@ enum NativeContracts {
     precondition(reloaded.history.first?.detail == "/fixture/a")
   }
   @MainActor
+  static func button(_ id: String, in view: NSView) -> NSButton? {
+    if let button = view as? NSButton, button.identifier?.rawValue == id { return button }
+    for child in view.subviews { if let match = button(id, in: child) { return match } }
+    return nil
+  }
+
+  @MainActor
+  static func testTwoPresses(report: Report, source: Finding) async throws {
+    let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: temp) }
+    let path = source.path! + "/debug/incremental/unit-1/old"
+    let sample = CacheChoice(title: nil, reason: nil, path: path, bytes: 1024, token: "demo")
+    var actions: [String] = []
+    let store = Store(load: false, storage: temp) { args in
+      switch args.first {
+      case "choices": return try JSONEncoder.wire.encode([sample])
+      case "recycle":
+        let which = args[args.firstIndex(of: "--item")! + 1]
+        actions.append(which)
+        return try JSONEncoder.wire.encode(
+          Outcome(moved: [.init(source: which, trash: nil)], stopped: nil))
+      case "scan": return try JSONEncoder.wire.encode(report)
+      default: throw AppError("Неожиданное действие теста")
+      }
+    }
+    store.report = report
+    let window = NSWindow(
+      contentRect: NSRect(x: -20000, y: -20000, width: 1120, height: 660), styleMask: [.borderless],
+      backing: .buffered, defer: false)
+    let host = NSHostingView(rootView: Inventory(store: store))
+    window.contentView = host
+    window.isReleasedWhenClosed = false
+    window.orderBack(nil)
+    defer { window.orderOut(nil) }
+    for _ in 0..<80 {
+      if button("choose-" + path, in: host) != nil { break }
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    guard let choice = button("choose-" + path, in: host), choice.isEnabled else {
+      throw AppError("В открытом проекте нет доступного чекбокса")
+    }
+    choice.performClick(nil)
+    try await Task.sleep(for: .milliseconds(40))
+    guard store.picks.count == 1 && actions.isEmpty && !store.reviewing,
+      let confirm = button("confirm-selection", in: host), confirm.isEnabled,
+      confirm.title == "В Корзину"
+    else { throw AppError("Второй клик недоступен") }
+    confirm.performClick(nil)
+    for _ in 0..<100 {
+      if store.history.count == 1 && store.busy == nil { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    precondition(actions == [path] && store.picks.isEmpty && store.history.count == 1)
+    print("Two native control presses selected and confirmed one synthetic file.")
+  }
+  @MainActor
   static func render<V: View>(
     _ view: V, to target: URL, appearance: NSAppearance.Name,
     size: NSSize = NSSize(width: 1120, height: 655)
-  ) throws {
+  ) async throws {
     let host = NSHostingView(
       rootView: view.environment(\.colorScheme, appearance == .darkAqua ? .dark : .light))
     let window = NSWindow(
@@ -171,7 +243,7 @@ enum NativeContracts {
     window.appearance = NSAppearance(named: appearance)
     window.contentView = host
     window.orderBack(nil)
-    RunLoop.main.run(until: Date().addingTimeInterval(0.18))
+    try await Task.sleep(for: .milliseconds(450))
     host.layoutSubtreeIfNeeded()
     window.displayIfNeeded()
     guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
