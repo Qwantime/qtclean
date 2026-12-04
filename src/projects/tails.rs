@@ -41,6 +41,7 @@ pub(crate) fn in_zone(relative: &Path) -> bool {
 
 fn usable(term: &str) -> bool {
     term.chars().count() >= 4
+        && term.chars().any(char::is_alphabetic)
         && term
             .chars()
             .all(|c| c.is_alphanumeric() || "._-".contains(c))
@@ -119,9 +120,14 @@ pub fn identifiers(project: &Path) -> Vec<String> {
     names.into_iter().filter(|name| usable(name)).collect()
 }
 
-/// The name contains the term as a whole word: `atlas` matches `dev.atlas.app`, not `atlassian`.
+/// A dotted identifier matches as a whole word: `dev.acme.atlas` names `dev.acme.atlas.plist`.
+/// A bare word must be the entry's whole stem. As a mere word inside another name it would pair
+/// `desktop` with Docker Desktop and `agent` with every launch agent.
 fn names(entry: &str, term: &str) -> bool {
     let (entry, term) = (entry.to_lowercase(), term.to_lowercase());
+    if !term.contains('.') {
+        return entry.split('.').next() == Some(term.as_str());
+    }
     entry.match_indices(&term).any(|(at, _)| {
         let before = entry[..at].chars().next_back();
         let after = entry[at + term.len()..].chars().next();
@@ -288,5 +294,15 @@ mod tests {
         assert!(!in_zone(Path::new("Library/Caches")));
         assert!(!in_zone(Path::new("Library/Caches/a/b")));
         assert!(!in_zone(Path::new("Documents/atlas")));
+        assert!(names("Atlas.savedState", "atlas") && names("atlas", "Atlas"));
+        for unrelated in [
+            "Docker Atlas",
+            "com.vendor.atlas.plist",
+            "atlas-helper",
+            "Atlassian",
+        ] {
+            assert!(!names(unrelated, "atlas"), "{unrelated}");
+        }
+        assert!(!usable("2024") && !usable("abc") && usable("atlas2"));
     }
 }

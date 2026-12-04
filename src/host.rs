@@ -16,6 +16,9 @@ impl Reply {
     pub fn success(&self) -> bool {
         self.code == Some(0)
     }
+    pub(crate) fn code(&self) -> Option<i32> {
+        self.code
+    }
     pub fn output(self) -> io::Result<Vec<u8>> {
         match self.code {
             Some(0) => Ok(self.bytes),
@@ -125,6 +128,31 @@ pub fn git(cwd: &Path, args: &[&str]) -> io::Result<Reply> {
     command("git", &opts, Some(cwd), 12, 32 * 1024 * 1024)
 }
 
+/// In the C locale lsof prints a byte outside printable ASCII as `\xNN` and a backslash as
+/// `\\`. Without decoding, a path with non-Latin letters would never match.
+fn unescape(name: &[u8]) -> Vec<u8> {
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let mut out = Vec::with_capacity(name.len());
+    let mut rest = name;
+    while let Some((&first, tail)) = rest.split_first() {
+        match (first, tail) {
+            (b'\\', [b'x', high, low, more @ ..]) if hex(*high).zip(hex(*low)).is_some() => {
+                out.push(hex(*high).unwrap_or(0) << 4 | hex(*low).unwrap_or(0));
+                rest = more;
+            }
+            (b'\\', [b'\\', more @ ..]) => {
+                out.push(b'\\');
+                rest = more;
+            }
+            _ => {
+                out.push(first);
+                rest = tail;
+            }
+        }
+    }
+    out
+}
+
 pub struct Activity(Vec<PathBuf>);
 impl Activity {
     #[cfg(test)]
@@ -149,10 +177,9 @@ impl Activity {
                 .split(|b| *b == 0)
                 .filter_map(|field| {
                     let field = field.strip_prefix(b"\n").unwrap_or(field);
-                    let raw = field.strip_prefix(b"n/")?;
-                    let mut path = vec![b'/'];
-                    path.extend(raw);
-                    Some(PathBuf::from(std::ffi::OsStr::from_bytes(&path)))
+                    let path = unescape(field.strip_prefix(b"n")?);
+                    path.starts_with(b"/")
+                        .then(|| PathBuf::from(std::ffi::OsStr::from_bytes(&path)))
                 })
                 .collect();
             if paths.is_empty() {
@@ -167,5 +194,20 @@ impl Activity {
     }
     pub fn uses(&self, root: &Path) -> bool {
         self.0.iter().any(|p| p.starts_with(root))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unescape;
+
+    #[test]
+    fn lsof_names_with_non_latin_letters_are_decoded() {
+        let printed = br"/Users/a/Work/\xd0\xbf\xd1\x80/back\\slash/x41";
+        assert_eq!(
+            unescape(printed),
+            "/Users/a/Work/пр/back\\slash/x41".as_bytes()
+        );
+        assert_eq!(unescape(br"/tail\x4"), br"/tail\x4");
     }
 }

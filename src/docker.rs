@@ -65,7 +65,13 @@ impl Engine {
             socket: socket.into(),
             identity: String::new(),
         };
-        let info = engine.request("GET", "/info").map_err(|_| stopped())?;
+        // Only a refused connection means a stopped daemon. A timeout or a bad answer from a
+        // busy engine must not switch the container check off.
+        let reply = engine.raw("GET", "/info")?;
+        if reply.code() == Some(7) {
+            return Err(stopped());
+        }
+        let info: Value = serde_json::from_slice(&reply.output()?)?;
         let id = info["ID"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -74,8 +80,11 @@ impl Engine {
         Ok(engine)
     }
     fn request(&self, method: &str, path: &str) -> io::Result<Value> {
+        Ok(serde_json::from_slice(&self.raw(method, path)?.output()?)?)
+    }
+    fn raw(&self, method: &str, path: &str) -> io::Result<crate::host::Reply> {
         let url = format!("http://localhost{path}");
-        let raw = command(
+        command(
             "curl",
             &[
                 "--disable",
@@ -94,9 +103,7 @@ impl Engine {
             None,
             26,
             32 * 1024 * 1024,
-        )?
-        .output()?;
-        Ok(serde_json::from_slice(&raw)?)
+        )
     }
     fn usage(&self) -> io::Result<Value> {
         self.request("GET", "/system/df?verbose=1")
@@ -223,6 +230,8 @@ impl Containers {
                 engine.request("GET", "/containers/json?all=1")?,
             )),
             Err(e) if e.kind() == io::ErrorKind::NotConnected => Ok(Self::Stopped),
+            // Docker settings without a client: there is no local engine to ask.
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::Absent),
             Err(e) => Err(e),
         }
     }
@@ -275,10 +284,13 @@ fn check_host(paths: &[&Path], reach: Reach) -> io::Result<()> {
     ))
 }
 fn holder(containers: &Value, paths: &[&Path], reach: Reach) -> io::Result<Option<Holder>> {
+    // The engine keeps the spelling Compose was started with: through a link or in another
+    // letter case. The paths under check are canonical.
     let overlaps = |other: &Path| {
+        let other = other.canonicalize().unwrap_or_else(|_| other.to_path_buf());
         paths
             .iter()
-            .any(|p| other.starts_with(p) || p.starts_with(other))
+            .any(|p| other.starts_with(p) || p.starts_with(&other))
     };
     for c in containers.as_array().ok_or_else(bad)? {
         let state = c["State"].as_str().ok_or_else(bad)?;

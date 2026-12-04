@@ -190,12 +190,18 @@ impl Desk {
                 let home = std::env::home_dir()
                     .ok_or_else(|| invalid("Домашняя папка недоступна"))?
                     .canonicalize()?;
-                serde_json::to_value(crate::owner::tails(
+                let mut found = serde_json::to_value(crate::owner::tails(
                     &folder.join("last.json"),
                     &self.scan,
                     &self.project,
                     &home,
-                )?)?
+                )?)?;
+                // A token confirms a move. Only the app, on the owner's press, may hold one.
+                for hit in found["hits"].as_array_mut().into_iter().flatten() {
+                    let token = hit.as_object_mut().and_then(|h| h.remove("token"));
+                    hit["selectable"] = json!(token.is_some_and(|t| !t.is_null()));
+                }
+                found
             }
             "docker" => serde_json::to_value(crate::scope::docker_candidates(
                 &folder.join("last.json"),

@@ -45,6 +45,8 @@ func testProjectTerminalAndChoices(folder: URL, live: Bool) async throws {
   let store = Store(
     load: false, storage: root, terminalResources: runtime,
     runner: { args in
+      // Whole-folder decisions are outside this contract: every folder answers "no option".
+      if args.first == "owner-preview" { return Data("[]".utf8) }
       guard args.first == "choices" else { throw AppError("Неожиданное действие") }
       return try JSONEncoder.wire.encode(args.contains("webpack") ? [leaf] : [])
     })

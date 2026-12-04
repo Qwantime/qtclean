@@ -120,10 +120,25 @@ impl Snapshot {
             .iter()
             .filter_map(|f| Some((f, f.path.as_deref()?)))
     }
-    /// The inventory names this path, or it lies inside a named folder or project.
+    /// The inventory names this path, or it lies inside a named folder or a single project.
+    /// A row that only groups other projects, or lies outside the scanned roots, covers nothing:
+    /// a session started in a parent folder must not open that whole folder.
     pub(super) fn covers(&self, path: &Path) -> bool {
         self.located().any(|(_, at)| path.starts_with(at))
-            || self.projects.iter().any(|p| path.starts_with(&p.path))
+            || self.projects.iter().any(|p| {
+                path.starts_with(&p.path)
+                    && self.roots.iter().any(|root| p.path.starts_with(root))
+                    && !self
+                        .projects
+                        .iter()
+                        .any(|other| other.path != p.path && other.path.starts_with(&p.path))
+            })
+    }
+    /// A registered Git checkout at or below the path.
+    pub(super) fn worktree_within(&self, path: &Path) -> Option<&Path> {
+        self.located()
+            .find(|(f, at)| f.rule == "git-worktree" && at.starts_with(path))
+            .map(|(_, at)| at)
     }
     /// A registered project root at or below the path.
     pub(super) fn project_within(&self, path: &Path) -> Option<&Path> {

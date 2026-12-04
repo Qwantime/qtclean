@@ -29,6 +29,20 @@ pub struct Decision {
     reason: Option<String>,
     cautions: Vec<String>,
 }
+impl Decision {
+    /// In a list one unreadable object is a refusal for that object, not a failed request.
+    fn or_refused(result: io::Result<Self>) -> Self {
+        result.unwrap_or_else(|error| Self::refused(error.to_string()))
+    }
+    fn refused(reason: String) -> Self {
+        Self {
+            token: None,
+            locked: false,
+            reason: Some(reason),
+            cautions: vec![],
+        }
+    }
+}
 #[derive(Serialize)]
 pub struct Entry {
     name: String,
@@ -52,12 +66,32 @@ pub struct Preview {
     decision: Decision,
 }
 
-/// Tracked names directly inside a folder, or `None` outside a Git work tree.
-fn tracked_children(dir: &Path) -> io::Result<Option<HashSet<OsString>>> {
-    let inside = git(dir, &["rev-parse", "--is-inside-work-tree"])
-        .is_ok_and(|reply| reply.output().is_ok_and(|out| out == b"true\n"));
-    if !inside {
+/// A file's identity survives the spelling differences of a case-insensitive, normalizing
+/// volume, where the index and the disk can name one entry in two ways.
+#[cfg(unix)]
+fn identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::symlink_metadata(path).ok()?;
+    Some((meta.dev(), meta.ino()))
+}
+#[cfg(not(unix))]
+fn identity(_: &Path) -> Option<(u64, u64)> {
+    None
+}
+
+/// Identities of the tracked entries directly inside a folder, or `None` when no repository
+/// encloses it. Under a repository every Git failure is an error and never means "untracked".
+fn tracked_children(dir: &Path) -> io::Result<Option<HashSet<(u64, u64)>>> {
+    if !dir
+        .ancestors()
+        .any(|above| fs::symlink_metadata(above.join(".git")).is_ok())
+    {
         return Ok(None);
+    }
+    if git(dir, &["rev-parse", "--is-inside-work-tree"])?.output()? != b"true\n" {
+        return Err(io::Error::other(
+            "Git не подтвердил рабочую копию. Объекты рядом с ней остаются на месте.",
+        ));
     }
     let listed = git(
         dir,
@@ -71,46 +105,80 @@ fn tracked_children(dir: &Path) -> io::Result<Option<HashSet<OsString>>> {
         ],
     )?
     .output()?;
+    let names: HashSet<&std::ffi::OsStr> = listed
+        .split(|b| *b == 0)
+        .filter_map(|path| {
+            let path = Path::new(std::str::from_utf8(path).ok()?);
+            Some(path.components().next()?.as_os_str())
+        })
+        .collect();
     Ok(Some(
-        listed
-            .split(|b| *b == 0)
-            .filter(|path| !path.is_empty())
-            .filter_map(|path| {
-                let path = Path::new(std::str::from_utf8(path).ok()?);
-                Some(path.components().next()?.as_os_str().to_owned())
-            })
+        names
+            .into_iter()
+            .filter_map(|name| identity(&dir.join(name)))
             .collect(),
     ))
 }
+/// Without a readable identity the object counts as tracked.
+fn is_tracked(tracked: &HashSet<(u64, u64)>, path: &Path) -> bool {
+    identity(path).is_none_or(|id| tracked.contains(&id))
+}
 
-/// Git repositories at most five levels inside a folder, found in one bounded walk.
-/// A request can name hundreds of folders, so each walk has its own entry budget.
-fn repositories(root: &Path, min_depth: usize, budget: usize) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    let mut walk = WalkDir::new(root)
-        .min_depth(min_depth)
-        .max_depth(5)
-        .same_file_system(true)
-        .into_iter();
-    let mut seen = 0;
-    while let Some(item) = walk.next() {
-        seen += 1;
-        if seen > budget {
-            break;
+/// A Git directory under any name, such as the `.bare` of a worktree layout.
+fn git_directory(dir: &Path) -> bool {
+    dir.join("HEAD").is_file() && dir.join("objects").is_dir() && dir.join("refs").is_dir()
+}
+
+/// What one bounded walk finds at most five levels inside a folder. A request can name
+/// hundreds of folders, so each walk has its own entry budget.
+#[derive(Default)]
+struct Inside {
+    repositories: Vec<PathBuf>,
+    /// Folders with a protected name, such as `backups`, that no rule has catalogued.
+    preserved: Vec<PathBuf>,
+}
+impl Inside {
+    fn walk(root: &Path, min_depth: usize, budget: usize) -> Self {
+        let mut found = Self::default();
+        let mut walk = WalkDir::new(root)
+            .min_depth(min_depth)
+            .max_depth(5)
+            .same_file_system(true)
+            .into_iter();
+        let mut seen = 0;
+        while let Some(item) = walk.next() {
+            seen += 1;
+            if seen > budget {
+                break;
+            }
+            let Ok(entry) = item else { continue };
+            let name = entry.file_name();
+            let folder = entry.file_type().is_dir();
+            if name == ".git" {
+                found
+                    .repositories
+                    .extend(entry.path().parent().map(Path::to_path_buf));
+            } else if folder && disk::preserved(Path::new(name)) {
+                found.preserved.push(entry.path().to_path_buf());
+            } else if name != "node_modules" {
+                continue;
+            }
+            if folder {
+                walk.skip_current_dir();
+            }
         }
-        let Ok(entry) = item else { continue };
-        let name = entry.file_name();
-        if name != ".git" && name != "node_modules" {
-            continue;
-        }
-        if name == ".git" {
-            found.extend(entry.path().parent().map(Path::to_path_buf));
-        }
-        if entry.file_type().is_dir() {
-            walk.skip_current_dir();
-        }
+        found
     }
-    found
+    /// The first hit under each direct child of `dir`.
+    fn by_child<'a>(dir: &Path, hits: &'a [PathBuf]) -> BTreeMap<&'a std::ffi::OsStr, &'a Path> {
+        let mut children = BTreeMap::new();
+        for hit in hits {
+            if let Some(child) = hit.strip_prefix(dir).ok().and_then(|r| r.iter().next()) {
+                children.entry(child).or_insert(hit.as_path());
+            }
+        }
+        children
+    }
 }
 
 /// One set of live observations shared by every object in a request.
@@ -121,8 +189,9 @@ struct Watch<'a> {
     containers: Containers,
 }
 impl Watch<'_> {
-    fn refusal(&self, path: &Path, tracked: bool) -> io::Result<Option<String>> {
-        let reason = |text: &str| -> io::Result<Option<String>> { Ok(Some(text.to_owned())) };
+    /// Limits that need no live observation.
+    fn bounds(&self, path: &Path) -> Option<String> {
+        let reason = |text: &str| Some(text.to_owned());
         if !disk::physical(path) {
             return reason("Путь изменился или проходит через ссылку.");
         }
@@ -138,17 +207,38 @@ impl Watch<'_> {
         {
             return reason("Данные приложений macOS очищаются в самих приложениях.");
         }
-        if relative.iter().any(|part| part == ".git") {
+        if relative.iter().any(|part| part == ".git")
+            || path
+                .ancestors()
+                .take_while(|above| *above != self.home)
+                .any(git_directory)
+        {
             return reason("Служебные данные Git остаются на месте.");
         }
         if !self.snapshot.covers(path) && !super::tails::in_zone(relative) {
             return reason("Объект вне проверенной области. Запустите проверку для этой папки.");
         }
         if let Some(root) = self.snapshot.project_within(path) {
-            return Ok(Some(format!(
+            return Some(format!(
                 "Здесь находится проект {}. Для него есть действие «Проект целиком».",
                 root.display()
-            )));
+            ));
+        }
+        if fs::symlink_metadata(path.join(".git")).is_ok() {
+            return reason("Это рабочая копия Git. Она убирается через Git.");
+        }
+        if let Some(checkout) = self.snapshot.worktree_within(path) {
+            return Some(format!(
+                "Здесь находится рабочая копия Git {}. Она убирается через Git.",
+                checkout.display()
+            ));
+        }
+        None
+    }
+    fn refusal(&self, path: &Path, tracked: bool) -> io::Result<Option<String>> {
+        let reason = |text: &str| -> io::Result<Option<String>> { Ok(Some(text.to_owned())) };
+        if let Some(limit) = self.bounds(path) {
+            return Ok(Some(limit));
         }
         if tracked {
             return reason("Здесь есть файлы под контролем Git. Исходный код убирается через Git.");
@@ -194,16 +284,12 @@ impl Watch<'_> {
         unlock: bool,
         tracked: bool,
         repository: Option<&Path>,
+        guarded: bool,
     ) -> io::Result<Decision> {
         if let Some(reason) = self.refusal(path, tracked)? {
-            return Ok(Decision {
-                token: None,
-                locked: false,
-                reason: Some(reason),
-                cautions: vec![],
-            });
+            return Ok(Decision::refused(reason));
         }
-        let locked = disk::preserved(path) || self.snapshot.protects(path);
+        let locked = guarded || disk::preserved(path) || self.snapshot.protects(path);
         let cautions = self.cautions(path, repository);
         if locked && !unlock {
             return Ok(Decision {
@@ -227,22 +313,27 @@ impl Watch<'_> {
             cautions,
         })
     }
-    /// A decision for one object with its own Git and repository lookups.
+    /// A decision for one object with its own Git and content lookups.
     fn single(&self, path: &Path, unlock: bool) -> io::Result<Decision> {
-        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        // Git is asked only about a path that passed the static limits.
+        if let Some(limit) = self.bounds(path) {
+            return Ok(Decision::refused(limit));
+        }
+        let Some(parent) = path.parent() else {
             return Err(io::Error::other("Нужен путь к файлу или папке."));
         };
-        let tracked = disk::physical(parent)
-            && tracked_children(parent)?.is_some_and(|names| names.contains(name));
-        let repository = repositories(path, 1, 5_000).into_iter().next();
-        self.decide(path, unlock, tracked, repository.as_deref())
+        let tracked = tracked_children(parent)?.is_some_and(|ids| is_tracked(&ids, path));
+        let inside = Inside::walk(path, 1, 5_000);
+        self.decide(
+            path,
+            unlock,
+            tracked,
+            inside.repositories.first().map(PathBuf::as_path),
+            !inside.preserved.is_empty(),
+        )
     }
     fn contents(&self, dir: &Path) -> io::Result<Listing> {
-        if !disk::physical(dir)
-            || !dir.is_dir()
-            || dir.iter().any(|part| part == ".git")
-            || !self.snapshot.covers(dir)
-        {
+        if !dir.is_dir() || self.bounds_of_listing(dir).is_some() {
             return Err(io::Error::other(
                 "Состав доступен для папки из проверенной области.",
             ));
@@ -254,22 +345,16 @@ impl Watch<'_> {
         let limited = children.len() > LISTED;
         children.truncate(LISTED);
         let tracked = tracked_children(dir)?.unwrap_or_default();
-        // A child that is or holds a repository gets one caution naming the first one found.
-        let mut nested: BTreeMap<&std::ffi::OsStr, &Path> = BTreeMap::new();
-        let found = repositories(dir, 2, 50_000);
-        for repo in &found {
-            if let Some(child) = repo.strip_prefix(dir).ok().and_then(|r| r.iter().next()) {
-                nested.entry(child).or_insert(repo);
-            }
-        }
+        let inside = Inside::walk(dir, 2, 50_000);
+        let nested = Inside::by_child(dir, &inside.repositories);
+        let guarded = Inside::by_child(dir, &inside.preserved);
         let members: Vec<&Path> = children.iter().map(PathBuf::as_path).collect();
         let mut entries = Vec::new();
         for (path, (bytes, partial)) in disk::measure_group(dir, &members) {
-            let Some(name) = path.file_name() else {
+            // A child can disappear while the folder is being measured.
+            let (Some(name), Ok(meta)) = (path.file_name(), fs::symlink_metadata(path)) else {
                 continue;
             };
-            let meta = fs::symlink_metadata(path)?;
-            let repository = nested.get(name).copied();
             entries.push(Entry {
                 name: name.to_string_lossy().into_owned(),
                 path: path.to_path_buf(),
@@ -283,11 +368,28 @@ impl Watch<'_> {
                 bytes,
                 partial,
                 modified: timeline::changed(path),
-                decision: self.decide(path, false, tracked.contains(name), repository)?,
+                decision: Decision::or_refused(self.decide(
+                    path,
+                    false,
+                    is_tracked(&tracked, path),
+                    nested.get(name).copied(),
+                    guarded.contains_key(name),
+                )),
             });
         }
         entries.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
         Ok(Listing { entries, limited })
+    }
+    /// A folder may be listed when it is physical, inventoried and holds no Git internals.
+    fn bounds_of_listing(&self, dir: &Path) -> Option<&'static str> {
+        (!disk::physical(dir)
+            || dir.iter().any(|part| part == ".git")
+            || dir
+                .ancestors()
+                .take_while(|above| *above != self.home)
+                .any(git_directory)
+            || !self.snapshot.covers(dir))
+        .then_some("outside")
     }
     #[cfg(any(target_os = "macos", test))]
     fn recycle(
@@ -344,7 +446,7 @@ pub fn tails(report: &Path, scan: &str, project: &str, home: &Path) -> io::Resul
         .into_iter()
         .map(|hit| {
             Ok(Tail {
-                decision: watch.single(&hit.path, false)?,
+                decision: Decision::or_refused(watch.single(&hit.path, false)),
                 hit,
             })
         })
@@ -372,7 +474,7 @@ pub fn preview(
         .map(|path| {
             Ok(Preview {
                 path: path.clone(),
-                decision: watch.single(path, unlock)?,
+                decision: Decision::or_refused(watch.single(path, unlock)),
             })
         })
         .collect()
@@ -389,7 +491,15 @@ pub fn recycle(
     #[cfg(target_os = "macos")]
     {
         let snapshot = Snapshot::load(report, scan)?;
-        observe(&snapshot, home)?.recycle(path, unlock, token, cleanup::mac_trash)
+        // Open files are read once more at the last moment before the move.
+        observe(&snapshot, home)?.recycle(path, unlock, token, |object| {
+            if Activity::observe()?.uses(object) {
+                return Err(io::Error::other(
+                    "Объект использует работающий процесс. Закройте его и повторите.",
+                ));
+            }
+            cleanup::mac_trash(object)
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -454,11 +564,18 @@ mod tests {
             let report = home.join("last.json");
             let saved = json!({
                 "schema": 1, "scan_id": "scan-1", "roots": [home.join("Work")],
-                "projects": [{"id": id(&project), "path": project, "links": [
-                    {"finding_id": "workspace-runtime", "relation": "directory"}]}],
+                "projects": [
+                    {"id": id(&project), "path": project, "links": [
+                        {"finding_id": "workspace-runtime", "relation": "directory"}]},
+                    // A session started in the parent folder makes that folder a row.
+                    {"id": "group", "path": home.join("Work"), "links": []},
+                    {"id": "inner", "path": home.join("Work/shared/inner"), "links": []},
+                ],
                 "findings": [
                     finding("workspace-runtime", project.join(".runtime"), "review"),
                     finding("runtime-backups", project.join(".runtime/local-backups"), "protected"),
+                    finding("shared-store", home.join("Work/shared"), "review"),
+                    finding("git-worktree", project.join(".worktrees/fix"), "review"),
                 ],
             });
             fs::write(&report, serde_json::to_vec(&saved).unwrap()).unwrap();
@@ -497,12 +614,7 @@ mod tests {
         assert!(backups.locked && backups.token.is_none());
         let vendor = &entry("vendor").decision;
         assert!(vendor.token.is_some());
-        assert!(
-            vendor
-                .cautions
-                .iter()
-                .any(|note| note.contains("vendor/tool") || note.contains("tool"))
-        );
+        assert!(vendor.cautions.iter().any(|note| note.contains("(tool)")));
 
         let root = watch.contents(&fixture.project).unwrap();
         let source = root.entries.iter().find(|e| e.name == "src").unwrap();
@@ -619,5 +731,105 @@ mod tests {
         watch.containers = Containers::Stopped;
         let unknown = watch.single(&cache, false).unwrap();
         assert!(unknown.token.is_some() && unknown.cautions.is_empty());
+    }
+
+    #[test]
+    fn git_checkouts_and_internals_stay_under_any_name() {
+        let fixture = Fixture::new();
+        let snapshot = fixture.snapshot();
+        let watch = fixture.watch(&snapshot, &[]);
+        let reason = |path: &Path| watch.single(path, true).unwrap().reason.unwrap_or_default();
+        let runtime = fixture.project.join(".runtime");
+        // A repository root is refused; only the folder above it carries a caution.
+        assert!(reason(&runtime.join("vendor/tool")).contains("рабочая копия Git"));
+        // The bare repository of a worktree layout has no `.git` in its path.
+        let bare = runtime.join(".bare");
+        for part in ["objects", "refs"] {
+            fs::create_dir_all(bare.join(part)).unwrap();
+        }
+        fs::write(bare.join("HEAD"), b"ref: refs/heads/main").unwrap();
+        assert!(reason(&bare).contains("Служебные данные Git"));
+        assert!(reason(&bare.join("objects")).contains("Служебные данные Git"));
+        assert!(watch.contents(&bare).is_err());
+        // A registered checkout and every folder that holds one.
+        let checkout = fixture.project.join(".worktrees/fix");
+        fs::create_dir_all(&checkout).unwrap();
+        assert!(reason(&checkout).contains("рабочая копия Git"));
+        assert!(reason(&fixture.project.join(".worktrees")).contains("рабочая копия Git"));
+    }
+
+    #[test]
+    fn a_git_failure_never_reads_as_untracked() {
+        let fixture = Fixture::new();
+        let snapshot = fixture.snapshot();
+        let watch = fixture.watch(&snapshot, &[]);
+        fs::write(fixture.project.join(".git/HEAD"), b"broken").unwrap();
+        assert!(watch.contents(&fixture.project).is_err());
+        assert!(
+            watch
+                .single(&fixture.project.join(".runtime/cache"), false)
+                .is_err()
+        );
+        assert!(watch.single(&fixture.project.join("src"), false).is_err());
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn a_tracked_folder_renamed_in_another_case_is_still_tracked() {
+        let fixture = Fixture::new();
+        let snapshot = fixture.snapshot();
+        let watch = fixture.watch(&snapshot, &[]);
+        fs::rename(fixture.project.join("src"), fixture.project.join("SRC")).unwrap();
+        let listing = watch.contents(&fixture.project).unwrap();
+        let renamed = listing.entries.iter().find(|e| e.name == "SRC").unwrap();
+        assert!(renamed.decision.token.is_none());
+        assert!(renamed.decision.reason.as_ref().unwrap().contains("Git"));
+        let single = watch.single(&fixture.project.join("SRC"), false).unwrap();
+        assert!(single.token.is_none());
+    }
+
+    #[test]
+    fn the_inventory_bounds_what_the_owner_can_reach() {
+        let fixture = Fixture::new();
+        let snapshot = fixture.snapshot();
+        let watch = fixture.watch(&snapshot, &[]);
+        let reason = |path: &Path| watch.single(path, true).unwrap().reason.unwrap_or_default();
+        let home = &fixture.home;
+        // A row that only groups projects opens nothing beside them.
+        fs::create_dir_all(home.join("Work/loose")).unwrap();
+        assert!(reason(&home.join("Work/loose")).contains("вне проверенной области"));
+        // A catalogued folder that holds a registered project.
+        fs::create_dir_all(home.join("Work/shared/inner")).unwrap();
+        fs::create_dir_all(home.join("Work/shared/cache")).unwrap();
+        assert!(reason(&home.join("Work/shared")).contains("находится проект"));
+        assert!(
+            watch
+                .single(&home.join("Work/shared/cache"), false)
+                .unwrap()
+                .token
+                .is_some()
+        );
+        // Home-level folders and application containers have their own limits.
+        fs::create_dir_all(home.join(".pub-cache")).unwrap();
+        fs::create_dir_all(home.join("Library/Containers/com.docker.docker/Data")).unwrap();
+        assert!(reason(&home.join(".pub-cache")).contains("верхнего уровня"));
+        let container = home.join("Library/Containers/com.docker.docker/Data");
+        assert!(reason(&container).contains("macOS"));
+    }
+
+    #[test]
+    fn protected_names_lock_a_folder_no_rule_has_catalogued() {
+        let fixture = Fixture::new();
+        let snapshot = fixture.snapshot();
+        let watch = fixture.watch(&snapshot, &[]);
+        let data = fixture.project.join(".runtime/data");
+        fs::create_dir_all(data.join("old/backups")).unwrap();
+        fs::write(data.join("old/backups/db.sql"), b"dump").unwrap();
+        let alone = watch.single(&data, false).unwrap();
+        assert!(alone.locked && alone.token.is_none());
+        let listing = watch.contents(&fixture.project.join(".runtime")).unwrap();
+        let listed = listing.entries.iter().find(|e| e.name == "data").unwrap();
+        assert!(listed.decision.locked && listed.decision.token.is_none());
+        assert!(watch.single(&data, true).unwrap().token.is_some());
     }
 }
