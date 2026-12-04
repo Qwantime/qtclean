@@ -106,6 +106,8 @@ pub struct Outcome {
     stopped: Option<String>,
 }
 
+// Moving to the Trash is implemented for macOS. Elsewhere only tests build a receipt.
+#[cfg(any(target_os = "macos", test))]
 impl Outcome {
     pub(crate) fn single(source: PathBuf, trash: Option<PathBuf>) -> Self {
         Self {
