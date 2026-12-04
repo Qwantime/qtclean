@@ -82,6 +82,7 @@ struct Inspector: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let open: (Finding) -> Void
   let project: (String) -> Void
+  var discuss: (() -> Void)? = nil
   let close: () -> Void
   @State private var allNeighbours = false
   private var neighbours: [Finding] { store.index.related(to: item) }
@@ -104,9 +105,15 @@ struct Inspector: View {
       ScrollViewReader { scroll in
         ScrollView {
           VStack(alignment: .leading, spacing: 18) {
-            Button(action: close) { Label(backTitle, systemImage: "chevron.backward") }
-              .buttonStyle(.link).keyboardShortcut(.escape, modifiers: []).accessibilityLabel(
-                "Вернуться · " + backTitle)
+            HStack {
+              Button(action: close) { Label(backTitle, systemImage: "chevron.backward") }
+                .buttonStyle(.link).keyboardShortcut(.escape, modifiers: []).accessibilityLabel(
+                  "Вернуться · " + backTitle)
+              Spacer()
+              if let discuss {
+                Button(action: discuss) { Label("Обсудить в терминале", systemImage: "terminal") }
+              }
+            }
             header
             if columns {
               HStack(alignment: .top, spacing: 22) {

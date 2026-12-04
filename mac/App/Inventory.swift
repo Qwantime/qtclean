@@ -33,6 +33,7 @@ struct Inventory: View {
   @State private var route: Destination?
   @State private var chosenTab: ProjectTab?
   @State private var selection: String?
+  @State private var terminalDraft: String?
   @State private var focusKey: String?
   @State private var session: String?
   @State private var dockerDetails = false
@@ -66,7 +67,7 @@ struct Inventory: View {
   }
   private var thread: Project.Session? { project?.sessions.first { $0.id == session } }
   private var tab: ProjectTab {
-    get { chosenTab ?? .proposal }
+    get { chosenTab ?? .links }
     nonmutating set { chosenTab = newValue }
   }
   private var dockerSummary: [Finding] {
@@ -79,7 +80,7 @@ struct Inventory: View {
     return store.index.ids(in: project).union(
       store.suggestions.values.filter { $0.projectId == project.id }.map(\.id))
   }
-  private var rows: [Finding] {
+  private var scopedRows: [Finding] {
     let report = store.report?.findings ?? []
     let base: [Finding]
     switch destination {
@@ -102,14 +103,15 @@ struct Inventory: View {
     case .all: base = report
     case .triage: return []
     }
-    return base.filter { item in
-      (facet == nil || item.group == facet)
-        && (!candidatesOnly || (Pick(item).map(store.canSelect) ?? (item.cleanup != nil)))
-        && (query.isEmpty
-          || [
-            item.title, item.shortPath ?? "", store.notes[item.id] ?? "",
-            item.action?.object.id ?? "",
-          ].contains { $0.localizedCaseInsensitiveContains(query) })
+    return base.filter { facet == nil || $0.group == facet }
+  }
+  private var rows: [Finding] {
+    scopedRows.filter { item in
+      query.isEmpty
+        || [
+          item.title, item.shortPath ?? "", store.notes[item.id] ?? "",
+          item.action?.object.id ?? "",
+        ].contains { $0.localizedCaseInsensitiveContains(query) }
     }.sorted { a, b in
       if tab == .cleanup && destination != .docker && a.canChoose != b.canChoose {
         return a.canChoose
@@ -126,6 +128,14 @@ struct Inventory: View {
         Divider()
         VStack(spacing: 0) {
           topbar
+          if store.busy == "Идёт проверка" {
+            HStack {
+              ProgressView().controlSize(.small)
+              Text("Проверяем папки проектов, сборки и Docker…")
+              Spacer()
+            }
+            .font(.callout).padding(.horizontal, 20).padding(.bottom, 8)
+          }
           Divider()
           if store.report == nil {
             ContentUnavailableView {
@@ -141,6 +151,14 @@ struct Inventory: View {
               Inspector(
                 store: store, item: item, focusKey: $focusKey, backTitle: title,
                 open: { goTo($0) }, project: { navigate(.project($0)) },
+                discuss: (store.index.owners[item.id]?.first { $0.id == project?.id }
+                  ?? store.index.owners[item.id]?.first).map { owner in
+                  {
+                    navigate(.project(owner.id))
+                    terminalDraft =
+                      "Разбери находку \(item.id). Что занимает место и кто этим пользуется?"
+                  }
+                },
                 close: {
                   selection = nil
                   focusKey = nil
@@ -149,6 +167,12 @@ struct Inventory: View {
               .id(item.id).transition(.opacity)
             } else {
               header(wide: wide)
+              if let project, tab == .links {
+                TerminalPanel(
+                  store: store, project: project, compact: geo.size.height < 670,
+                  terminals: store.terminals, draft: $terminalDraft
+                ).id(project.id)
+              }
               if destination == .triage {
                 MarkedDesk(store: store) { entry, item in
                   selection = item.id
@@ -240,6 +264,7 @@ struct Inventory: View {
   }
   private func navigate(_ next: Destination) {
     withAnimation(reduceMotion ? nil : .smooth(duration: 0.25)) {
+      terminalDraft = nil
       route = next
       if case .project(let id) = next { lastProject = id }
       facet = nil
@@ -356,17 +381,16 @@ struct Inventory: View {
         ).disabled(store.busy != nil)
       }
       Menu {
-        Button("Скопировать настройки MCP") { store.copyMCP(paths: false) }
-        Button("Скопировать MCP с локальными путями") { store.copyMCP(paths: true) }
         Button("Предложения агента…") { store.staged() }
+        Menu("Обмен данными") {
+          Button("Экспорт без путей…") { store.exportBrief(includeBranches: false) }
+          Button("Экспорт с путями и ветками…") { store.exportBrief(includeBranches: true) }
+          Button("Импорт пометок…") { store.importNotes() }
+          Divider()
+          Button("MCP для внешнего агента…") { store.copyMCP(paths: false) }
+          Button("MCP с локальными путями…") { store.copyMCP(paths: true) }
+        }
         Divider()
-        Button("Экспорт без путей…") { store.exportBrief(includeBranches: false) }
-        Button("Экспорт с путями и ветками…") { store.exportBrief(includeBranches: true) }
-        Button("Импорт пометок…") { store.importNotes() }
-      } label: {
-        Label("Агент", systemImage: "text.bubble")
-      }.help("Агент и пометки").accessibilityLabel("Агент").fixedSize().disabled(store.busy != nil)
-      Menu {
         Button("Выбрать папки проектов…") { store.scope() }
         Button("Стандартные папки") { store.defaultScope() }
         Divider()
@@ -393,111 +417,86 @@ struct Inventory: View {
     default: "Все находки"
     }
   }
-  private func header(wide: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 9) {
-      HStack(alignment: .center, spacing: 10) {
-        Image(
-          systemName: project != nil
-            ? "folder.fill"
-            : destination == .docker
-              ? "square.3.layers.3d" : destination == .triage ? "tag" : "externaldrive.fill"
-        )
-        .font(.system(size: 21, weight: .medium)).foregroundStyle(
-          destination == .docker ? .blue : Surface.teal)
-        Text(title).font(.system(size: 29, weight: .semibold, design: .rounded)).lineLimit(1)
-          .truncationMode(.middle)
+  @ViewBuilder private func header(wide: Bool) -> some View {
+    if let project {
+      HStack(spacing: 10) {
+        Image(systemName: "folder.fill").font(.system(size: 24, weight: .medium)).foregroundStyle(
+          Surface.teal)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(project.name).font(.system(size: 24, weight: .semibold, design: .rounded)).lineLimit(
+            1)
+          Text(project.shortPath).font(.system(.caption, design: .monospaced)).foregroundStyle(
+            .secondary
+          )
+          .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+        }
         Spacer()
-        if let project {
-          Button {
-            reveal(project.path)
-          } label: {
-            Image(systemName: "arrow.up.forward.square")
-          }.buttonStyle(.plain).foregroundStyle(.secondary).help("Показать проект в Finder")
-        } else if destination == .docker {
-          Button(dockerDetails ? "По проектам" : "Технический состав") {
-            dockerDetails.toggle()
-            dockerKind = nil
-            query = ""
-            candidatesOnly = false
+        if tab != .links {
+          Button("К проекту") {
+            tab = .links
+            session = nil
+            facet = nil
           }
         }
-      }
-      if let project {
-        Text(project.shortPath).font(.system(.caption, design: .monospaced)).foregroundStyle(
-          .secondary
-        ).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-        HStack(spacing: 10) {
-          if tab != .proposal {
-            Button("К предложению") {
-              tab = .proposal
+        Menu {
+          Button("Показать в Finder") { reveal(project.path) }
+          ForEach([ProjectTab.links, .proposal, .cleanup, .sessions], id: \.self) { mode in
+            Button(mode.rawValue) {
+              tab = mode
               facet = nil
               session = nil
+              candidatesOnly = false
+              query = ""
             }
           }
-          Menu {
-            ForEach([ProjectTab.cleanup, .links, .sessions], id: \.self) { value in
-              Button(value.rawValue) {
-                withAnimation(reduceMotion ? nil : .smooth(duration: 0.2)) {
-                  tab = value
-                  facet = nil
-                  selection = nil
-                  session = nil
-                  candidatesOnly = false
-                  query = ""
-                }
-              }
+          Divider()
+          Button("Проверить Docker с Sol…") {
+            store.prepareAgent(project: project, dockerOnly: true)
+          }
+          .disabled(
+            store.busy != nil || !associations.contains { store.index.items[$0]?.group == .docker })
+          Button("Проверить проект целиком…") { store.checkRoot(project) }
+            .disabled(store.busy != nil || store.projectHasHold(project))
+        } label: {
+          Image(systemName: "ellipsis.circle")
+        }.menuStyle(.borderlessButton)
+          .fixedSize().accessibilityLabel("Действия проекта")
+      }.padding(.horizontal, 21).padding(.vertical, 10)
+    } else {
+      VStack(alignment: .leading, spacing: 9) {
+        HStack(alignment: .center, spacing: 10) {
+          Image(
+            systemName: destination == .docker
+              ? "square.3.layers.3d" : destination == .triage ? "tag" : "externaldrive.fill"
+          )
+          .font(.system(size: 21, weight: .medium)).foregroundStyle(
+            destination == .docker ? .blue : Surface.teal)
+          Text(title).font(.system(size: 29, weight: .semibold, design: .rounded)).lineLimit(1)
+            .truncationMode(.middle)
+          Spacer()
+          if destination == .docker {
+            Button(dockerDetails ? "По проектам" : "Технический состав") {
+              dockerDetails.toggle()
+              dockerKind = nil
+              query = ""
+              candidatesOnly = false
             }
-          } label: {
-            Label(
-              tab == .proposal ? "Подробности проекта" : tab.rawValue, systemImage: "list.bullet")
-          }.fixedSize()
+          }
         }
-        if tab == .links {
-          let counts = Dictionary(
-            grouping: associations.compactMap { store.index.items[$0] }, by: \.group)
-          ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-              ForEach(
-                [Category.docker, .build, .worktrees, .workspace, .packages, .agents], id: \.self
-              ) { group in
-                if let items = counts[group] {
-                  Button {
-                    let off = facet == group
-                    facet = off ? nil : group
-                    tab = .links
-                    selection = nil
-                    query = ""
-                    candidatesOnly = false
-                  } label: {
-                    HStack(spacing: 4) {
-                      Image(systemName: group.icon).foregroundStyle(Surface.tone(group))
-                      Text(group == .workspace ? "Данные" : group.label)
-                      Text(String(items.count)).monospacedDigit().foregroundStyle(.secondary)
-                    }.font(.caption).padding(.horizontal, 7).padding(.vertical, 4)
-                      .background(
-                        facet == group ? Surface.tone(group).opacity(0.17) : Surface.panel,
-                        in: RoundedRectangle(cornerRadius: 5)
-                      )
-                      .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(Surface.line) }
-                  }.buttonStyle(.plain).help("Показать связи проекта · " + group.label)
-                }
-              }
-            }
-          }.scrollIndicators(.hidden)
-        }
-      } else if destination == .docker {
-        if let file = store.report?.findings.first(where: { $0.rule == "docker-vm" }) {
-          Text("\(file.size) на диске Mac · образ виртуальной машины").font(.callout)
+        if destination == .docker {
+          if let file = store.report?.findings.first(where: { $0.rule == "docker-vm" }) {
+            Text("\(file.size) на диске Mac · образ виртуальной машины").font(.callout)
+              .foregroundStyle(.secondary)
+          } else {
+            Text("Объекты локального движка").foregroundStyle(.secondary)
+          }
+        } else if destination != .triage, let report = store.report {
+          Text(report.date.formatted(date: .abbreviated, time: .shortened)).font(.callout)
             .foregroundStyle(.secondary)
-        } else {
-          Text("Объекты локального движка").foregroundStyle(.secondary)
         }
-      } else if destination != .triage, let report = store.report {
-        Text(report.date.formatted(date: .abbreviated, time: .shortened)).font(.callout)
-          .foregroundStyle(.secondary)
-      }
-    }.padding(.horizontal, 24).padding(.vertical, 16).frame(
-      maxWidth: .infinity, alignment: .leading)
+      }.padding(.horizontal, 24).padding(.vertical, 16).frame(
+        maxWidth: .infinity, alignment: .leading)
+    }
   }
   private var sessions: some View {
     VStack(spacing: 0) {
@@ -578,17 +577,58 @@ struct Inventory: View {
           Label("Docker   /   \(group.title) · \(group.size)", systemImage: "chevron.left")
         }.buttonStyle(.plain).padding(.horizontal, 19)
       }
-      search("Поиск по находкам")
-      HStack {
-        Text("\(list.count) \(numberWord(list.count, "объект", "объекта", "объектов"))").font(
-          .caption.weight(.semibold)
-        ).foregroundStyle(.secondary)
-        Spacer()
+      HStack(spacing: 8) {
+        if let project, tab == .links {
+          let offer = store.offers[project.id].flatMap { $0.days == store.days ? $0 : nil }
+          let parentIDs = Set(scopedRows.map(\.id))
+          let choices = (offer?.items ?? []).filter {
+            parentIDs.contains($0.pick.parentID) && store.canSelect($0.pick)
+          }
+          Picker("Объекты проекта", selection: $candidatesOnly) {
+            Text("Все связи · \(scopedRows.count)").tag(false)
+            Text(offer == nil ? "Можно очистить" : "Можно очистить · \(choices.count)").tag(true)
+          }.pickerStyle(.segmented).labelsHidden().fixedSize()
+          let suggested = choices.filter { $0.suggested }.map(\.pick)
+          if !suggested.isEmpty && !candidatesOnly && query.isEmpty {
+            let all = suggested.allSatisfy { store.picks[$0.id] != nil }
+            InventoryControl(
+              kind: .proposal(all),
+              title: all
+                ? "Снять выбор"
+                : "Выбрать · " + Finding.format(suggested.compactMap(\.bytes).reduce(0, +)),
+              identifier: "choose-proposal", enabled: store.busy == nil
+            ) { store.toggleAll(suggested) }.fixedSize()
+          }
+          Spacer()
+          Menu {
+            Button("Все типы") { facet = nil }
+            ForEach(Category.allCases) { group in
+              let n = associations.filter { store.index.items[$0]?.group == group }.count
+              if n > 0 { Button("\(group.label) · \(n)") { facet = group } }
+            }
+          } label: {
+            Label(facet?.label ?? "Тип", systemImage: "line.3.horizontal.decrease")
+          }
+          .fixedSize().controlSize(.small)
+        } else {
+          Toggle("Можно очистить", isOn: $candidatesOnly).toggleStyle(.checkbox).font(.callout)
+          if !candidatesOnly { Text("\(list.count)").foregroundStyle(.secondary).monospacedDigit() }
+          Spacer()
+        }
         OrderPicker(order: $order)
-        Toggle("Только с выбором", isOn: $candidatesOnly).toggleStyle(.checkbox).font(.caption)
-      }.padding(.horizontal, 20).padding(.vertical, 7)
+      }.padding(.horizontal, 20).padding(.vertical, 5)
+      search("Найти название или путь")
       Divider()
-      if list.isEmpty {
+      if candidatesOnly {
+        AvailableActions(
+          store: store, project: project, parents: scopedRows, query: query, order: order,
+          inspect: goTo,
+          showAll: {
+            candidatesOnly = false
+            query = ""
+            facet = nil
+          })
+      } else if list.isEmpty {
         empty(
           "Нет подходящих объектов",
           project != nil && tab == .cleanup
@@ -614,6 +654,9 @@ struct Inventory: View {
         }.frame(maxHeight: .infinity)
       }
     }.frame(maxHeight: .infinity)
+      .task(id: "\(project?.id ?? "")/\(store.report?.scanId ?? "")/\(store.days)") {
+        if let project, tab == .links { _ = try? await store.loadOffer(project) }
+      }
   }
   private func relativePath(_ f: Finding) -> String? {
     guard let path = f.path, let p = project, path.hasPrefix(p.path + "/") else { return nil }

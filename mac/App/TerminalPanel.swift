@@ -1,0 +1,124 @@
+import QtbarTerminalKit
+import SwiftUI
+
+struct TerminalPanel: View {
+  let store: Store
+  let project: Project
+  let compact: Bool
+  @ObservedObject var terminals: ProjectTerminals
+  @Binding var draft: String?
+  @State private var expanded = false
+  @State private var folded = false
+  @Environment(\.accessibilityReduceMotion) private var reduce
+  private var workspace: ProjectTerminals.Workspace? {
+    guard let current = terminals.current, current.project == project.id,
+      current.scan == store.report?.scanId else { return nil }
+    return current
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(spacing: 9) {
+        Image(systemName: "terminal").foregroundStyle(Color(red: 0.55, green: 0.83, blue: 0.92))
+        Text("Терминал проекта").font(.headline)
+        Text("Sol · Medium").font(.caption.monospaced()).foregroundStyle(.white.opacity(0.69))
+        Spacer()
+        if !folded {
+          if !compact {
+            let docker = project.links.contains {
+              store.index.items[$0.findingId]?.group == .docker
+            }
+            Button(docker ? "Разобрать Docker" : "Разобрать выбор") {
+              draft =
+                docker
+                ? "Какие тома Docker связаны с проектом, кто ими пользуется и что можно уменьшить?"
+                : "Что сейчас выбрано, почему это можно очистить и что останется?"
+            }.font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.86))
+              .disabled(workspace == nil)
+          }
+          Button {
+            withAnimation(reduce ? nil : .smooth(duration: 0.2)) { expanded.toggle() }
+          } label: {
+            Image(
+              systemName: expanded
+                ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+          }
+          .help(expanded ? "Уменьшить терминал" : "Развернуть терминал")
+        }
+        Button {
+          withAnimation(reduce ? nil : .smooth(duration: 0.2)) { folded.toggle() }
+        } label: {
+          Image(systemName: folded ? "chevron.down" : "chevron.up")
+        }
+        .help(folded ? "Показать терминал" : "Свернуть терминал")
+      }.buttonStyle(.plain).padding(.horizontal, 14).frame(height: 31)
+        .background(.white.opacity(0.055))
+      if !folded {
+        ZStack(alignment: .topLeading) {
+          if let workspace, terminals.problem == nil {
+            EmbeddedPane(pane: workspace.pane).id(workspace.socket)
+          } else if let problem = terminals.problem {
+            VStack(alignment: .leading, spacing: 6) {
+              Text(problem).font(.callout).lineLimit(2)
+              Button("Подключить снова") { Task { await terminals.restart(project, store: store) } }
+                .buttonStyle(.link).tint(.cyan)
+            }.padding(12)
+          } else {
+            HStack {
+              ProgressView().controlSize(.small)
+              Text("Подключение к проекту…")
+            }
+            .font(.callout).padding(12)
+          }
+        }.frame(maxWidth: .infinity, alignment: .topLeading)
+          .frame(height: expanded ? (compact ? 212 : 345) : (compact ? 84 : 114))
+      }
+    }.foregroundStyle(.white).background(
+      Color(red: 22 / 255, green: 37 / 255, blue: 55 / 255),
+      in: RoundedRectangle(cornerRadius: 11)
+    ).clipShape(RoundedRectangle(cornerRadius: 11))
+      .padding(.horizontal, 20).padding(.bottom, 8)
+      .task(id: project.id + (store.report?.scanId ?? "")) {
+        await terminals.activate(project, store: store)
+      }
+      .task(id: draft) {
+        guard let question = draft else { return }
+        folded = false
+        for _ in 0..<100 {
+          if let pane = workspace?.pane, pane.attached {
+            pane.draft(question)
+            draft = nil
+            return
+          }
+          do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
+        }
+      }
+      .task(id: workspace?.socket) {
+        guard let workspace else { return }
+        let started = workspace.dir.appendingPathComponent("desk.started")
+        let inbox = store.folder.appendingPathComponent("Proposals")
+        var inConversation = false
+        var lastChange: Date?
+        while !Task.isCancelled {
+          if !inConversation, FileManager.default.fileExists(atPath: started.path) {
+            inConversation = true
+            withAnimation(reduce ? nil : .smooth(duration: 0.24)) { expanded = true }
+          }
+          if inConversation {
+            terminals.requestedReview(workspace, project: project, store: store)
+            let stamp = try? inbox.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            if stamp != lastChange {
+              lastChange = stamp
+              store.checkInbox()
+            }
+          }
+          do { try await Task.sleep(for: .seconds(inConversation ? 2 : 1)) } catch { return }
+        }
+      }
+  }
+}
+private struct EmbeddedPane: NSViewRepresentable {
+  let pane: QtbarPane
+  func makeNSView(context: Context) -> NSView { pane.view }
+  func updateNSView(_ view: NSView, context: Context) {}
+}

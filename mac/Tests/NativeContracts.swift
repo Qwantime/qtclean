@@ -170,6 +170,8 @@ enum NativeContracts {
         appearance: .darkAqua,
         size: NSSize(width: 1350, height: 780))
     }
+    try await testProjectTerminalAndChoices(folder:target.deletingLastPathComponent(),
+      live:ProcessInfo.processInfo.environment["QTCLEAN_TEST_PROJECT_SOL"] == "1")
     print("Native contracts passed.")
   }
   @MainActor

@@ -4,12 +4,12 @@ QtClean is a native, project-first macOS inspector for development leftovers. Op
 
 ## Run on macOS
 
-The app targets macOS 14 or later. Building requires Rust via rustup and Apple Command Line Tools with a macOS 14+ SDK and Swift 6. The build uses the development toolchain pinned in this repository.
+The app targets macOS 14 or later. Building requires Rust via rustup and Apple Command Line Tools with a macOS 14+ SDK and Swift 6.2 or newer. Place the Qtbar source checkout next to QtClean or set `QTBAR_SOURCE_ROOT` to its path. CI can specify `QTBAR_SOURCE_REPOSITORY`, `QTBAR_SOURCE_REF` and a read token for a private checkout. The build uses the development toolchain pinned in this repository.
 
     scripts/build-macos.sh
     open build/QtClean.app
 
-Choose **Проверить** to inventory the configured roots. Each project opens on **Предложение очистки** with the size of exact eligible items. Expand a group to inspect individual files or select the proposal in one click. The bottom button confirms the selection. **Подробности проекта** opens build generations, all relationships and sessions. Selecting a finding opens its full-width review, evidence and file inventory. The date menus show oldest first, newest first or largest first.
+Choose **Проверить** to inventory the configured roots. Each project opens with a live Qtbar terminal above **Все связи**. The list shows size, project ownership and protection. **Можно очистить** lists the individual paths that currently pass the engine rules and owner holds. Each checkbox adds one item to the queue. **Выбрать** adds the verified suggestion in one press. The project menu has session history, the detailed proposal and the whole-project check. Date menus sort by age or size.
 
 **Docker** groups resources by the projects that own them, with shared and unassigned resources shown separately. **Технический состав** opens the full engine inventory. Within a project, **Проверить с Sol** reads fresh Compose and container relationships. **Проект целиком** checks whether the primary checkout can move to Finder’s Trash. The engine checks for ignored and uncommitted files, local-only commits, stashes, linked checkouts, protected data, live processes, Docker mounts and known manifest consumers. A held project still offers individually verified cleanup actions.
 
@@ -68,6 +68,10 @@ The bundled signatures live in rules/catalog.json. An additional local JSON cata
 
 ## Bring an agent
 
+The embedded terminal uses Qtbar’s AppKit renderer, Rust VT core and native PTY host. Its loader prefers the version-1 terminal library inside an updated Qtbar.app in /Applications or alongside QtClean. At the next QtClean launch it uses that library and its matching host. On request the terminal can open a native cleanup review bound to the exact current selection. The owner confirms the resulting list before execution. A signed bundled build covers machines with an older or absent Qtbar installation.
+
+Opening a project displays its local inventory. Submitting the first question starts the Codex TUI using the existing subscription login and Sol Medium. The agent receives the project brief and the bundled instructions from mac/Agent/project.md. Its scoped MCP server supplies cached links, other owners of shared resources, a live Docker check, folder metadata and current owner choices. The console stays attached while moving between projects with a conversation. A new scan gives the project a new context. Other MCP clients can use the same project-scoped interface.
+
 The Rust scanner and generation classifier run locally without a model. **Найти ещё с Sol…** checks the project again and presents optional related items. **Очистить с Sol…** reviews the current selection. Each extra starts unchecked. After **Поручить Sol**, the agent calls exact operations from the confirmed list in bounded groups and receives completion records. QtClean rejects foreign IDs, respects owner holds and revalidates every resource before its native operation. Model failure leaves pending items in the queue. Docker additionally requires a fresh project-bound review, a final decision from the bundled Sol client and a live engine check. A plain object ticket cannot remove Docker resources.
 
 Open a finding and press **Спросить Sol** to ask GPT‑6.2‑Sol about that folder, file or Docker object. The macOS client uses the installed Codex CLI and its ChatGPT login. A question sends the selected object's metadata, project relationships, relevant filenames and recent questions about that object. The inspector displays the answer in place and accepts follow-ups. Browsing and marking work offline.
@@ -76,7 +80,7 @@ For project backup directories, the inspector lists individual files and their t
 
 Choose **Оставить**, **Проверить копию**, **Отложить** or **К удалению** to record your decision. **Мой разбор** brings marked items and conversations together across projects. Marks on individual files bind to their filesystem identity. A hold on a folder applies to its selectable children. Marking an item for removal records intent. Moving it requires a separate manual selection and confirmation.
 
-Open **Агент** to copy a stdio MCP configuration for another client. The default connection provides opaque IDs, classifications, sizes and relationships. The separate named option includes project paths, branch names and local evidence.
+External clients can copy a stdio configuration from **Параметры → Обмен данными**. The default connection provides opaque IDs, classifications, sizes and relationships. The separate named option includes project paths, branch names and local evidence.
 
 The server reads the last completed scan. Its tools list projects, page through a project's resources and sessions, inspect a resource or session, and browse unassigned objects. A connected agent can call `propose_review` with the scan ID and advisory notes. Each note can suggest a project and session with a reason. Open **Предложения агента** to review them before accepting. The session and project IDs must exist in the same scan. Accepted suggestions appear alongside measured relationships and carry an agent label. The MCP server exposes no removal tools.
 
@@ -100,6 +104,8 @@ Run the local checks:
     scripts/check-native.sh
 
 The structural check uses deslop-please 0.1.6 with the pinned rust-analyzer component. The native contracts exercise wire decoding, annotation boundaries and off-screen rendering. The macOS recycling test moves a disposable fixture into Finder's Trash, verifies the returned path and restores it inside the fixture.
+
+Run `QTCLEAN_TEST_PROJECT_SOL=1 scripts/check-native.sh` to exercise a real Codex turn inside the off-screen Qtbar PTY with a disposable project and a synthetic selected file.
 
 For an opt-in operator integration check, build the release app and run `QTCLEAN_TEST_SOL_OPERATOR=1 scripts/check-native.sh`. It uses the existing Codex login to review and execute an operation on a disposable webpack fixture, verifies the Finder receipt and restores the file.
 

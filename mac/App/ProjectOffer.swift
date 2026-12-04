@@ -94,16 +94,28 @@ extension Store {
       return offer
     }
     let findings = index.ids(in: project).compactMap { index.items[$0] }
-      .filter { index.owners[$0.id]?.count == 1 && $0.group != .docker }.sorted { $0.id < $1.id }
+    let key = "\(scan)/\(project.id)/\(threshold)"
+    if let job = computingOffers[key] { return try await job.value }
+    let job = Task { try await resolveOffer(findings, scan: scan, threshold: threshold) }
+    computingOffers[key] = job
+    defer { computingOffers[key] = nil }
+    let offer = try await job.value
+    offers[project.id] = offer
+    return offer
+  }
+  func resolveOffer(_ findings: [Finding], scan: String, threshold: Int) async throws
+    -> ProjectOffer
+  {
     var result: [OfferItem] = []
     var errors: [String] = []
-    for item in findings {
+    for item in findings.sorted(by: { $0.id < $1.id })
+    where (index.owners[item.id]?.count ?? 0) <= 1 {
       try Task.checkCancellation()
       if let pick = Pick(item) {
         result.append(
           .init(
-            pick: pick, reason: "Чистая рабочая копия Git. Коммит входит в основную ветку.",
-            suggested: true))
+            pick: pick, reason: item.evidence.last ?? item.title,
+            suggested: pick.method == .git))
       } else if item.hasBackupInventory {
         await inspectBackups(item)
         if let e = backupErrors[item.id] { errors.append(item.title + " · " + e) }
@@ -130,11 +142,9 @@ extension Store {
     }
     try Task.checkCancellation()
     guard report?.scanId == scan, days == threshold else { throw CancellationError() }
-    let offer = ProjectOffer(
+    return ProjectOffer(
       days: threshold, scan: scan,
       items: result.sorted { ($0.pick.bytes ?? 0, $0.id) > ($1.pick.bytes ?? 0, $1.id) },
       issues: errors)
-    offers[project.id] = offer
-    return offer
   }
 }

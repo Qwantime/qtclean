@@ -57,6 +57,23 @@ enum Commands {
         local_paths: bool,
         #[arg(long)]
         report_dir: Option<PathBuf>,
+        #[arg(long, requires_all = ["project", "scan"])]
+        desk: Option<PathBuf>,
+        #[arg(long, requires = "desk")]
+        project: Option<String>,
+        #[arg(long, requires = "desk")]
+        scan: Option<String>,
+    },
+    /// Interactive project workspace in the embedded Qtbar PTY.
+    ProjectConsole {
+        #[arg(long)]
+        desk: PathBuf,
+        #[arg(long)]
+        guide: PathBuf,
+        #[arg(long)]
+        report_dir: PathBuf,
+        #[arg(long)]
+        parent: i32,
     },
     /// Inspect known development artifacts and print a JSON report.
     Scan {
@@ -191,6 +208,9 @@ fn run() -> io::Result<()> {
         Commands::Mcp {
             local_paths,
             report_dir,
+            project,
+            scan,
+            desk,
         } => qtclean::agent::serve(
             report_dir.unwrap_or_else(|| {
                 home.join(if cfg!(target_os = "macos") {
@@ -200,7 +220,17 @@ fn run() -> io::Result<()> {
                 })
             }),
             local_paths,
+            project
+                .zip(scan)
+                .zip(desk)
+                .map(|((p, s), d)| qtclean::agent::Desk::new(p, s, d)),
         ),
+        Commands::ProjectConsole {
+            desk,
+            guide,
+            report_dir,
+            parent,
+        } => qtclean::agent::console::run(&desk, &guide, &report_dir, parent),
         Commands::Scan {
             root,
             rules,

@@ -10,6 +10,8 @@ final class Store: ObservableObject {
     didSet {
       index = InventoryIndex(report)
       choiceCache.removeAll()
+      for task in computingOffers.values { task.cancel() }
+      computingOffers = [:]
       offers = [:]
       tailFindings = [:]
       dockerPermits = [:]
@@ -38,6 +40,8 @@ final class Store: ObservableObject {
       }
     }
   }
+  let terminals: ProjectTerminals
+  private var terminalChanges: AnyCancellable?
   let notebook: ReviewNotebook
   private var reviewChanges: AnyCancellable?
   @Published private(set) var backupInventories: [String: BackupInventory] = [:]
@@ -68,6 +72,7 @@ final class Store: ObservableObject {
   var canCancel: Bool { busy != nil && cancellable }
   var tailFindings: [String: (Finding, Project)] = [:]
   var executionReasons: [String: String] = [:]
+  var computingOffers: [String: Task<ProjectOffer, Error>] = [:]
   @Published var offers: [String: ProjectOffer] = [:]
   @Published var rootPreviews: [String: RootPreview] = [:]
   @Published var agentDraft: AgentDraft?
@@ -80,10 +85,12 @@ final class Store: ObservableObject {
 
   init(
     load: Bool = true, defaults: UserDefaults = .standard, storage: URL? = nil,
+    terminalResources: TerminalResources? = .bundled,
     reviewer: @escaping ReviewNotebook.Reply = SolClient.ask,
     operatorReply: @escaping (String) async throws -> AgentReply = SolOperator.reply,
     runner: @escaping ([String]) async throws -> Data = Engine.run
   ) {
+    terminals = ProjectTerminals(resources: terminalResources)
     self.operatorReply = operatorReply
     run = runner
     readsSavedReports = load
@@ -96,6 +103,11 @@ final class Store: ObservableObject {
     roots = load ? defaults.stringArray(forKey: "roots") ?? [] : []
     rules = load ? defaults.string(forKey: "rules") : nil
     reviewChanges = notebook.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+    terminalChanges = objectWillChange.debounce(for: .milliseconds(75), scheduler: RunLoop.main)
+      .sink { [weak self] _ in
+        guard let self else { return }
+        self.terminals.syncOpen(store: self)
+      }
     if load, let data = try? Data(contentsOf: folder.appendingPathComponent("last-cleanup.json")) {
       history = (try? JSONDecoder.wire.decode([CleanupRecord].self, from: data)) ?? []
     }

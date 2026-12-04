@@ -1,5 +1,8 @@
 //! Local stdio interface over the last completed inventory. No tool invokes cleanup.
+pub mod console;
+mod project;
 use crate::{disk, model::digest};
+pub use project::Desk;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -178,27 +181,35 @@ impl Snapshot<'_> {
         file.write_all(&payload)?;
         file.sync_all()?;
         fs::rename(tmp, path)?;
-        Ok(json!({"staged":notes.len(),"approval":"Open Агент → Предложения агента in QtClean"}))
+        Ok(json!({"staged":notes.len(),"approval":"Открыть предложения в QtClean"}))
     }
 }
 
-fn dispatch(request: &Value, folder: &Path, paths: bool) -> Result<Value, (i32, String)> {
+fn dispatch(
+    request: &Value,
+    folder: &Path,
+    paths: bool,
+    desk: Option<&Desk>,
+) -> Result<Value, (i32, String)> {
     match field(request, "method") {
         "initialize" => Ok(
             json!({"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"QtClean","version":env!("CARGO_PKG_VERSION")},"instructions":"Read project and session evidence. Propose notes with a reason. Only the owner can select and confirm removal in the app."}),
         ),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({"tools": tools()})),
+        "tools/list" => Ok(json!({"tools": if desk.is_some() { Desk::tools() } else { tools() }})),
         "tools/call" => {
             let p = &request["params"];
             let result = (|| -> io::Result<_> {
                 let raw = disk::small_file(&folder.join("last.json"), 48 * 1024 * 1024)?;
                 let report: Value = serde_json::from_slice(&raw)?;
-                Snapshot {
+                let snap = Snapshot {
                     report: &report,
                     paths,
+                };
+                match desk {
+                    Some(desk) => desk.query(&snap, field(p, "name"), &p["arguments"], folder),
+                    None => snap.query(field(p, "name"), &p["arguments"], folder),
                 }
-                .query(field(p, "name"), &p["arguments"], folder)
             })();
             let (text, err) = match result {
                 Ok(v) => (v.to_string(), false),
@@ -209,7 +220,7 @@ fn dispatch(request: &Value, folder: &Path, paths: bool) -> Result<Value, (i32, 
         _ => Err((-32601, "Unknown method".into())),
     }
 }
-pub fn serve(folder: PathBuf, paths: bool) -> io::Result<()> {
+pub fn serve(folder: PathBuf, paths: bool, desk: Option<Desk>) -> io::Result<()> {
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();
     let mut line = Vec::new();
@@ -229,7 +240,7 @@ pub fn serve(folder: PathBuf, paths: bool) -> io::Result<()> {
         }
         let response = match serde_json::from_slice::<Value>(&line) {
             Ok(req) if req.get("id").is_none() => continue,
-            Ok(req) => match dispatch(&req, &folder, paths) {
+            Ok(req) => match dispatch(&req, &folder, paths, desk.as_ref()) {
                 Ok(v) => json!({"jsonrpc":"2.0","id":req["id"],"result":v}),
                 Err((code, msg)) => {
                     json!({"jsonrpc":"2.0","id":req["id"],"error":{"code":code,"message":msg}})

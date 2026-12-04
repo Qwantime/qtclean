@@ -40,7 +40,7 @@ struct QtCleanApp: App {
                     if url.scheme == "qtclean", url.host == "inventory" { NSApp.activate(ignoringOtherApps: true) }
                 }
         }
-        .defaultSize(width: 1080, height: 650)
+        .defaultSize(width: 1160, height: 740)
         .commands {
             CommandMenu("Проверка") {
                 Button("Проверить Mac") { store.scan() }.keyboardShortcut("r").disabled(store.busy != nil)
