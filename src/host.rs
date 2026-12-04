@@ -8,6 +8,7 @@ use std::{
 };
 
 pub struct Reply {
+    tool: String,
     code: Option<i32>,
     bytes: Vec<u8>,
 }
@@ -16,10 +17,13 @@ impl Reply {
         self.code == Some(0)
     }
     pub fn output(self) -> io::Result<Vec<u8>> {
-        if self.success() {
-            Ok(self.bytes)
-        } else {
-            Err(io::Error::other("команда завершилась с ошибкой"))
+        match self.code {
+            Some(0) => Ok(self.bytes),
+            Some(code) => Err(io::Error::other(format!(
+                "{} завершился с кодом {code}",
+                self.tool
+            ))),
+            None => Err(io::Error::other(format!("{} был прерван", self.tool))),
         }
     }
 }
@@ -94,12 +98,13 @@ pub fn command(
             let _ = child.wait();
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
-                "превышено время ожидания",
+                format!("{tool} не ответил за {seconds} с"),
             ));
         }
         thread::sleep(Duration::from_millis(4));
     }
     Ok(Reply {
+        tool: tool.into(),
         code: status.and_then(|s| s.code()),
         bytes: reader
             .join()

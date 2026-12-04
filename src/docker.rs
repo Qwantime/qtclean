@@ -10,6 +10,13 @@ use std::{io, path::Path};
 fn bad() -> io::Error {
     io::Error::other("Docker не подтвердил выбранный объект или локальный движок")
 }
+/// Docker Desktop removes its socket on quit. A stale socket refuses the connection.
+fn stopped() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::NotConnected,
+        "Docker не запущен. Запустите Docker Desktop и повторите.",
+    )
+}
 fn context() -> io::Result<(String, String)> {
     let raw = command(
         "docker",
@@ -50,12 +57,15 @@ impl Engine {
         {
             return Err(bad());
         }
+        if !Path::new(socket).exists() {
+            return Err(stopped());
+        }
         let mut engine = Self {
             context: name,
             socket: socket.into(),
             identity: String::new(),
         };
-        let info = engine.request("GET", "/info")?;
+        let info = engine.request("GET", "/info").map_err(|_| stopped())?;
         let id = info["ID"]
             .as_str()
             .filter(|s| !s.is_empty())
@@ -139,6 +149,12 @@ impl Engine {
 }
 pub fn inventory(detailed: bool) -> io::Result<(Vec<Finding>, Option<String>)> {
     let (_, endpoint) = context()?;
+    if endpoint
+        .strip_prefix("unix://")
+        .is_some_and(|socket| !Path::new(socket).exists())
+    {
+        return Err(stopped());
+    }
     if !detailed || endpoint.starts_with("npipe:") {
         return Ok((
             summary::read(&endpoint)?,
@@ -151,6 +167,7 @@ pub fn inventory(detailed: bool) -> io::Result<(Vec<Finding>, Option<String>)> {
     });
     let (engine, data) = match full {
         Ok(result) => result,
+        Err(e) if e.kind() == io::ErrorKind::NotConnected => return Err(e),
         Err(e) => {
             return Ok((
                 summary::read(&endpoint)?,
@@ -174,46 +191,76 @@ pub fn inventory(detailed: bool) -> io::Result<(Vec<Finding>, Option<String>)> {
     ))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Reach {
+    /// A regenerable object only has to stay clear of containers that can hold it open.
+    /// Host process lists do not show file handles inside the Docker VM.
+    Active,
+    /// Unique data also belongs to stopped containers and to their Compose project.
+    Declared,
+}
+/// The whole project: every container and Compose registration counts, so the daemon must answer.
 pub(crate) fn check_project(root: &Path) -> io::Result<()> {
-    check_host(&[root], true)
+    check_host(&[root], Reach::Declared)
 }
+/// Regenerable objects: a stopped daemon or a stopped container cannot be using them.
 pub(crate) fn check_mounts(paths: &[&Path]) -> io::Result<()> {
-    check_host(paths, false)
+    check_host(paths, Reach::Active)
 }
-fn check_host(paths: &[&Path], compose: bool) -> io::Result<()> {
-    // A stopped Compose service still retains its host data. For paths unrelated to Docker
-    // installations the absence of a client is normal.
+fn check_host(paths: &[&Path], reach: Reach) -> io::Result<()> {
+    // For paths unrelated to Docker installations the absence of a client is normal.
     if !std::env::home_dir().is_some_and(|h| h.join(".docker").is_dir())
         && !Path::new("/var/run/docker.sock").exists()
     {
         return Ok(());
     }
-    let engine = Engine::connect()?;
-    let list = engine.request("GET", "/containers/json?all=1")?;
-    for c in list.as_array().ok_or_else(bad)? {
-        if compose && let Some(cwd) = c["Labels"]["com.docker.compose.project.working_dir"].as_str()
+    let engine = match Engine::connect() {
+        Err(e) if reach == Reach::Active && e.kind() == io::ErrorKind::NotConnected => {
+            return Ok(());
+        }
+        other => other?,
+    };
+    conflict(
+        &engine.request("GET", "/containers/json?all=1")?,
+        paths,
+        reach,
+    )
+}
+fn conflict(containers: &Value, paths: &[&Path], reach: Reach) -> io::Result<()> {
+    let overlaps = |other: &Path| {
+        paths
+            .iter()
+            .any(|p| other.starts_with(p) || p.starts_with(other))
+    };
+    for c in containers.as_array().ok_or_else(bad)? {
+        let state = c["State"].as_str().ok_or_else(bad)?;
+        if reach == Reach::Active && !matches!(state, "running" | "paused" | "restarting") {
+            continue;
+        }
+        if reach == Reach::Declared
+            && let Some(cwd) = c["Labels"]["com.docker.compose.project.working_dir"].as_str()
+            && overlaps(objects::host_path(cwd))
         {
-            let cwd = objects::host_path(cwd);
-            if paths
-                .iter()
-                .any(|p| cwd.starts_with(p) || p.starts_with(cwd))
-            {
-                return Err(io::Error::other(
-                    "Корень связан с зарегистрированным проектом Compose.",
-                ));
-            }
+            return Err(io::Error::other(
+                "Корень связан с зарегистрированным проектом Compose.",
+            ));
         }
         for mount in c["Mounts"].as_array().ok_or_else(bad)? {
-            if mount["Type"] == "bind" {
-                let source = objects::host_path(mount["Source"].as_str().ok_or_else(bad)?);
-                if paths
-                    .iter()
-                    .any(|p| source.starts_with(p) || p.starts_with(source))
-                {
-                    return Err(io::Error::other(
-                        "папку использует привязка контейнера Docker",
-                    ));
-                }
+            if mount["Type"] == "bind"
+                && overlaps(objects::host_path(
+                    mount["Source"].as_str().ok_or_else(bad)?,
+                ))
+            {
+                let name = c["Names"][0].as_str().unwrap_or_default();
+                let name = name.trim_start_matches('/');
+                return Err(io::Error::other(match reach {
+                    Reach::Active => format!(
+                        "Папку держит работающий контейнер {name}. Остановите его и повторите."
+                    ),
+                    Reach::Declared => {
+                        format!("Папка подключена к контейнеру {name}. Сначала удалите контейнер.")
+                    }
+                }));
             }
         }
     }
@@ -283,4 +330,54 @@ pub(crate) fn remove(
         _ => return Err(bad()),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn container(state: &str) -> Value {
+        json!([{
+            "Names": ["/atlas-web-1"],
+            "State": state,
+            "Labels": {"com.docker.compose.project.working_dir": "/Work/atlas"},
+            "Mounts": [
+                {"Type": "bind", "Source": "/Work/atlas"},
+                {"Type": "volume", "Source": "/var/lib/docker/volumes/atlas_pg/_data"}
+            ]
+        }])
+    }
+
+    #[test]
+    fn only_a_container_that_can_hold_files_blocks_a_regenerable_object() {
+        let cache = Path::new("/Work/atlas/.next/cache/webpack/0.pack");
+        for state in ["running", "paused", "restarting"] {
+            let refusal = conflict(&container(state), &[cache], Reach::Active).unwrap_err();
+            assert!(refusal.to_string().contains("atlas-web-1"));
+        }
+        for state in ["exited", "created", "dead"] {
+            conflict(&container(state), &[cache], Reach::Active).unwrap();
+        }
+        let elsewhere = Path::new("/Work/other/target");
+        conflict(&container("running"), &[elsewhere], Reach::Active).unwrap();
+    }
+
+    #[test]
+    fn unique_data_also_belongs_to_stopped_containers_and_compose() {
+        let root = Path::new("/Work/atlas");
+        assert!(conflict(&container("exited"), &[root], Reach::Declared).is_err());
+        let mut unbound = container("exited");
+        unbound[0]["Mounts"] = json!([]);
+        let refusal = conflict(&unbound, &[root], Reach::Declared).unwrap_err();
+        assert!(refusal.to_string().contains("Compose"));
+        conflict(&unbound, &[Path::new("/Work/other")], Reach::Declared).unwrap();
+    }
+
+    #[test]
+    fn an_incomplete_engine_answer_is_refused() {
+        let cache = Path::new("/Work/atlas/target");
+        assert!(conflict(&json!({}), &[cache], Reach::Active).is_err());
+        assert!(conflict(&json!([{"Names": ["/x"]}]), &[cache], Reach::Active).is_err());
+    }
 }

@@ -124,22 +124,34 @@ impl Index {
             return Ok(());
         }
         let sql = "SELECT id,cwd,rollout_path,updated_at,archived FROM threads ORDER BY updated_at DESC LIMIT 10001";
-        let raw = command(
-            "sqlite3",
-            &[
-                "-init",
-                "/dev/null",
-                "-readonly",
-                "-batch",
-                "-json",
-                db.to_str().unwrap_or(""),
-                sql,
-            ],
-            None,
-            5,
-            8 * 1024 * 1024,
-        )?
-        .output()?;
+        let read = |target: &str| {
+            command(
+                "sqlite3",
+                &[
+                    "-init",
+                    "/dev/null",
+                    "-readonly",
+                    "-batch",
+                    "-json",
+                    target,
+                    sql,
+                ],
+                None,
+                5,
+                8 * 1024 * 1024,
+            )?
+            .output()
+        };
+        let path = db.to_str().unwrap_or("");
+        // While Codex is closed its WAL database has no shared-memory file, and a read-only
+        // connection cannot create one. An immutable snapshot needs neither.
+        let snapshot = format!(
+            "file:{}?immutable=1",
+            path.replace('%', "%25")
+                .replace('?', "%3f")
+                .replace('#', "%23")
+        );
+        let raw = read(path).or_else(|_| read(&snapshot))?;
         if raw.is_empty() {
             return Ok(());
         }

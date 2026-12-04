@@ -137,7 +137,14 @@ pub fn run(
                     rows.extend(v);
                     warnings.extend(note);
                 }
-                Err(e) => warnings.push(format!("Сводка локального Docker недоступна ({e}).")),
+                // Without a Docker client there is nothing to report.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) if e.kind() == io::ErrorKind::NotConnected => warnings.push(
+                    "Docker не запущен: виден только размер его диска. Запустите Docker Desktop \
+                     и повторите проверку, чтобы разобрать образы, тома и кэш сборки."
+                        .into(),
+                ),
+                Err(e) => warnings.push(format!("Сводка локального Docker недоступна: {e}")),
             }
         }
         rows
@@ -147,7 +154,7 @@ pub fn run(
         && !workspace_only
         && let Err(e) = index.sessions(home, &roots, &mut rows)
     {
-        warnings.push(format!("Индекс сессий Codex: {e}"));
+        warnings.push(format!("Индекс сессий Codex не прочитан: {e}"));
     }
     Ok(Report::finish(
         catalog.revision(),
