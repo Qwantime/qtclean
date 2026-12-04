@@ -68,6 +68,12 @@ impl Desk {
                 &[],
             ),
             tool(
+                "tails",
+                "Leftovers outside the project folder: entries of standard per-user locations whose name contains a name the project gives itself. A name match alone does not prove ownership.",
+                json!({}),
+                &[],
+            ),
+            tool(
                 "prepare_cleanup",
                 "On the owner's request, open the native Sol review of the owner's current choices. The owner decides which operations to run in QtClean.",
                 json!({}),
@@ -179,6 +185,17 @@ impl Desk {
                     ));
                 }
                 directory_page(&target, offset)?
+            }
+            "tails" => {
+                let home = std::env::home_dir()
+                    .ok_or_else(|| invalid("Домашняя папка недоступна"))?
+                    .canonicalize()?;
+                serde_json::to_value(crate::owner::tails(
+                    &folder.join("last.json"),
+                    &self.scan,
+                    &self.project,
+                    &home,
+                )?)?
             }
             "docker" => serde_json::to_value(crate::scope::docker_candidates(
                 &folder.join("last.json"),
