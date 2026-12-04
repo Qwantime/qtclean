@@ -137,7 +137,7 @@ extension NativeContracts {
       try await testLiveOperator()
     }
     print(
-      "Verified offline selection, optional Sol dispatch, held and unapproved extras, orphan Docker and date order."
+      "Verified offline selection, optional agent dispatch, held and unapproved extras, orphan Docker and date order."
     )
   }
 }
@@ -204,7 +204,7 @@ extension NativeContracts {
       draft.lines.contains(where: { $0.id == pick.id && $0.decision == "execute" }),
       fm.fileExists(atPath: old.path)
     else {
-      throw AppError(store.issue ?? "Sol сохранил тестовый объект во время разбора.")
+      throw AppError(store.issue ?? "Агент сохранил тестовый объект во время разбора.")
     }
     store.acceptAgent(draft, chosen: [pick.id], execute: true)
     while store.busy != nil { try await Task.sleep(for: .milliseconds(50)) }
@@ -217,7 +217,7 @@ extension NativeContracts {
       store.history.first?.executor == SolClient.model
     else { throw AppError("Не удалось проверить восстановление тестовой ротации.") }
     print(
-      "Live GPT-6.2-Sol dispatched one real Rust operation. The disposable webpack rotation was restored from Finder Trash; its current index was preserved."
+      "The live agent dispatched one real Rust operation. The disposable webpack rotation was restored from Finder Trash; its current index was preserved."
     )
   }
 }

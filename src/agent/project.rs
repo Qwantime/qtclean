@@ -75,7 +75,7 @@ impl Desk {
             ),
             tool(
                 "prepare_cleanup",
-                "On the owner's request, open the native Sol review of the owner's current choices. The owner decides which operations to run in QtClean.",
+                "On the owner's request, open the native agent review of the owner's current choices. The owner decides which operations to run in QtClean.",
                 json!({}),
                 &[],
             ),

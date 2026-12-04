@@ -107,7 +107,7 @@ func testProjectTerminalAndChoices(folder: URL, live: Bool) async throws {
     try await waitFor(marker, seconds: 100)
     try await waitFor("cache.old", seconds: 25)
     print(
-      "Live embedded Sol returned the synthetic filename and selected leaf through project MCP.")
+      "The live embedded agent returned the synthetic filename and selected leaf through project MCP.")
   }
   try await NativeContracts.render(
     Inventory(store: store, destination: .project(p.id)),

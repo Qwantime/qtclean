@@ -164,7 +164,7 @@ final class ProjectTerminals: ObservableObject {
       let url = slot.dir.appendingPathComponent("desk.json")
       let data = try store.terminalContext(project)
       if (try? Data(contentsOf: url)) != data { try data.write(to: url, options: .atomic) }
-    } catch { problem = "Не удалось обновить выбор для Sol. " + error.localizedDescription }
+    } catch { problem = "Не удалось обновить выбор для \(AgentClient.name). " + error.localizedDescription }
   }
 
   func requestedReview(_ workspace: Workspace, project: Project, store: Store) {

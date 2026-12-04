@@ -13,7 +13,7 @@ struct AgentOperationSheet: View {
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Label("Проверка с Sol", systemImage: "text.bubble").font(.title2.weight(.semibold))
+      Label("Проверка с \(AgentClient.name)", systemImage: "text.bubble").font(.title2.weight(.semibold))
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
           Text(draft.summary).textSelection(.enabled)
@@ -54,7 +54,7 @@ struct AgentOperationSheet: View {
         if !draft.lines.isEmpty {
           Button("В мой выбор") { store.acceptAgent(draft, chosen: chosen, execute: false) }
             .disabled(chosen.isEmpty)
-          Button("Поручить Sol · \(chosen.count)") {
+          Button("Поручить \(AgentClient.name) · \(chosen.count)") {
             store.acceptAgent(draft, chosen: chosen, execute: true)
           }.disabled(chosen.isEmpty).buttonStyle(.borderedProminent)
         }

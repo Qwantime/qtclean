@@ -153,6 +153,6 @@ func testFindingReview(at output: URL) async throws {
   }
   precondition(transfers == ["site-copy.tgz"] && store.history.count == 1)
   print(
-    "Inspector asked Sol, kept an item-scoped follow-up, persisted owner marks and confirmed one synthetic copy."
+    "Inspector asked the agent, kept an item-scoped follow-up, persisted owner marks and confirmed one synthetic copy."
   )
 }

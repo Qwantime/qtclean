@@ -294,8 +294,9 @@ pub fn remove_docker(
     ticket: &Ticket,
     permit: &DockerPermit,
 ) -> io::Result<()> {
-    let no =
-        || io::Error::other("Решение Sol или связи Docker изменились. Повторите проверку проекта.");
+    let no = || {
+        io::Error::other("Решение агента или связи Docker изменились. Повторите проверку проекта.")
+    };
     if !permit.valid(now(), scan, project, &permit.id, &permit.fingerprint) {
         return Err(no());
     }
@@ -334,14 +335,14 @@ fn check_with_sol(fingerprint: &str, project: &Project, live: &Finding) -> io::R
     let binary = std::env::current_exe()?.with_file_name("QtClean");
     if !binary.is_file() {
         return Err(io::Error::other(
-            "Проверка Sol доступна в установленном QtClean для macOS.",
+            "Проверка агентом доступна в установленном QtClean для macOS.",
         ));
     }
     let data = serde_json::json!({"fingerprint":fingerprint, "project":project.path, "name":live.title(),"facts":live.evidence()});
     let reply = crate::host::command(
         binary
             .to_str()
-            .ok_or_else(|| io::Error::other("Недоступен клиент Sol"))?,
+            .ok_or_else(|| io::Error::other("Недоступен клиент агента"))?,
         &["--verify-docker-operation", &data.to_string()],
         None,
         135,
@@ -356,7 +357,7 @@ fn check_with_sol(fingerprint: &str, project: &Project, live: &Finding) -> io::R
     let decision: Decision = serde_json::from_slice(&reply)?;
     if decision.id != fingerprint || decision.action != "execute" {
         return Err(io::Error::other(
-            "Sol сохранил объект Docker после заключительной проверки.",
+            "Агент сохранил объект Docker после заключительной проверки.",
         ));
     }
     Ok(())

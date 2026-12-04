@@ -462,7 +462,7 @@ struct Inventory: View {
             }
           }
           Divider()
-          Button("Проверить Docker с Sol…") {
+          Button("Проверить Docker с \(AgentClient.name)…") {
             store.prepareAgent(project: project, dockerOnly: true)
           }
           .disabled(
@@ -749,7 +749,7 @@ struct Inventory: View {
             Button {
               store.prepareAgent()
             } label: {
-              Label("Очистить с Sol…", systemImage: "text.bubble")
+              Label("Очистить с \(AgentClient.name)…", systemImage: "text.bubble")
             }
             .disabled(store.busy != nil)
             Button {

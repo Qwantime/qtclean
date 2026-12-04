@@ -43,7 +43,7 @@ struct MarkedDesk: View {
           "Пока нет записей", systemImage: "tag",
           description: Text(
             filter == nil && query.isEmpty
-              ? "Задайте Sol вопрос в карточке находки или поставьте свою пометку."
+              ? "Задайте \(AgentClient.name) вопрос в карточке находки или поставьте свою пометку."
               : "Попробуйте другую пометку или строку поиска.")
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -63,7 +63,7 @@ struct MarkedDesk: View {
                       Text(
                         [
                           store.index.owners[item.id]?.first?.name ?? item.group.label,
-                          entry.mark?.label ?? "Диалог с Sol",
+                          entry.mark?.label ?? "Диалог с \(AgentClient.name)",
                         ].joined(separator: " · ")
                       )
                       .font(.caption).foregroundStyle(.secondary)

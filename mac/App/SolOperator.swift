@@ -69,7 +69,7 @@ enum SolOperator {
     .Decision]
   {
     guard !reply.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-      throw AppError("Sol вернул пустой ответ.")
+      throw AppError("\(AgentClient.name) вернул пустой ответ.")
     }
     var result: [String: AgentReply.Decision] = [:]
     for d in reply.decisions {
@@ -77,7 +77,7 @@ enum SolOperator {
         ["execute", "hold", "suggest"].contains(d.action), !d.reason.isEmpty
       else {
         throw AppError(
-          "Ответ Sol содержит постороннее или повторное действие. Запустите проверку заново.")
+          "Ответ \(AgentClient.name) содержит постороннее или повторное действие. Запустите проверку заново.")
       }
       result[d.id] = d
     }
@@ -168,7 +168,7 @@ extension Store {
       : selected.filter { pick in
         project == nil || projectFor(pick)?.id == project?.id
       }
-    operation(dockerOnly ? "Sol проверяет Docker" : "Sol разбирает выбор и связанные объекты") {
+    operation(dockerOnly ? "\(AgentClient.name) проверяет Docker" : "\(AgentClient.name) разбирает выбор и связанные объекты") {
       try await self.reviewOperations(
         original: original, project: project, dockerOnly: dockerOnly, outside: outside,
         scan: scan)
@@ -307,7 +307,7 @@ extension Store {
         lines.append(
           .init(
             pick: option.pick, decision: permit ? (wasSelected ? "execute" : "suggest") : "hold",
-            reason: decision?.reason ?? "Sol не подтвердил объект.", wasSelected: wasSelected))
+            reason: decision?.reason ?? "\(AgentClient.name) не подтвердил объект.", wasSelected: wasSelected))
       }
     }
     self.dockerPermits.merge(grants) { _, latest in latest }
@@ -332,7 +332,7 @@ extension Store {
     guard busy == nil, draft.id == agentDraft?.id, report?.scanId == draft.scan,
       Date().timeIntervalSince(draft.created) <= 1800
     else {
-      issue = "Проверка Sol устарела. Откройте её ещё раз."
+      issue = "Проверка \(AgentClient.name) устарела. Откройте её ещё раз."
       return
     }
     let allowed = draft.lines.filter {

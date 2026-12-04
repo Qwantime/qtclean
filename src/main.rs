@@ -10,7 +10,7 @@ struct Cli {
 }
 #[derive(Subcommand)]
 enum Commands {
-    /// Find Docker tickets with fresh, exclusive project ownership for Sol review.
+    /// Find Docker tickets with fresh, exclusive project ownership for the agent's review.
     ProjectDocker(ProjectScope),
     /// Check whether the complete primary checkout can move to Finder Trash.
     ProjectRoot(ProjectScope),

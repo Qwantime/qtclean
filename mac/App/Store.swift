@@ -363,7 +363,7 @@ final class Store: ObservableObject {
   func confirmSelection() {
     guard selected.allSatisfy(canSelect) else {
       issue =
-        "Состояние выбора изменилось. Перепроверьте Docker с Sol или исключите защищённый объект."
+        "Состояние выбора изменилось. Перепроверьте Docker с \(AgentClient.name) или исключите защищённый объект."
       return
     }
     runBatch(selected, assisted: false)
@@ -398,7 +398,7 @@ final class Store: ObservableObject {
       let encoded = String(decoding: try JSONEncoder.wire.encode(ticket), as: UTF8.self)
       if item.method == .docker {
         guard let p = projectFor(item), let permit = validPermit(item) else {
-          throw AppError("Перепроверьте объект Docker с Sol.")
+          throw AppError("Перепроверьте объект Docker с \(AgentClient.name).")
         }
         let grant = String(decoding: try JSONEncoder.wire.encode(permit), as: UTF8.self)
         args =
@@ -425,7 +425,7 @@ final class Store: ObservableObject {
     reviewing = false
     stopping = false
     message = nil
-    operation(assisted ? "Sol выполняет выбор" : "Очистка", mayCancel: false) {
+    operation(assisted ? "\(AgentClient.name) выполняет выбор" : "Очистка", mayCancel: false) {
       var transfers: [Outcome.Transfer] = []
       var records: [CleanupRecord] = []
       defer {
@@ -437,7 +437,7 @@ final class Store: ObservableObject {
         let chunk = Array(batch.dropFirst(start).prefix(16))
         self.progress = (
           records.count, batch.count,
-          assisted ? "Sol сверяет подтверждённые операции" : chunk[0].name
+          assisted ? "\(AgentClient.name) сверяет подтверждённые операции" : chunk[0].name
         )
         let calls = assisted ? try await self.dispatchAgent(chunk, completed: records) : chunk
         for item in calls {

@@ -21,7 +21,7 @@ struct TerminalPanel: View {
       HStack(spacing: 9) {
         Image(systemName: "terminal").foregroundStyle(Color(red: 0.55, green: 0.83, blue: 0.92))
         Text("Терминал проекта").font(.headline)
-        Text("Sol · Medium").font(.caption.monospaced()).foregroundStyle(.white.opacity(0.69))
+        Text("\(AgentClient.name) · \(AgentClient.model) · \(AgentClient.effort)").font(.caption.monospaced()).foregroundStyle(.white.opacity(0.69))
         Spacer()
         if !folded {
           if !compact {

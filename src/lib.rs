@@ -16,7 +16,7 @@ pub fn apply_object(ticket: &model::Ticket) -> std::io::Result<()> {
     match ticket.object {
         model::Object::Worktree { .. } => worktrees::remove(ticket),
         _ => Err(std::io::Error::other(
-            "Docker требует подтверждённую проверку объекта Sol для выбранного проекта.",
+            "Docker требует подтверждённую проверку объекта агентом для выбранного проекта.",
         )),
     }
 }

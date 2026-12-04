@@ -45,7 +45,7 @@ struct ProjectProposalView: View {
             Label("Предложение очистки", systemImage: "checklist").font(.headline).foregroundStyle(
               Surface.teal)
             Spacer()
-            Button("Найти ещё с Sol…") { store.prepareAgent(project: project) }.disabled(
+            Button("Найти ещё с \(AgentClient.name)…") { store.prepareAgent(project: project) }.disabled(
               store.busy != nil)
           }
           if let offer {
@@ -146,7 +146,7 @@ struct ProjectProposalView: View {
             HStack {
               Label("Docker проекта", systemImage: "square.3.layers.3d").font(.headline)
               Spacer()
-              Button("Проверить с Sol") { store.prepareAgent(project: project, dockerOnly: true) }
+              Button("Проверить с \(AgentClient.name)") { store.prepareAgent(project: project, dockerOnly: true) }
                 .disabled(store.busy != nil)
             }
             let volumes = docker.filter { $0.rule == "docker-volume" }
@@ -235,7 +235,7 @@ struct ProjectDockerList: View {
       VStack(alignment: .leading, spacing: 12) {
         Text("Ресурсы по проектам").font(.title2.weight(.semibold))
         Text(
-          "Откройте проект, чтобы проверить его ресурсы с Sol. Объём справа учитывает только собственные тома проекта."
+          "Откройте проект, чтобы проверить его ресурсы с \(AgentClient.name). Объём справа учитывает только собственные тома проекта."
         ).foregroundStyle(.secondary)
         ForEach(groups, id: \.0.id) { group in
           Button {

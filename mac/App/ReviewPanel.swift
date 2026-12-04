@@ -69,7 +69,7 @@ struct ReviewPanel: View {
     VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 7) {
         Image(systemName: "bubble.left.and.text.bubble.right.fill").foregroundStyle(Surface.teal)
-        Text("GPT‑6.2‑Sol").font(.headline)
+        Text("\(AgentClient.name) · \(AgentClient.model)").font(.headline)
         Spacer()
         Text("Codex").font(.caption).foregroundStyle(.secondary)
       }
@@ -93,26 +93,26 @@ struct ReviewPanel: View {
       .textFieldStyle(.plain).lineLimit(1...3).padding(9)
       .background(.background, in: RoundedRectangle(cornerRadius: 7))
       .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Surface.line) }
-      .onSubmit(ask).accessibilityLabel("Вопрос Sol об этой находке")
+      .onSubmit(ask).accessibilityLabel("Вопрос \(AgentClient.name) об этой находке")
       if waiting {
         HStack(spacing: 7) {
           ProgressView().controlSize(.small)
-          Text("Sol изучает сведения…").font(.callout)
+          Text("\(AgentClient.name) изучает сведения…").font(.callout)
           Spacer()
           Button("Отменить") { store.notebook.cancel(target) }.buttonStyle(.link)
         }
       } else {
         InventoryControl(
-          kind: .ask, title: entry?.turns.isEmpty == false ? "Задать вопрос" : "Спросить Sol",
+          kind: .ask, title: entry?.turns.isEmpty == false ? "Задать вопрос" : "Спросить \(AgentClient.name)",
           identifier: "ask-sol", enabled: !inspecting, action: ask
         ).frame(maxWidth: .infinity)
-          .help("Отправить вопрос и сведения о выбранном объекте через вашу подписку Codex")
+          .help("Отправить вопрос и сведения о выбранном объекте через вашу подписку \(AgentClient.name)")
       }
       if let error = store.notebook.errors[target.key] {
         Label(error, systemImage: "exclamationmark.circle").font(.caption)
           .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
       } else if entry?.turns.isEmpty != false && !waiting {
-        Text("Через вашу подписку Codex. В запрос входят имена, размеры и связи проекта.")
+        Text("Через вашу подписку \(AgentClient.name). В запрос входят имена, размеры и связи проекта.")
           .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       }
     }.padding(12).background(Surface.teal.opacity(0.065), in: RoundedRectangle(cornerRadius: 10))
