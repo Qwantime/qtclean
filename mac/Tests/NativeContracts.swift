@@ -88,7 +88,9 @@ enum NativeContracts {
         print("Validated notes for this scan: \(notes.notes.count)")
       }
     }
-    let suiteName = "dev.qtclean.contract." + UUID().uuidString
+    // The preferences daemon can keep an emptied domain as a file. One fixed name bounds that
+    // to a single leftover instead of one per run.
+    let suiteName = "dev.qtclean.contract"
     let suite = UserDefaults(suiteName: suiteName)!
     defer { suite.removePersistentDomain(forName: suiteName) }
     try report.summary.save(to: suite)
