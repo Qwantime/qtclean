@@ -2,6 +2,7 @@ pub(crate) mod libraries;
 pub mod owner;
 pub mod retire;
 pub mod scope;
+pub mod tails;
 use crate::{
     disk,
     host::command,

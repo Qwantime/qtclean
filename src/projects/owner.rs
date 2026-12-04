@@ -140,7 +140,7 @@ impl Watch<'_> {
         if relative.iter().any(|part| part == ".git") {
             return reason("Служебные данные Git остаются на месте.");
         }
-        if !self.snapshot.covers(path) {
+        if !self.snapshot.covers(path) && !super::tails::in_zone(relative) {
             return reason("Объект вне проверенной области. Запустите проверку для этой папки.");
         }
         if let Some(root) = self.snapshot.project_within(path) {
@@ -164,6 +164,12 @@ impl Watch<'_> {
     }
     fn cautions(&self, path: &Path, repository: Option<&Path>) -> Vec<String> {
         let mut notes = Vec::new();
+        if !self.snapshot.covers(path) {
+            notes.push(
+                "Объект вне папки проекта. Убедитесь, что им не пользуется другое приложение."
+                    .into(),
+            );
+        }
         notes.extend(self.containers.caution(path));
         if let Some(repo) = repository {
             notes.push(format!(
@@ -314,6 +320,35 @@ fn observe<'a>(snapshot: &'a Snapshot, home: &'a Path) -> io::Result<Watch<'a>> 
         activity: Activity::observe()?,
         containers: Containers::observe()?,
     })
+}
+
+#[derive(Serialize)]
+pub struct Tails {
+    identifiers: Vec<String>,
+    hits: Vec<Tail>,
+}
+#[derive(Serialize)]
+struct Tail {
+    #[serde(flatten)]
+    hit: super::tails::Hit,
+    #[serde(flatten)]
+    decision: Decision,
+}
+/// Leftovers named after the project in standard per-user locations, each with its decision.
+pub fn tails(report: &Path, scan: &str, project: &str, home: &Path) -> io::Result<Tails> {
+    let snapshot = Snapshot::load(report, scan)?;
+    let identifiers = super::tails::identifiers(&snapshot.project(project)?.path);
+    let watch = observe(&snapshot, home)?;
+    let hits = super::tails::search(home, &identifiers)
+        .into_iter()
+        .map(|hit| {
+            Ok(Tail {
+                decision: watch.single(&hit.path, false)?,
+                hit,
+            })
+        })
+        .collect::<io::Result<_>>()?;
+    Ok(Tails { identifiers, hits })
 }
 
 /// Children of an inventoried folder with sizes and the owner's option for each.
@@ -550,6 +585,12 @@ mod tests {
         let outside = fixture.home.join("Documents/notes");
         fs::create_dir_all(&outside).unwrap();
         assert!(refused(&outside));
+        let support = fixture.home.join("Library/Application Support/Atlas");
+        fs::create_dir_all(support.join("db")).unwrap();
+        let tail = watch.single(&support, false).unwrap();
+        assert!(tail.token.is_some() && tail.cautions[0].contains("вне папки проекта"));
+        assert!(refused(&support.join("db")));
+        assert!(refused(&fixture.home.join("Library/Application Support")));
         let link = fixture.project.join(".runtime/link");
         std::os::unix::fs::symlink(&outside, &link).unwrap();
         assert!(refused(&link));

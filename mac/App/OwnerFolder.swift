@@ -98,11 +98,16 @@ struct OwnerFolder: View {
 
   var body: some View {
     let path = item.path ?? ""
-    let open = unfolded.contains(path)
+    // A finding can be a single file, such as a session log. Only a folder unfolds.
+    var directory: ObjCBool = false
+    let folder = FileManager.default.fileExists(atPath: path, isDirectory: &directory)
+      && directory.boolValue
+    let open = folder && unfolded.contains(path)
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
         OwnerControl(store: store, parent: item, path: path, name: item.title, bytes: item.bytes)
         Button {
+          guard folder else { return inspect() }
           withAnimation(reduce ? nil : .smooth(duration: 0.24)) {
             unfolded.formSymmetricDifference([path])
           }
@@ -129,12 +134,13 @@ struct OwnerFolder: View {
               .font(.callout.monospacedDigit().weight(.medium)).lineLimit(1)
             Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
               .foregroundStyle(.tertiary).rotationEffect(.degrees(open ? 90 : 0))
+              .opacity(folder ? 1 : 0)
           }
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(store.finished.contains(path))
         .accessibilityLabel(item.title + ", " + item.size)
-        .accessibilityHint(open ? "Свернуть состав" : "Показать состав")
+        .accessibilityHint(folder ? (open ? "Свернуть состав" : "Показать состав") : "Сведения")
         Button(action: inspect) {
           Image(systemName: "info.circle").foregroundStyle(.secondary)
         }

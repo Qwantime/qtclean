@@ -129,7 +129,7 @@ struct Inventory: View {
     GeometryReader { geo in
       let wide = geo.size.width >= 1000
       HStack(spacing: 0) {
-        sidebar.frame(width: geo.size.width >= 1240 ? 205 : 165)
+        sidebar.frame(width: geo.size.width >= 1240 ? 236 : 190)
         Divider()
         VStack(spacing: 0) {
           topbar
@@ -311,7 +311,9 @@ struct Inventory: View {
               projectQuery.isEmpty || $0.shortPath.localizedCaseInsensitiveContains(projectQuery)
             }
           ) { p in
-            navRow(p.name, icon: "folder", to: .project(p.id), tip: p.shortPath)
+            navRow(
+              p.name, icon: "folder", to: .project(p.id), tip: p.shortPath,
+              weight: store.index.weights[p.id])
           }
           if projects.isEmpty {
             Text("После полной проверки").font(.caption).foregroundStyle(.secondary).padding(9)
@@ -327,9 +329,9 @@ struct Inventory: View {
       }.padding(.horizontal, 8).padding(.bottom, 10)
     }.background(.regularMaterial)
   }
-  private func navRow(_ title: String, icon: String, to dest: Destination, tip: String? = nil)
-    -> some View
-  {
+  private func navRow(
+    _ title: String, icon: String, to dest: Destination, tip: String? = nil, weight: Int64? = nil
+  ) -> some View {
     let active = dest == destination
     return Button {
       navigate(dest)
@@ -338,7 +340,12 @@ struct Inventory: View {
         Image(systemName: icon).foregroundStyle(active ? Surface.teal : Color.secondary).frame(
           width: 17)
         Text(title).lineLimit(1).font(.callout.weight(active ? .semibold : .regular))
-        Spacer(minLength: 0)
+        Spacer(minLength: 4)
+        if let weight, weight > 0 {
+          Text(ByteCountFormatter.string(fromByteCount: weight, countStyle: .file))
+            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+            .layoutPriority(1)
+        }
       }.padding(.horizontal, 8).frame(height: 32).contentShape(Rectangle()).background {
         if active {
           RoundedRectangle(cornerRadius: 7).fill(Surface.teal.opacity(0.17)).matchedGeometryEffect(

@@ -63,6 +63,8 @@ enum Commands {
         #[arg(long)]
         confirm: String,
     },
+    /// Find leftovers named after a project in standard per-user locations.
+    Tails(ProjectScope),
     /// Inspect backup file metadata and prove identical sibling archives locally.
     InspectBackups {
         #[arg(long)]
@@ -254,6 +256,9 @@ fn run() -> io::Result<()> {
             &home,
             unlock,
             &confirm,
+        )?),
+        Commands::Tails(s) => print(&qtclean::owner::tails(
+            &s.report, &s.scan, &s.project, &home,
         )?),
         Commands::Dates { report, scan } => print(&qtclean::timeline::saved(&report, &scan)?),
         Commands::InspectBackups { path } => {

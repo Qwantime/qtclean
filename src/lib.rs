@@ -7,7 +7,7 @@ mod docker;
 mod host;
 pub mod model;
 mod projects;
-pub use projects::{owner, retire, scope};
+pub use projects::{owner, retire, scope, tails};
 pub mod scan;
 pub mod timeline;
 mod worktrees;

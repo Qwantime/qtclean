@@ -234,20 +234,28 @@ struct InventoryIndex {
   private(set) var owners: [String: [Project]] = [:]
   private var memberships: [String: Set<String>] = [:]
   private(set) var projects: [Project] = []
+  /// Measured leftovers linked to each project. A folder inside another linked folder counts once.
+  private(set) var weights: [String: Int64] = [:]
   init(_ report: Report?) {
     guard let report else { return }
     items = Dictionary(uniqueKeysWithValues: report.findings.map { ($0.id, $0) })
     let unsorted = report.projects ?? []
-    var scores: [String: Int] = [:]
     for project in unsorted {
       let ids = Set(project.links.map(\.findingId))
       memberships[project.id] = ids
       for id in ids { owners[id, default: []].append(project) }
-      scores[project.id] = ids.compactMap { items[$0] }.filter(\.canChoose).count
+      let rows = ids.compactMap { items[$0] }
+      let folders = rows.compactMap(\.path)
+      weights[project.id] = rows.reduce(0) { sum, row in
+        let nested = row.path.map { path in
+          folders.contains { path != $0 && path.hasPrefix($0 + "/") }
+        }
+        return nested == true ? sum : sum + (row.bytes ?? 0)
+      }
     }
     projects = unsorted.sorted {
-      let a = scores[$0.id, default: 0]
-      let b = scores[$1.id, default: 0]
+      let a = weights[$0.id, default: 0]
+      let b = weights[$1.id, default: 0]
       return a == b ? $0.path.localizedStandardCompare($1.path) == .orderedAscending : a > b
     }
   }
