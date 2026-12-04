@@ -1,4 +1,5 @@
 //! A built-in terminal can inspect just its bound project and the current owner selection.
+mod hands;
 use super::{Snapshot, array, field, invalid, tool};
 use crate::disk;
 use serde_json::{Value, json};
@@ -78,6 +79,18 @@ impl Desk {
                 "On the owner's request, open the native agent review of the owner's current choices. The owner decides which operations to run in QtClean.",
                 json!({}),
                 &[],
+            ),
+            tool(
+                "trash",
+                "Move one file or folder to the Finder Trash through QtClean's checks, with a receipt and a journal entry. Prefer this to rm: it is recoverable. The owner confirms each move in the app. Protected data needs unlock=true, set only when the owner decided to remove that object.",
+                json!({"path":{"type":"string","description":"Absolute path"},"reason":{"type":"string","maxLength":300},"unlock":{"type":"boolean"}}),
+                &["path", "reason"],
+            ),
+            tool(
+                "approve",
+                "Internal: Claude Code routes permission requests here. Do not call it yourself.",
+                json!({"tool_name":{"type":"string"},"input":{"type":"object"},"tool_use_id":{"type":"string"}}),
+                &["tool_name", "input"],
             ),
             tool(
                 "propose_review",
@@ -208,6 +221,7 @@ impl Desk {
                 &self.scan,
                 &self.project,
             )?)?,
+            "trash" => self.trash(args, folder)?,
             "propose_review" => {
                 row(id)?;
                 snap.propose(&json!({"scan_id":self.scan,"notes":[{"id":id,"project_id":self.project,"text":args["text"]}]}),folder)?

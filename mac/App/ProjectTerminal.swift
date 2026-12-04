@@ -29,8 +29,61 @@ struct TerminalResources {
   }
 }
 
+/// One request from the agent that changes something on this Mac.
+struct AgentAsk: Decodable, Equatable {
+  let id, kind, tool, detail: String
+  var note: String? = nil
+  var cautions: [String]? = nil
+  var unlock: Bool? = nil
+}
+
 @MainActor
 final class ProjectTerminals: ObservableObject {
+  @Published private(set) var ask: AgentAsk?
+  /// Conversations in which the owner allowed every further request.
+  private var trusted: Set<String> = []
+  private var journalLines: [String: Int] = [:]
+
+  /// Shows a new request, or answers at once under a standing permission.
+  func pollAsk(_ workspace: Workspace) {
+    let url = workspace.dir.appendingPathComponent("desk.ask")
+    guard let data = try? Data(contentsOf: url),
+      let request = try? JSONDecoder().decode(AgentAsk.self, from: data)
+    else {
+      if ask != nil { ask = nil }
+      return
+    }
+    if AgentClient.access == "full" || trusted.contains(workspace.socket) {
+      write(workspace, id: request.id, allow: true)
+    } else if ask != request {
+      ask = request
+      NSApp.requestUserAttention(.informationalRequest)
+    }
+  }
+  func answer(_ workspace: Workspace, allow: Bool, forConversation: Bool = false) {
+    guard let request = ask else { return }
+    if forConversation { trusted.insert(workspace.socket) }
+    write(workspace, id: request.id, allow: allow)
+    ask = nil
+  }
+  private func write(_ workspace: Workspace, id: String, allow: Bool) {
+    let reply: [String: Any] = ["id": id, "allow": allow]
+    try? JSONSerialization.data(withJSONObject: reply).write(
+      to: workspace.dir.appendingPathComponent("desk.answer"), options: .atomic)
+  }
+  /// Moves the agent made through the engine: hide the rows and keep the Finder receipts.
+  func collectMoves(_ workspace: Workspace, store: Store) {
+    let url = workspace.dir.appendingPathComponent("desk.moved")
+    guard let text = try? String(contentsOf: url, encoding: .utf8) else { return }
+    let lines = text.split(separator: "\n")
+    for line in lines.dropFirst(journalLines[workspace.socket, default: 0]) {
+      if let move = try? JSONDecoder().decode(Outcome.Transfer.self, from: Data(line.utf8)) {
+        store.recordAgentMove(move)
+      }
+    }
+    journalLines[workspace.socket] = lines.count
+  }
+
   struct Workspace {
     let scan, project: String
     let dir: URL
@@ -254,6 +307,7 @@ extension Store {
       ids.contains($0.target.finding) && $0.mark?.holds == true
     }
     let payload: [String: Any] = [
+      "access": AgentClient.access,
       "brief": brief, "project": project.id, "scan": report.scanId,
       "days": days, "selectedCount": own.count, "selected": own.prefix(80).map(row),
       "selectionKey": Self.selectionKey(own),

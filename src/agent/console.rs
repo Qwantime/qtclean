@@ -33,6 +33,8 @@ struct Launch {
     /// Arguments that make the engine serve this project's tools over stdio.
     mcp: Vec<String>,
     instructions: String,
+    /// The project root the agent may read and work in.
+    project: String,
 }
 
 impl Launch {
@@ -54,6 +56,7 @@ impl Launch {
                 .parent()
                 .ok_or_else(|| invalid("Нет папки терминала"))?
                 .into(),
+            project: field(&info["brief"], "root").to_owned(),
             engine: text(&std::env::current_exe()?, "Недоступный путь ядра")?,
             mcp: mcp.map(String::from).into(),
             instructions: format!(

@@ -71,7 +71,17 @@ enum AgentClient {
     setting("agentProvider").flatMap(AgentProvider.init(rawValue:)) ?? .claude
   }
   static var model: String { setting("agentModel") ?? provider.defaultModel }
-  static var effort: String { setting("agentEffort") ?? "medium" }
+  static var effort: String { setting("agentEffort") ?? "high" }
+  /// `read` keeps the agent to inspection, `ask` puts every change to the owner, `full` is the
+  /// owner's standing permission.
+  static var access: String { setting("agentAccess") ?? "ask" }
+  static var accessLabel: String {
+    switch access {
+    case "read": "только чтение"
+    case "full": "без подтверждений"
+    default: "с подтверждением"
+    }
+  }
   static var name: String { provider.name }
 
   private struct Expired: Error {}

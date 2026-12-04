@@ -5,7 +5,7 @@ QtClean is a native macOS app that cleans up after software development, one pro
 Three things set it apart from a disk cleaner:
 
 - **It starts from the project.** Every finding is tied to the project that owns it: its folder, linked Git checkouts, Compose services, bind mounts, local libraries and the Codex and Claude Code sessions that ran there. Shared resources name all their owners.
-- **The engine proves, the owner decides, an agent helps.** A Rust engine finds and measures everything without a model. It proves what is safe to regenerate. For the rest it lists the contents and lets you choose. An agent can explain a folder, find related leftovers outside the project and walk through the cleanup with you. The agent never deletes anything itself.
+- **The engine proves, the owner decides, an agent helps.** A Rust engine finds and measures everything without a model. It proves what is safe to regenerate. For the rest it lists the contents and lets you choose. An agent does the work on request: it explains a folder, finds related leftovers outside the project, removes what you decide to remove and can shrink a database into a verified smaller copy. Every change it makes is shown to you first, unless you gave it standing permission.
 - **Everything is recoverable and recorded.** Files go to the Finder Trash with a receipt. Git worktrees are removed by Git and their branches survive. Docker objects need fresh proof from the engine. Protected data stays locked until you unlock that one object.
 
 The interface is in Russian.
@@ -50,9 +50,13 @@ Every confirmation carries a token bound to the scan, the path, the file's ident
 
 ## The agent
 
-The agent runs through a coding-agent CLI you already use. Claude Code is the default; Codex is supported. Nothing needs configuring: QtClean starts the CLI with your existing login, a system prompt from `mac/Agent/project.md`, and one MCP server scoped to the open project. The agent's built-in tools, your plugins and your other MCP servers are switched off for that session.
+The agent runs through a coding-agent CLI you already use. Claude Code is the default; Codex is supported. Nothing needs configuring: QtClean starts the CLI with your existing login, a system prompt from `mac/Agent/project.md`, and one MCP server scoped to the open project. Your plugins, hooks and other MCP servers are switched off for that session. Model and effort are chosen in the settings menu.
 
-The MCP server gives the agent names, sizes, dates, ownership links, a live Docker check, your current selection and the leftover search. It does not expose file contents and it has no removal tool. When you ask the agent to clean up, the app opens a review with the exact list and you confirm it.
+The point of the pairing is economy. The engine has already found, measured and linked everything, so the agent starts from ready facts and spends its tokens on judgement and action, not on `du` and `find`.
+
+The MCP server gives the agent names, sizes, dates, ownership links, a live Docker check, your current selection and the leftover search. With Claude Code the agent also has a shell and can read files inside the project. Inspection runs at once. Anything that changes state appears in the app word for word, with **Разрешить**, **Разрешать до конца диалога** and **Отклонить**. Files leave through the agent's `trash` tool, which uses the same engine checks, the Finder Trash and the journal as your own clicks.
+
+The settings menu sets the agent's access: read only, confirm every change (the default), or no confirmation.
 
 To connect another MCP client to the same inventory, copy the configuration from **Параметры → Обмен данными**.
 

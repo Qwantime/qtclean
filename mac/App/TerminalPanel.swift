@@ -73,6 +73,7 @@ struct TerminalPanel: View {
         }.frame(maxWidth: .infinity, alignment: .topLeading)
           .frame(height: expanded ? (compact ? 212 : 345) : (compact ? 84 : 114))
       }
+      if let workspace, let ask = terminals.ask { approval(ask, workspace) }
     }.foregroundStyle(.white).background(
       Color(red: 22 / 255, green: 37 / 255, blue: 55 / 255),
       in: RoundedRectangle(cornerRadius: 11)
@@ -105,6 +106,9 @@ struct TerminalPanel: View {
             withAnimation(reduce ? nil : .smooth(duration: 0.24)) { expanded = true }
           }
           if inConversation {
+            terminals.pollAsk(workspace)
+            if terminals.ask != nil && folded { folded = false }
+            terminals.collectMoves(workspace, store: store)
             terminals.requestedReview(workspace, project: project, store: store)
             let stamp = try? inbox.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
             if stamp != lastChange {
@@ -112,9 +116,49 @@ struct TerminalPanel: View {
               store.checkInbox()
             }
           }
-          do { try await Task.sleep(for: .seconds(inConversation ? 2 : 1)) } catch { return }
+          do { try await Task.sleep(for: .milliseconds(inConversation ? 350 : 1000)) } catch {
+            return
+          }
         }
       }
+  }
+}
+extension TerminalPanel {
+  /// The exact request, shown until the owner answers. No key answers it by accident.
+  fileprivate func approval(_ ask: AgentAsk, _ workspace: ProjectTerminals.Workspace) -> some View {
+    let trash = ask.kind == "trash"
+    return VStack(alignment: .leading, spacing: 8) {
+      Label(
+        trash ? "Агент просит убрать в Корзину" : "Агент просит выполнить команду",
+        systemImage: trash ? "trash" : "terminal"
+      ).font(.callout.weight(.semibold))
+      ScrollView {
+        Text(ask.detail).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }.frame(maxHeight: 92)
+      if let note = ask.note, !note.isEmpty {
+        Text(note).font(.caption).foregroundStyle(.white.opacity(0.75))
+      }
+      if ask.unlock == true {
+        Label("Объект под замком. Агент снимет замок для этого переноса.", systemImage: "lock.open")
+          .font(.caption).foregroundStyle(.orange)
+      }
+      ForEach(ask.cautions ?? [], id: \.self) { caution in
+        Label(caution, systemImage: "exclamationmark.triangle").font(.caption)
+          .foregroundStyle(.orange)
+      }
+      HStack(spacing: 10) {
+        Button("Отклонить") { terminals.answer(workspace, allow: false) }
+        Spacer()
+        Button("Разрешать до конца диалога") {
+          terminals.answer(workspace, allow: true, forConversation: true)
+        }
+        Button(trash ? "В Корзину" : "Разрешить") { terminals.answer(workspace, allow: true) }
+          .buttonStyle(.borderedProminent).tint(Surface.teal)
+      }.buttonStyle(.bordered).controlSize(.regular)
+    }
+    .padding(12).background(Color.orange.opacity(0.14))
+    .transition(.opacity.combined(with: .move(edge: .bottom)))
   }
 }
 private struct EmbeddedPane: NSViewRepresentable {

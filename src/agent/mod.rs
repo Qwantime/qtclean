@@ -207,6 +207,8 @@ fn dispatch(
                     paths,
                 };
                 match desk {
+                    // The permission answer goes back to Claude Code exactly as it is.
+                    Some(desk) if field(p, "name") == "approve" => desk.approve(&p["arguments"]),
                     Some(desk) => desk.query(&snap, field(p, "name"), &p["arguments"], folder),
                     None => snap.query(field(p, "name"), &p["arguments"], folder),
                 }

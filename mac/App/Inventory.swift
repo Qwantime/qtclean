@@ -400,6 +400,18 @@ struct Inventory: View {
           Divider()
           Button("Codex · " + AgentProvider.codex.defaultModel) { chooseAgent(.codex, model: nil) }
         }
+        Menu("Усилие агента · \(AgentClient.effort)") {
+          ForEach(["low", "medium", "high", "xhigh"], id: \.self) { level in
+            Button(level) { tuneAgent("agentEffort", level, restart: true) }
+          }
+        }
+        Menu("Доступ агента · \(AgentClient.accessLabel)") {
+          Button("Только чтение") { tuneAgent("agentAccess", "read", restart: false) }
+          Button("С подтверждением каждого изменения") {
+            tuneAgent("agentAccess", "ask", restart: false)
+          }
+          Button("Без подтверждений") { tuneAgent("agentAccess", "full", restart: false) }
+        }
         Button("Предложения агента…") { store.staged() }
         Menu("Обмен данными") {
           Button("Экспорт без путей…") { store.exportBrief(includeBranches: false) }
@@ -435,6 +447,12 @@ struct Inventory: View {
     defaults.set(model, forKey: "agentModel")
     store.objectWillChange.send()
     if let project { Task { await store.terminals.restart(project, store: store) } }
+  }
+  /// Access reaches an open conversation through its desk file. Effort is fixed at launch.
+  private func tuneAgent(_ key: String, _ value: String, restart: Bool) {
+    UserDefaults.standard.set(value, forKey: key)
+    store.objectWillChange.send()
+    if restart, let project { Task { await store.terminals.restart(project, store: store) } }
   }
   private var title: String {
     if let project { return project.name }

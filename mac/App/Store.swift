@@ -476,6 +476,20 @@ final class Store: ObservableObject {
       }
     }
   }
+  /// The agent moved an object through the engine after the owner's approval.
+  func recordAgentMove(_ move: Outcome.Transfer) {
+    finished.insert(move.source)
+    picks.removeValue(forKey: move.source)
+    history.append(
+      .init(
+        id: move.source, name: (move.source as NSString).lastPathComponent,
+        detail: (move.source as NSString).abbreviatingWithTildeInPath, effect: "В Корзину",
+        executor: AgentClient.model))
+    let moved = (receipt?.moved ?? []) + [move]
+    receipt = Outcome(moved: moved, stopped: nil)
+    try? persist(try JSONEncoder.wire.encode(history), name: "last-cleanup.json")
+    try? persist(try JSONEncoder.wire.encode(receipt), name: "last-move.json")
+  }
   func scope() {
     let panel = NSOpenPanel()
     panel.canChooseFiles = false

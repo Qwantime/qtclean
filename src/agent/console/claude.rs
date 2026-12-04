@@ -11,7 +11,31 @@ use std::{
 };
 
 const MODEL: &str = "opus";
-const EFFORT: &str = "medium";
+const EFFORT: &str = "high";
+/// Inspection that changes nothing runs without a question to the owner. Everything else
+/// goes to the `approve` tool of the project server.
+const READ_ONLY: &[&str] = &[
+    "Read",
+    "Glob",
+    "Grep",
+    "Bash(ls *)",
+    "Bash(du *)",
+    "Bash(df *)",
+    "Bash(stat *)",
+    "Bash(file *)",
+    "Bash(wc *)",
+    "Bash(docker ps *)",
+    "Bash(docker images *)",
+    "Bash(docker inspect *)",
+    "Bash(docker system df *)",
+    "Bash(docker volume ls *)",
+    "Bash(docker volume inspect *)",
+    "Bash(docker compose ps *)",
+    "Bash(docker compose ls *)",
+    "Bash(git status *)",
+    "Bash(git log *)",
+    "Bash(git worktree list *)",
+];
 const SERVER: &str = "qtclean";
 const MUTED: &str = "\x1b[38;2;163;182;199m";
 const RESET: &str = "\x1b[0m";
@@ -47,30 +71,40 @@ fn servers(engine: &str, mcp: &[String]) -> Value {
     json!({"mcpServers": {SERVER: {"command": engine, "args": mcp}}})
 }
 
-fn arguments(model: &str, effort: &str, servers: &Value, instructions: &str) -> Vec<String> {
+fn arguments(
+    model: &str,
+    effort: &str,
+    servers: &Value,
+    instructions: &str,
+    project: &str,
+) -> Vec<String> {
     let servers = servers.to_string();
     let tools = format!("mcp__{SERVER}");
-    [
+    let approve = format!("mcp__{SERVER}__approve");
+    let mut list: Vec<String> = [
         "-p",
         "--model",
         model,
         "--effort",
         effort,
-        // The subscription login stays. User settings, plugins, hooks, skills and built-in
-        // tools do not load, so the agent can call the project server alone. --safe-mode
-        // would drop that server too and --bare would demand an API key.
+        // The subscription login stays. User settings, plugins, hooks and skills do not load.
+        // --safe-mode would drop the project server too and --bare would demand an API key.
         "--setting-sources",
         "",
+        // The agent works with a shell and file reading inside the project. What changes
+        // anything is put to the owner through the project server.
         "--tools",
-        "",
+        "Bash,Read,Glob,Grep",
+        "--add-dir",
+        project,
         "--disable-slash-commands",
         "--strict-mcp-config",
         "--mcp-config",
         &servers,
-        "--allowedTools",
-        &tools,
         "--permission-mode",
-        "dontAsk",
+        "default",
+        "--permission-prompt-tool",
+        &approve,
         "--no-session-persistence",
         "--system-prompt",
         instructions,
@@ -80,9 +114,13 @@ fn arguments(model: &str, effort: &str, servers: &Value, instructions: &str) -> 
         "stream-json",
         "--include-partial-messages",
         "--verbose",
+        "--allowedTools",
+        &tools,
     ]
     .map(String::from)
-    .into()
+    .into();
+    list.extend(READ_ONLY.iter().map(|rule| rule.to_string()));
+    list
 }
 
 #[derive(Deserialize)]
@@ -90,6 +128,10 @@ fn arguments(model: &str, effort: &str, servers: &Value, instructions: &str) -> 
 enum Message {
     StreamEvent {
         event: Stream,
+    },
+    /// A finished block of the answer. It carries the complete input of a tool call.
+    Assistant {
+        message: Value,
     },
     Result {
         #[serde(default)]
@@ -204,6 +246,23 @@ impl<W: Write> Transcript<W> {
                 let tool = clean_text(name.strip_prefix(&prefix).unwrap_or(&name));
                 self.line(&format!("{MUTED}· {tool}{RESET}"))?;
             }
+            // The owner sees what runs, including commands that need no approval.
+            Message::Assistant { message } => {
+                for call in message["content"].as_array().into_iter().flatten() {
+                    let input = &call["input"];
+                    let shown = match call["name"].as_str().unwrap_or_default() {
+                        "Bash" => input["command"].as_str().map(|c| format!("$ {c}")),
+                        name if name.ends_with("__trash") => {
+                            input["path"].as_str().map(|p| format!("→ {p}"))
+                        }
+                        _ => None,
+                    };
+                    if let Some(text) = shown {
+                        let first = text.lines().next().unwrap_or_default();
+                        self.line(&format!("{MUTED}  {}{RESET}", clean_text(first)))?;
+                    }
+                }
+            }
             Message::Result {
                 is_error: false, ..
             } => return Ok(Some(Ending::Answered)),
@@ -274,7 +333,15 @@ impl Conversation {
         let instructions = format!("{}\n{PLAIN}", launch.instructions);
         let mut process = Command::new(executable()?)
             .current_dir(&launch.cwd)
-            .args(arguments(model, effort, &servers, &instructions))
+            .args(arguments(
+                model,
+                effort,
+                &servers,
+                &instructions,
+                &launch.project,
+            ))
+            // The owner may take minutes to answer a request shown in the app.
+            .env("MCP_TOOL_TIMEOUT", "960000")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -406,15 +473,17 @@ mod tests {
             "--setting-sources",
             "",
             "--tools",
-            "",
+            "Bash,Read,Glob,Grep",
+            "--add-dir",
+            "/Work/atlas",
             "--disable-slash-commands",
             "--strict-mcp-config",
             "--mcp-config",
             &servers.to_string(),
-            "--allowedTools",
-            "mcp__qtclean",
             "--permission-mode",
-            "dontAsk",
+            "default",
+            "--permission-prompt-tool",
+            "mcp__qtclean__approve",
             "--no-session-persistence",
             "--system-prompt",
             "guide\nbrief",
@@ -424,10 +493,17 @@ mod tests {
             "stream-json",
             "--include-partial-messages",
             "--verbose",
+            "--allowedTools",
+            "mcp__qtclean",
         ];
-        assert_eq!(
-            arguments("opus", "medium", &servers, "guide\nbrief"),
-            expected
+        let built = arguments("opus", "medium", &servers, "guide\nbrief", "/Work/atlas");
+        assert_eq!(built[..expected.len()], expected);
+        // Only inspection is allowed outright. A command that changes anything has no rule.
+        assert_eq!(built[expected.len()..], *READ_ONLY);
+        assert!(
+            !READ_ONLY
+                .iter()
+                .any(|rule| rule.contains("rm") || rule == &"Bash")
         );
         let tuned = Claude::new(Some("haiku".into()), None);
         assert_eq!(
