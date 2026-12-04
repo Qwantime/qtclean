@@ -104,6 +104,14 @@ enum Commands {
         report_dir: PathBuf,
         #[arg(long)]
         parent: i32,
+        #[arg(long, value_name = "claude|codex", default_value = "claude")]
+        agent: qtclean::agent::console::Agent,
+        /// Model id or alias. Each provider has its own default.
+        #[arg(long)]
+        model: Option<String>,
+        /// Reasoning effort. Each provider defaults to medium.
+        #[arg(long)]
+        effort: Option<String>,
     },
     /// Inspect known development artifacts and print a JSON report.
     Scan {
@@ -300,7 +308,10 @@ fn run() -> io::Result<()> {
             guide,
             report_dir,
             parent,
-        } => qtclean::agent::console::run(&desk, &guide, &report_dir, parent),
+            agent,
+            model,
+            effort,
+        } => qtclean::agent::console::run(&desk, &guide, &report_dir, parent, agent, model, effort),
         Commands::Scan {
             root,
             rules,

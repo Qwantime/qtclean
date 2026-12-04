@@ -94,19 +94,23 @@ final class ProjectTerminals: ObservableObject {
       let desk = dir.appendingPathComponent("desk.json")
       try store.terminalContext(project).write(to: desk, options: .atomic)
       let fm = FileManager.default
+      let agent = AgentClient.provider
       let environment = [
         "HOME": fm.homeDirectoryForCurrentUser.path,
+        // Claude Code finds its Keychain login by USER.
+        "USER": NSUserName(),
         "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         "LANG": "en_US.UTF-8", "TERM": "xterm-256color", "COLORTERM": "truecolor",
         "TERM_PROGRAM": "QtbarTerminal", "TMPDIR": base.path,
       ]
       let manifest: [String: Any] = [
         "version": 1, "session_id": id, "title": project.name, "project_root": project.path,
-        "runtime": "codex", "cwd": dir.path, "cols": 85, "rows": 10, "scrollback_lines": 3000,
-        "linger_seconds": 0, "theme": Self.theme, "env": environment,
+        "runtime": agent.rawValue, "cwd": dir.path, "cols": 85, "rows": 10,
+        "scrollback_lines": 3000, "linger_seconds": 0, "theme": Self.theme, "env": environment,
         "argv": [
           resources.engine.path, "project-console", "--desk", desk.path, "--guide",
           resources.guide.path, "--report-dir", store.folder.path, "--parent", String(getpid()),
+          "--agent", agent.rawValue, "--model", AgentClient.model, "--effort", AgentClient.effort,
         ],
       ]
       let input = dir.appendingPathComponent("spawn.json")

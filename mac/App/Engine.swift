@@ -29,7 +29,7 @@ enum Engine {
   }
   static func run(
     _ args: [String], using binary: URL, directory: URL? = nil, input: URL? = nil,
-    environment: [String: String]? = nil
+    environment: [String: String]? = nil, acceptingFailure: Bool = false
   ) async throws -> Data {
     let job = Job()
     return try await withTaskCancellationHandler {
@@ -53,7 +53,8 @@ enum Engine {
         let bytes = output.fileHandleForReading.readDataToEndOfFile()
         task.waitUntilExit()
         let detail = await diagnostic
-        guard task.terminationStatus == 0 else {
+        // Claude Code reports a refused request on stdout and exits with a failure status.
+        guard task.terminationStatus == 0 || acceptingFailure else {
           throw AppError(
             String(data: detail.prefix(4096), encoding: .utf8)?.trimmingCharacters(
               in: .whitespacesAndNewlines
