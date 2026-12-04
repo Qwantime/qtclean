@@ -466,9 +466,11 @@ final class Store: ObservableObject {
       if self.stopping || records.count < batch.count {
         self.message =
           "Выполнено \(records.count) из \(batch.count). Остальные объекты остались в выборе."
-      } else if self.picks.isEmpty {
-        self.progress = (records.count, batch.count, "Обновляем находки")
-        try await self.refresh()
+      } else {
+        // A full inventory takes most of a minute. Finished rows are already hidden, so the
+        // owner can go on and refresh when the totals matter.
+        self.message =
+          "Убрано: \(records.count). Размеры родительских папок обновит следующая проверка."
       }
     }
   }
