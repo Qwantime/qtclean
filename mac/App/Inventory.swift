@@ -467,6 +467,10 @@ struct Inventory: View {
           }
           .disabled(
             store.busy != nil || !associations.contains { store.index.items[$0]?.group == .docker })
+          Button("Найти хвосты вне папки…") {
+            store.prepareAgent(project: project, outside: true)
+          }
+          .disabled(store.busy != nil)
           Button("Проверить проект целиком…") { store.checkRoot(project) }
             .disabled(store.busy != nil || store.projectHasHold(project))
         } label: {

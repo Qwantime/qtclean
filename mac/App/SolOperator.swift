@@ -56,6 +56,9 @@ enum SolOperator {
       На этапе review оцени доказательства ядра и риск для других проектов. execute для выбранного и проверенного,
       suggest для обоснованного дополнительного объекта, hold при риске или сомнении. При Docker требуй
       однозначную принадлежность и подтверждённое отсутствие потребителей. Том, база и общие зависимости защищены.
+      Объект вне папки проекта связан с ним только совпадением имени. Для него suggest допустим, когда владелец
+      убирает проект целиком или это кэш, журнал или сохранённое состояние окна. Настройки и рабочие данные
+      приложения, которым могут пользоваться, получают hold с объяснением.
       На этапе execute владелец уже подтвердил переданный точный список. Ответ execute вызывает операцию ядра;
       hold останавливает этот объект. QtClean проверит токен и зависимости перед каждой операцией.
       Верни по одному решению на id, с короткой причиной. Для пустого списка объясни доступные связи.
@@ -156,7 +159,8 @@ extension Store {
     }
     return options
   }
-  func prepareAgent(project: Project? = nil, dockerOnly: Bool = false) {
+  /// `outside` also looks for the project's leftovers in standard per-user locations.
+  func prepareAgent(project: Project? = nil, dockerOnly: Bool = false, outside: Bool = false) {
     guard let scan = report?.scanId, project != nil || !picks.isEmpty else { return }
     let original: [Pick] =
       dockerOnly
@@ -166,12 +170,13 @@ extension Store {
       }
     operation(dockerOnly ? "Sol проверяет Docker" : "Sol разбирает выбор и связанные объекты") {
       try await self.reviewOperations(
-        original: original, project: project, dockerOnly: dockerOnly, scan: scan)
+        original: original, project: project, dockerOnly: dockerOnly, outside: outside,
+        scan: scan)
     }
   }
-  private func reviewOperations(original: [Pick], project: Project?, dockerOnly: Bool, scan: String)
-    async throws
-  {
+  private func reviewOperations(
+    original: [Pick], project: Project?, dockerOnly: Bool, outside: Bool, scan: String
+  ) async throws {
     var pool: [String: OfferItem] = [:]
     var proofs: [String: DockerProof] = [:]
     var evidence: [String] = []
@@ -192,6 +197,20 @@ extension Store {
         } catch is CancellationError { throw CancellationError() } catch {
           evidence.append(
             "Повторный поиск в " + p.shortPath + " ограничен · " + error.localizedDescription)
+        }
+        // Data outside the folder belongs in the list when the owner parts with the whole
+        // project, or asks for it.
+        let retiring = original.contains {
+          if case .project(let root, _) = $0.source { return root.id == p.id }
+          return false
+        }
+        if outside || retiring {
+          do {
+            for extra in try await self.outsideTails(p) { pool[extra.id] = extra }
+          } catch is CancellationError { throw CancellationError() } catch {
+            evidence.append(
+              "Поиск вне папки " + p.shortPath + " не выполнен · " + error.localizedDescription)
+          }
         }
       }
       if self.index.ids(in: p).contains(where: { self.index.items[$0]?.group == .docker }) {
