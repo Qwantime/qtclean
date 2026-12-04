@@ -166,8 +166,132 @@ impl Index {
         }
         Ok(())
     }
+    /// The project a session ran in: its checkout, an enclosing project, or the folder itself.
+    fn session_owner(&self, cwd: &Path) -> Option<PathBuf> {
+        self.owner(cwd)
+            .cloned()
+            .or_else(|| {
+                cwd.ancestors()
+                    .find(|p| self.projects.contains_key(*p))
+                    .map(Path::to_owned)
+            })
+            .or_else(|| disk::physical(cwd).then(|| cwd.to_owned()))
+    }
+    /// Claude Code keeps one folder of session logs per working directory.
+    pub fn claude_sessions(
+        &mut self,
+        home: &Path,
+        roots: &[PathBuf],
+        rows: &mut Vec<Finding>,
+    ) -> io::Result<()> {
+        let store = home.join(".claude/projects");
+        if !disk::physical(&store) || !store.is_dir() {
+            return Ok(());
+        }
+        let mut folders = fs::read_dir(&store)?
+            .take(4096)
+            .map(|entry| entry.map(|e| e.path()))
+            .collect::<io::Result<Vec<_>>>()?;
+        folders.sort();
+        for dir in folders {
+            if let Some(history) = ClaudeHistory::read(&dir)
+                && roots.iter().any(|root| history.cwd.starts_with(root))
+                && let Some(owner) = self.session_owner(&history.cwd)
+            {
+                let row = history.finding(&dir);
+                for (id, updated_at) in history.logs {
+                    let session = Session {
+                        id,
+                        agent: "claude",
+                        cwd: history.cwd.clone(),
+                        updated_at,
+                        archived: false,
+                        related: vec![],
+                    };
+                    self.project(&owner).add_session(session, Some(&row));
+                }
+                rows.push(row);
+            }
+        }
+        Ok(())
+    }
     pub fn finish(self) -> Vec<Project> {
         self.projects.into_values().collect()
+    }
+}
+struct ClaudeHistory {
+    cwd: PathBuf,
+    /// Session id and modification time, newest first.
+    logs: Vec<(String, i64)>,
+}
+impl ClaudeHistory {
+    /// The working directory comes from the newest log's own `cwd` field and must spell the
+    /// folder name the way Claude Code does. The conversation itself is not interpreted.
+    fn read(dir: &Path) -> Option<Self> {
+        if !disk::physical(dir) || !dir.is_dir() {
+            return None;
+        }
+        let mut logs: Vec<(String, i64, PathBuf)> = fs::read_dir(dir)
+            .ok()?
+            .take(4096)
+            .filter_map(|entry| {
+                let path = entry.ok()?.path();
+                let id = path
+                    .file_name()?
+                    .to_str()?
+                    .strip_suffix(".jsonl")?
+                    .to_owned();
+                let at = crate::timeline::changed(&path)? as i64;
+                disk::real_file(&path).then_some((id, at, path))
+            })
+            .collect();
+        logs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let folder = dir.file_name()?.to_str()?;
+        let cwd = logs.iter().take(3).find_map(|(_, _, log)| {
+            use std::io::Read;
+            let mut head = Vec::new();
+            fs::File::open(log)
+                .ok()?
+                .take(256 * 1024)
+                .read_to_end(&mut head)
+                .ok()?;
+            let text = String::from_utf8_lossy(&head);
+            let value = &text[text.find(r#""cwd":""#)? + r#""cwd":"#.len()..];
+            let cwd: String = serde_json::Deserializer::from_str(value)
+                .into_iter()
+                .next()?
+                .ok()?;
+            let spelled: String = cwd
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect();
+            (spelled == folder).then(|| PathBuf::from(cwd))
+        })?;
+        Some(Self {
+            cwd,
+            logs: logs.into_iter().map(|(id, at, _)| (id, at)).collect(),
+        })
+    }
+    fn finding(&self, dir: &Path) -> Finding {
+        let (bytes, partial) = disk::measure_group(dir, &[dir])
+            .first()
+            .map_or((0, true), |(_, usage)| *usage);
+        Finding::new(
+            "claude-sessions",
+            "Сессии Claude Code",
+            Group::Agents,
+            Verdict::Protected,
+            Some(dir),
+            vec![
+                format!(
+                    "Журналы {} сессий с рабочей папкой {}.",
+                    self.logs.len(),
+                    self.cwd.display()
+                ),
+                "Связь по полю cwd журнала и имени папки. Переписка не читалась.".into(),
+            ],
+        )
+        .measured(bytes, partial)
     }
 }
 #[derive(Deserialize)]
@@ -183,20 +307,11 @@ impl IndexedSession {
         if !roots.iter().any(|p| self.cwd.starts_with(p)) {
             return;
         }
-        let owner = index
-            .owner(&self.cwd)
-            .cloned()
-            .or_else(|| {
-                self.cwd
-                    .ancestors()
-                    .find(|p| index.projects.contains_key(*p))
-                    .map(Path::to_owned)
-            })
-            .or_else(|| disk::physical(&self.cwd).then(|| self.cwd.clone()));
-        if let Some(owner) = owner {
+        if let Some(owner) = index.session_owner(&self.cwd) {
             let log = self.log(codex);
             let session = Session {
                 id: self.id,
+                agent: "codex",
                 cwd: self.cwd,
                 updated_at: self.updated_at,
                 archived: self.archived != 0,
@@ -230,5 +345,57 @@ impl IndexedSession {
         let bytes = meta.len();
         Some(Finding::new("codex-session","Журнал сессии Codex", Group::Agents,Verdict::Protected,Some(p),
             vec!["Связь по индексу Codex и рабочей папке сессии. Содержимое переписки не читалось.".into()]).measured(bytes,false))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_session_folders_join_the_project_named_by_their_own_cwd() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let project = home.join("Work/br-lv");
+        fs::create_dir_all(project.join("site")).unwrap();
+        let spell = |path: &Path| -> String {
+            let text = path.to_str().unwrap();
+            text.chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect()
+        };
+        let store = home.join(".claude/projects");
+        let log = |cwd: &Path| {
+            format!(
+                "{{\"type\":\"ai-title\"}}\n{{\"type\":\"user\",\"cwd\":{},\"message\":\"x\"}}\n",
+                serde_json::to_string(cwd).unwrap()
+            )
+        };
+        let matching = store.join(spell(&project.join("site")));
+        fs::create_dir_all(&matching).unwrap();
+        fs::write(matching.join("one.jsonl"), log(&project.join("site"))).unwrap();
+        fs::write(matching.join("two.jsonl"), log(&project.join("site"))).unwrap();
+        // A folder whose name disagrees with its log, and a session outside the scan roots.
+        let renamed = store.join(spell(&home.join("Work/br")));
+        fs::create_dir_all(&renamed).unwrap();
+        fs::write(renamed.join("x.jsonl"), log(&project)).unwrap();
+        let outside = store.join(spell(&home.join("tmp")));
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("y.jsonl"), log(&home.join("tmp"))).unwrap();
+
+        let mut index = Index::default();
+        index.register(&project, &project);
+        let mut rows = Vec::new();
+        index
+            .claude_sessions(&home, &[home.join("Work")], &mut rows)
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].location(), Some(matching.as_path()));
+        let report = serde_json::to_value(index.finish()).unwrap();
+        let sessions = report[0]["sessions"].as_array().unwrap();
+        assert_eq!(sessions.len(), 2);
+        assert!(sessions.iter().all(|s| s["agent"] == "claude"));
+        assert_eq!(sessions[0]["related"][0], rows[0].id());
+        assert_eq!(report[0]["links"][0]["relation"], "session_log");
     }
 }

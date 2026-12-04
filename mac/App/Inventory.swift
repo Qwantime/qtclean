@@ -524,7 +524,7 @@ struct Inventory: View {
                 HStack(spacing: 10) {
                   Image(systemName: "terminal").foregroundStyle(Color.indigo)
                   VStack(alignment: .leading, spacing: 4) {
-                    Text("Codex · \(s.id.prefix(8))").font(.body.weight(.medium))
+                    Text(s.label).font(.body.weight(.medium))
                     Text((s.cwd as NSString).abbreviatingWithTildeInPath).font(.caption).lineLimit(
                       1
                     ).truncationMode(.middle).foregroundStyle(.secondary)
@@ -567,7 +567,7 @@ struct Inventory: View {
           focusKey = nil
           query = ""
         } label: {
-          Label("Сессии   /   Codex · \(thread.id.prefix(8))", systemImage: "chevron.left")
+          Label("Сессии   /   " + thread.label, systemImage: "chevron.left")
         }.buttonStyle(.plain).padding(.horizontal, 19)
       } else if destination == .docker,
         let group = dockerSummary.first(where: { $0.rule == dockerKind })

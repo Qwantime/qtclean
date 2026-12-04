@@ -156,6 +156,12 @@ pub fn run(
     {
         warnings.push(format!("Индекс сессий Codex не прочитан: {e}"));
     }
+    if !quick
+        && !workspace_only
+        && let Err(e) = index.claude_sessions(home, &roots, &mut rows)
+    {
+        warnings.push(format!("Сессии Claude Code не прочитаны: {e}"));
+    }
     Ok(Report::finish(
         catalog.revision(),
         quick,

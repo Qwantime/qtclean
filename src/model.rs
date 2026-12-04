@@ -149,6 +149,7 @@ impl Project {
 #[derive(Serialize)]
 pub struct Session {
     pub id: String,
+    pub agent: &'static str,
     pub cwd: PathBuf,
     pub updated_at: i64,
     pub archived: bool,

@@ -100,10 +100,13 @@ struct Project: Codable, Identifiable {
   struct Link: Codable { let findingId, relation: String }
   struct Session: Codable, Identifiable {
     let id, cwd: String
+    var agent: String? = nil
     let updatedAt: Double
     let archived: Bool
     let related: [String]
     var date: Date { Date(timeIntervalSince1970: updatedAt) }
+    /// Reports saved before sessions named their agent came from the Codex index.
+    var label: String { (agent == "claude" ? "Claude Code · " : "Codex · ") + id.prefix(8) }
   }
   let id, path: String
   let links: [Link]
