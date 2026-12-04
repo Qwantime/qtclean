@@ -393,6 +393,13 @@ struct Inventory: View {
         ).disabled(store.busy != nil)
       }
       Menu {
+        Menu("Агент · \(AgentClient.name) \(AgentClient.model)") {
+          ForEach(["opus", "sonnet", "haiku"], id: \.self) { model in
+            Button("Claude · " + model) { chooseAgent(.claude, model: model) }
+          }
+          Divider()
+          Button("Codex · " + AgentProvider.codex.defaultModel) { chooseAgent(.codex, model: nil) }
+        }
         Button("Предложения агента…") { store.staged() }
         Menu("Обмен данными") {
           Button("Экспорт без путей…") { store.exportBrief(includeBranches: false) }
@@ -419,6 +426,15 @@ struct Inventory: View {
         Image(systemName: "slider.horizontal.3")
       }.fixedSize().help("Параметры").accessibilityLabel("Параметры").disabled(store.busy != nil)
     }.padding(.horizontal, 18).frame(height: 42)
+  }
+  /// The headless client reads these settings on every request. An open terminal keeps its
+  /// agent, so the current project's terminal starts again with the new one.
+  private func chooseAgent(_ provider: AgentProvider, model: String?) {
+    let defaults = UserDefaults.standard
+    defaults.set(provider.rawValue, forKey: "agentProvider")
+    defaults.set(model, forKey: "agentModel")
+    store.objectWillChange.send()
+    if let project { Task { await store.terminals.restart(project, store: store) } }
   }
   private var title: String {
     if let project { return project.name }
