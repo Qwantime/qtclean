@@ -10,6 +10,12 @@ enum NativeContracts {
     let store = Store(
       load: false,
       runner: { args in
+        if args.first == "owner-preview" {
+          let rows = zip(args, args.dropFirst()).filter { $0.0 == "--path" }.map {
+            ["path": $0.1, "token": "owner", "locked": false, "cautions": [String]()] as [String: Any]
+          }
+          return try JSONSerialization.data(withJSONObject: rows)
+        }
         guard args.first == "choices" || args.first == "inspect-backups" else {
           throw AppError("Визуальная проверка допускает только чтение")
         }
@@ -153,6 +159,8 @@ enum NativeContracts {
     try await testOperator(project: sample.projects![0], source: items[0])
     try await testQueue(items[0])
     try await testTwoPresses(report: sample, source: items[0])
+    try await testOwnerFolder(
+      shot: target.deletingLastPathComponent().appendingPathComponent("owner-folder.png"))
     try await testFindingReview(
       at: target.deletingLastPathComponent().appendingPathComponent("review-dark.png"))
     if let id = ProcessInfo.processInfo.environment["QTCLEAN_TEST_REVIEW_ID"],

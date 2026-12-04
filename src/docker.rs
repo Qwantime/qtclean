@@ -241,14 +241,14 @@ impl Containers {
         })
     }
     /// A reason for the owner to look twice. It never blocks a recoverable move.
+    /// A stopped daemon is one scan-level warning, not a mark on every object.
     pub(crate) fn caution(&self, path: &Path) -> Option<String> {
-        match self.holder(&[path], Reach::Declared) {
-            Ok(None) => None,
-            Ok(Some(Holder::Container(name))) => {
-                Some(format!("Папка подключена к контейнеру {name}."))
-            }
-            Ok(Some(Holder::Compose)) => Some("Папка относится к проекту Compose.".into()),
-            Err(_) => Some("Docker не запущен: привязки контейнеров не проверены.".into()),
+        let Self::Listed(list) = self else {
+            return None;
+        };
+        match holder(list, &[path], Reach::Declared).ok()?? {
+            Holder::Container(name) => Some(format!("Папка подключена к контейнеру {name}.")),
+            Holder::Compose => Some("Папка относится к проекту Compose.".into()),
         }
     }
 }
@@ -427,7 +427,7 @@ mod tests {
                 .holder(&[path], Reach::Declared)
                 .is_err()
         );
-        assert!(Containers::Stopped.caution(path).is_some());
+        assert_eq!(Containers::Stopped.caution(path), None);
         assert_eq!(Containers::Absent.caution(path), None);
         let live = Containers::Listed(container("exited"));
         assert_eq!(live.running_on(path).unwrap(), None);

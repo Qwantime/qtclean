@@ -48,7 +48,6 @@ pub struct Listing {
 #[derive(Serialize)]
 pub struct Preview {
     path: PathBuf,
-    bytes: Option<u64>,
     #[serde(flatten)]
     decision: Decision,
 }
@@ -335,15 +334,9 @@ pub fn preview(
     paths
         .iter()
         .map(|path| {
-            let decision = watch.single(path, unlock)?;
-            let bytes = decision.token.as_ref().and_then(|_| {
-                let (size, partial) = disk::measure_group(path, &[path.as_path()]).first()?.1;
-                (!partial).then_some(size)
-            });
             Ok(Preview {
                 path: path.clone(),
-                bytes,
-                decision,
+                decision: watch.single(path, unlock)?,
             })
         })
         .collect()
@@ -583,6 +576,6 @@ mod tests {
         assert!(idle.cautions.iter().any(|note| note.contains("atlas-db-1")));
         watch.containers = Containers::Stopped;
         let unknown = watch.single(&cache, false).unwrap();
-        assert!(unknown.token.is_some() && !unknown.cautions.is_empty());
+        assert!(unknown.token.is_some() && unknown.cautions.is_empty());
     }
 }

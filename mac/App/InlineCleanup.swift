@@ -340,6 +340,11 @@ struct InlineFolder: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
+        if let path = listing.item.path {
+          OwnerControl(
+            store: store, parent: listing.item, path: path, name: listing.item.title,
+            bytes: listing.item.bytes)
+        }
         Button {
           withAnimation(reduce ? nil : .smooth(duration: 0.25)) { expanded.toggle() }
         } label: {
@@ -392,6 +397,10 @@ struct InspectableFolder: View {
       InlineFolder(store: store, listing: listing, inspect: inspect, expanded: true)
     } else {
       HStack(spacing: 10) {
+        if let path = item.path {
+          OwnerControl(
+            store: store, parent: item, path: path, name: item.title, bytes: item.bytes)
+        }
         Button {
           withAnimation(reduce ? nil : .smooth(duration: 0.22)) {
             open = true

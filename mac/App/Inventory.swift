@@ -45,10 +45,15 @@ struct Inventory: View {
   @AppStorage("finding-order") private var order: InventoryOrder = .largest
   @State private var showWarnings = false
   @State private var showHistory = false
+  @State private var unfolded: Set<String>
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-  init(store: Store, destination: Destination? = nil, finding: String? = nil) {
+  init(
+    store: Store, destination: Destination? = nil, finding: String? = nil,
+    unfolded: Set<String> = []
+  ) {
     self.store = store
+    _unfolded = State(initialValue: unfolded)
     _route = State(initialValue: destination)
     _selection = State(initialValue: finding)
     _chosenTab = State(initialValue: finding == nil ? nil : .links)
@@ -640,8 +645,13 @@ struct Inventory: View {
             ForEach(list) { item in
               if item.cleanup != nil {
                 InspectableFolder(store: store, item: item, inspect: { goTo(item) })
-              } else if let option = CleanupOption(object: item) {
+              } else if let option = CleanupOption(object: item), option.pick != nil {
                 CleanupOptionRow(store: store, option: option, info: { goTo(item) })
+              } else if item.ownerDecides {
+                OwnerFolder(
+                  store: store, item: item, relation: relation(for: item) ?? relativePath(item),
+                  unfolded: $unfolded
+                ) { goTo(item) }
               } else {
                 ResourceRow(
                   store: store, item: item, selected: item.id == selection,
@@ -654,7 +664,8 @@ struct Inventory: View {
         }.frame(maxHeight: .infinity)
       }
     }.frame(maxHeight: .infinity)
-      .task(id: "\(project?.id ?? "")/\(store.report?.scanId ?? "")/\(store.days)") {
+      .task(id: "\(destination)/\(store.report?.scanId ?? "")/\(store.days)") {
+        await store.loadOwnerOptions(scopedRows)
         if let project, tab == .links { _ = try? await store.loadOffer(project) }
       }
   }

@@ -20,7 +20,58 @@ final class Store: ObservableObject {
       backupInventories = [:]
       backupErrors = [:]
       priorDates = [:]
+      ownerOptions = [:]
+      folders = [:]
     }
+  }
+  /// Owner decisions the engine currently allows, keyed by path.
+  @Published private(set) var ownerOptions: [String: OwnerOption] = [:]
+  @Published private(set) var folders: [String: FolderListing] = [:]
+  private func savedScope() throws -> [String] {
+    guard let scan = report?.scanId else { throw AppError("Сначала запустите проверку.") }
+    return ["--report", folder.appendingPathComponent("last.json").path, "--scan", scan]
+  }
+  private func ownerPreview(_ paths: [String], unlock: Bool) async throws {
+    guard !paths.isEmpty, let scan = report?.scanId else { return }
+    struct Row: Decodable {
+      let path: String
+      let token: String?
+      let locked: Bool
+      let reason: String?
+      let cautions: [String]
+    }
+    var args = ["owner-preview"] + (try savedScope())
+    for path in paths { args += ["--path", path] }
+    if unlock { args.append("--unlock") }
+    let rows = try JSONDecoder.wire.decode([Row].self, from: try await run(args))
+    guard report?.scanId == scan else { return }
+    for row in rows {
+      ownerOptions[row.path] = .init(
+        token: row.token, locked: row.locked, reason: row.reason, cautions: row.cautions)
+    }
+  }
+  /// One engine pass for every folder of a project that has no narrower cleanup rule.
+  func loadOwnerOptions(_ items: [Finding]) async {
+    let paths = items.filter(\.ownerDecides).compactMap(\.path).filter { ownerOptions[$0] == nil }
+    do { try await ownerPreview(paths, unlock: false) } catch {
+      if !Task.isCancelled { message = "Варианты для папок недоступны. " + error.localizedDescription }
+    }
+  }
+  func loadFolder(_ path: String, reload: Bool = false) async throws -> FolderListing {
+    if !reload, let known = folders[path] { return known }
+    guard let scan = report?.scanId else { throw AppError("Сначала запустите проверку.") }
+    let data = try await run(["contents"] + (try savedScope()) + ["--path", path])
+    let listing = try JSONDecoder.wire.decode(FolderListing.self, from: data)
+    guard report?.scanId == scan else { throw CancellationError() }
+    folders[path] = listing
+    // A deliberate unlock outlives a refresh of the list.
+    for entry in listing.entries where ownerOptions[entry.path]?.token == nil {
+      ownerOptions[entry.path] = entry.option
+    }
+    return listing
+  }
+  func unlock(_ path: String) {
+    operation("Снимаем замок") { try await self.ownerPreview([path], unlock: true) }
   }
   private(set) var index = InventoryIndex(nil)
   @Published private(set) var priorDates: [String: Assessment] = [:]
@@ -329,6 +380,10 @@ final class Store: ObservableObject {
     }
     var args: [String]
     switch item.source {
+    case .path(let path, let token, let unlock):
+      args =
+        ["recycle-path"] + (try savedScope()) + ["--path", path, "--confirm", token]
+        + (unlock ? ["--unlock"] : [])
     case .project(let project, let token):
       args = ["recycle-project"] + (try scopeArgs(project)) + ["--confirm", token]
     case .duplicate(let root, let relative, let token):

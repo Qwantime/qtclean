@@ -140,8 +140,8 @@ pub fn run(
                 // Without a Docker client there is nothing to report.
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) if e.kind() == io::ErrorKind::NotConnected => warnings.push(
-                    "Docker не запущен: виден только размер его диска. Запустите Docker Desktop \
-                     и повторите проверку, чтобы разобрать образы, тома и кэш сборки."
+                    "Docker не запущен. Виден только размер его диска, а привязки папок к \
+                     контейнерам не проверяются. Запустите Docker Desktop и повторите проверку."
                         .into(),
                 ),
                 Err(e) => warnings.push(format!("Сводка локального Docker недоступна: {e}")),

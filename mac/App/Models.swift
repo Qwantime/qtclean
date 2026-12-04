@@ -57,6 +57,10 @@ struct Finding: Codable, Identifiable {
   var isDockerSummary: Bool {
     ["docker-volumes", "docker-images", "docker-containers", "docker-build"].contains(rule)
   }
+  /// A folder without a narrower engine rule: the owner decides about it and its parts.
+  var ownerDecides: Bool {
+    path != nil && action == nil && group != .docker && group != .worktrees
+  }
   var isCandidate: Bool {
     canChoose || (verdict != .protected && group != .workspace && !isDockerSummary)
   }
@@ -136,6 +140,7 @@ struct Pick: Identifiable {
     case object(ObjectTicket)
     case duplicate(root: String, relative: String, token: String)
     case file(kind: String, root: String, days: Int, choice: CacheChoice)
+    case path(String, token: String, unlock: Bool)
   }
   let id, parentID, name, detail: String
   let bytes: Int64?
@@ -143,7 +148,7 @@ struct Pick: Identifiable {
   enum Method: String { case trash, docker, git }
   var method: Method {
     switch source {
-    case .duplicate, .file, .project: .trash
+    case .duplicate, .file, .project, .path: .trash
     case .object(let t): t.object.kind == "worktree" ? .git : .docker
     }
   }
@@ -164,7 +169,7 @@ struct Pick: Identifiable {
   }
   var token: String {
     switch source {
-    case .project(_, let token), .duplicate(_, _, let token): token
+    case .project(_, let token), .duplicate(_, _, let token), .path(_, let token, _): token
     case .object(let ticket): ticket.token
     case .file(_, _, _, let choice): choice.token
     }
@@ -172,10 +177,21 @@ struct Pick: Identifiable {
   var filePath: String? {
     switch source {
     case .project(let p, _): p.path
+    case .path(let path, _, _): path
     case .duplicate(let root, let relative, _): (root as NSString).appendingPathComponent(relative)
     case .file(_, _, _, let choice): choice.path
     case .object(let ticket): ticket.object.path
     }
+  }
+  /// The owner's own decision about a folder or file from the inventory.
+  init?(parent: Finding, path: String, name: String, bytes: Int64?, option: OwnerOption) {
+    guard let token = option.token else { return nil }
+    id = path
+    parentID = parent.id
+    self.name = name
+    detail = (path as NSString).abbreviatingWithTildeInPath
+    self.bytes = bytes
+    source = .path(path, token: token, unlock: option.locked)
   }
   init?(_ f: Finding) {
     guard let ticket = f.action else { return nil }
@@ -243,6 +259,32 @@ struct InventoryIndex {
       return $0.id < $1.id
     }
   }
+}
+/// The engine's answer about moving one object to the Trash on the owner's decision.
+struct OwnerOption: Decodable {
+  let token: String?
+  let locked: Bool
+  let reason: String?
+  let cautions: [String]
+}
+struct FolderListing: Decodable {
+  struct Entry: Decodable, Identifiable {
+    let name, path, kind: String
+    let bytes: Int64
+    let partial: Bool
+    let modified: Double?
+    let token: String?
+    let locked: Bool
+    let reason: String?
+    let cautions: [String]
+    var id: String { path }
+    var option: OwnerOption {
+      .init(token: token, locked: locked, reason: reason, cautions: cautions)
+    }
+    var size: String { (partial ? "≥ " : "") + Finding.format(bytes) }
+  }
+  let entries: [Entry]
+  let limited: Bool
 }
 struct CleanupRecord: Codable {
   let id, name, detail, effect: String
