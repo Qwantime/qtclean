@@ -84,7 +84,8 @@ fn tracked_children(dir: &Path) -> io::Result<Option<HashSet<OsString>>> {
 }
 
 /// Git repositories at most five levels inside a folder, found in one bounded walk.
-fn repositories(root: &Path, min_depth: usize) -> Vec<PathBuf> {
+/// A request can name hundreds of folders, so each walk has its own entry budget.
+fn repositories(root: &Path, min_depth: usize, budget: usize) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut walk = WalkDir::new(root)
         .min_depth(min_depth)
@@ -94,7 +95,7 @@ fn repositories(root: &Path, min_depth: usize) -> Vec<PathBuf> {
     let mut seen = 0;
     while let Some(item) = walk.next() {
         seen += 1;
-        if seen > 50_000 {
+        if seen > budget {
             break;
         }
         let Ok(entry) = item else { continue };
@@ -233,7 +234,7 @@ impl Watch<'_> {
         };
         let tracked = disk::physical(parent)
             && tracked_children(parent)?.is_some_and(|names| names.contains(name));
-        let repository = repositories(path, 1).into_iter().next();
+        let repository = repositories(path, 1, 5_000).into_iter().next();
         self.decide(path, unlock, tracked, repository.as_deref())
     }
     fn contents(&self, dir: &Path) -> io::Result<Listing> {
@@ -255,7 +256,7 @@ impl Watch<'_> {
         let tracked = tracked_children(dir)?.unwrap_or_default();
         // A child that is or holds a repository gets one caution naming the first one found.
         let mut nested: BTreeMap<&std::ffi::OsStr, &Path> = BTreeMap::new();
-        let found = repositories(dir, 2);
+        let found = repositories(dir, 2, 50_000);
         for repo in &found {
             if let Some(child) = repo.strip_prefix(dir).ok().and_then(|r| r.iter().next()) {
                 nested.entry(child).or_insert(repo);
