@@ -199,6 +199,59 @@ enum Reach {
     /// Unique data also belongs to stopped containers and to their Compose project.
     Declared,
 }
+#[derive(Debug, PartialEq)]
+enum Holder {
+    Container(String),
+    Compose,
+}
+/// What the local engine knows about containers at one moment.
+pub(crate) enum Containers {
+    /// No Docker installation on this host.
+    Absent,
+    Stopped,
+    Listed(Value),
+}
+impl Containers {
+    pub(crate) fn observe() -> io::Result<Self> {
+        if !std::env::home_dir().is_some_and(|h| h.join(".docker").is_dir())
+            && !Path::new("/var/run/docker.sock").exists()
+        {
+            return Ok(Self::Absent);
+        }
+        match Engine::connect() {
+            Ok(engine) => Ok(Self::Listed(
+                engine.request("GET", "/containers/json?all=1")?,
+            )),
+            Err(e) if e.kind() == io::ErrorKind::NotConnected => Ok(Self::Stopped),
+            Err(e) => Err(e),
+        }
+    }
+    fn holder(&self, paths: &[&Path], reach: Reach) -> io::Result<Option<Holder>> {
+        match self {
+            Self::Listed(list) => holder(list, paths, reach),
+            Self::Stopped if reach == Reach::Declared => Err(stopped()),
+            _ => Ok(None),
+        }
+    }
+    /// A container that can hold the path open right now.
+    pub(crate) fn running_on(&self, path: &Path) -> io::Result<Option<String>> {
+        Ok(match self.holder(&[path], Reach::Active)? {
+            Some(Holder::Container(name)) => Some(name),
+            _ => None,
+        })
+    }
+    /// A reason for the owner to look twice. It never blocks a recoverable move.
+    pub(crate) fn caution(&self, path: &Path) -> Option<String> {
+        match self.holder(&[path], Reach::Declared) {
+            Ok(None) => None,
+            Ok(Some(Holder::Container(name))) => {
+                Some(format!("Папка подключена к контейнеру {name}."))
+            }
+            Ok(Some(Holder::Compose)) => Some("Папка относится к проекту Compose.".into()),
+            Err(_) => Some("Docker не запущен: привязки контейнеров не проверены.".into()),
+        }
+    }
+}
 /// The whole project: every container and Compose registration counts, so the daemon must answer.
 pub(crate) fn check_project(root: &Path) -> io::Result<()> {
     check_host(&[root], Reach::Declared)
@@ -208,25 +261,20 @@ pub(crate) fn check_mounts(paths: &[&Path]) -> io::Result<()> {
     check_host(paths, Reach::Active)
 }
 fn check_host(paths: &[&Path], reach: Reach) -> io::Result<()> {
-    // For paths unrelated to Docker installations the absence of a client is normal.
-    if !std::env::home_dir().is_some_and(|h| h.join(".docker").is_dir())
-        && !Path::new("/var/run/docker.sock").exists()
-    {
-        return Ok(());
-    }
-    let engine = match Engine::connect() {
-        Err(e) if reach == Reach::Active && e.kind() == io::ErrorKind::NotConnected => {
-            return Ok(());
-        }
-        other => other?,
-    };
-    conflict(
-        &engine.request("GET", "/containers/json?all=1")?,
-        paths,
-        reach,
-    )
+    Err(io::Error::other(
+        match Containers::observe()?.holder(paths, reach)? {
+            None => return Ok(()),
+            Some(Holder::Compose) => "Корень связан с зарегистрированным проектом Compose.".into(),
+            Some(Holder::Container(name)) if reach == Reach::Active => {
+                format!("Папку держит работающий контейнер {name}. Остановите его и повторите.")
+            }
+            Some(Holder::Container(name)) => {
+                format!("Папка подключена к контейнеру {name}. Сначала удалите контейнер.")
+            }
+        },
+    ))
 }
-fn conflict(containers: &Value, paths: &[&Path], reach: Reach) -> io::Result<()> {
+fn holder(containers: &Value, paths: &[&Path], reach: Reach) -> io::Result<Option<Holder>> {
     let overlaps = |other: &Path| {
         paths
             .iter()
@@ -241,9 +289,7 @@ fn conflict(containers: &Value, paths: &[&Path], reach: Reach) -> io::Result<()>
             && let Some(cwd) = c["Labels"]["com.docker.compose.project.working_dir"].as_str()
             && overlaps(objects::host_path(cwd))
         {
-            return Err(io::Error::other(
-                "Корень связан с зарегистрированным проектом Compose.",
-            ));
+            return Ok(Some(Holder::Compose));
         }
         for mount in c["Mounts"].as_array().ok_or_else(bad)? {
             if mount["Type"] == "bind"
@@ -252,19 +298,11 @@ fn conflict(containers: &Value, paths: &[&Path], reach: Reach) -> io::Result<()>
                 ))
             {
                 let name = c["Names"][0].as_str().unwrap_or_default();
-                let name = name.trim_start_matches('/');
-                return Err(io::Error::other(match reach {
-                    Reach::Active => format!(
-                        "Папку держит работающий контейнер {name}. Остановите его и повторите."
-                    ),
-                    Reach::Declared => {
-                        format!("Папка подключена к контейнеру {name}. Сначала удалите контейнер.")
-                    }
-                }));
+                return Ok(Some(Holder::Container(name.trim_start_matches('/').into())));
             }
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 pub(crate) fn remove(
@@ -348,36 +386,58 @@ mod tests {
             ]
         }])
     }
+    fn named() -> Option<Holder> {
+        Some(Holder::Container("atlas-web-1".into()))
+    }
 
     #[test]
     fn only_a_container_that_can_hold_files_blocks_a_regenerable_object() {
         let cache = Path::new("/Work/atlas/.next/cache/webpack/0.pack");
         for state in ["running", "paused", "restarting"] {
-            let refusal = conflict(&container(state), &[cache], Reach::Active).unwrap_err();
-            assert!(refusal.to_string().contains("atlas-web-1"));
+            let found = holder(&container(state), &[cache], Reach::Active).unwrap();
+            assert_eq!(found, named());
         }
         for state in ["exited", "created", "dead"] {
-            conflict(&container(state), &[cache], Reach::Active).unwrap();
+            let found = holder(&container(state), &[cache], Reach::Active).unwrap();
+            assert_eq!(found, None);
         }
         let elsewhere = Path::new("/Work/other/target");
-        conflict(&container("running"), &[elsewhere], Reach::Active).unwrap();
+        let found = holder(&container("running"), &[elsewhere], Reach::Active).unwrap();
+        assert_eq!(found, None);
     }
 
     #[test]
     fn unique_data_also_belongs_to_stopped_containers_and_compose() {
         let root = Path::new("/Work/atlas");
-        assert!(conflict(&container("exited"), &[root], Reach::Declared).is_err());
-        let mut unbound = container("exited");
-        unbound[0]["Mounts"] = json!([]);
-        let refusal = conflict(&unbound, &[root], Reach::Declared).unwrap_err();
-        assert!(refusal.to_string().contains("Compose"));
-        conflict(&unbound, &[Path::new("/Work/other")], Reach::Declared).unwrap();
+        let mut stopped = container("exited");
+        let found = holder(&stopped, &[root], Reach::Declared).unwrap();
+        assert_eq!(found, Some(Holder::Compose));
+        stopped[0]["Labels"] = json!({});
+        assert_eq!(holder(&stopped, &[root], Reach::Declared).unwrap(), named());
+        let other = Path::new("/Work/other");
+        assert_eq!(holder(&stopped, &[other], Reach::Declared).unwrap(), None);
+    }
+
+    #[test]
+    fn a_stopped_daemon_blocks_only_decisions_about_unique_data() {
+        let path = Path::new("/Work/atlas/.runtime");
+        assert_eq!(Containers::Stopped.running_on(path).unwrap(), None);
+        assert!(
+            Containers::Stopped
+                .holder(&[path], Reach::Declared)
+                .is_err()
+        );
+        assert!(Containers::Stopped.caution(path).is_some());
+        assert_eq!(Containers::Absent.caution(path), None);
+        let live = Containers::Listed(container("exited"));
+        assert_eq!(live.running_on(path).unwrap(), None);
+        assert!(live.caution(path).unwrap().contains("Compose"));
     }
 
     #[test]
     fn an_incomplete_engine_answer_is_refused() {
         let cache = Path::new("/Work/atlas/target");
-        assert!(conflict(&json!({}), &[cache], Reach::Active).is_err());
-        assert!(conflict(&json!([{"Names": ["/x"]}]), &[cache], Reach::Active).is_err());
+        assert!(holder(&json!({}), &[cache], Reach::Active).is_err());
+        assert!(holder(&json!([{"Names": ["/x"]}]), &[cache], Reach::Active).is_err());
     }
 }

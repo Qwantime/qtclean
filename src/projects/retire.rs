@@ -156,7 +156,7 @@ pub fn apply(file: &Path, scan: &str, id: &str, home: &Path, token: &str) -> io:
 #[cfg(target_os = "macos")]
 fn recycle(path: PathBuf) -> io::Result<Outcome> {
     let target = cleanup::mac_trash(&path)?;
-    Outcome::project_move(path, target)
+    Ok(Outcome::single(path, target))
 }
 #[cfg(not(target_os = "macos"))]
 fn recycle(_: PathBuf) -> io::Result<Outcome> {

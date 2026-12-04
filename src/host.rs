@@ -122,11 +122,15 @@ pub fn git(cwd: &Path, args: &[&str]) -> io::Result<Reply> {
         "core.hooksPath=/dev/null",
     ];
     opts.extend_from_slice(args);
-    command("git", &opts, Some(cwd), 12, 4 * 1024 * 1024)
+    command("git", &opts, Some(cwd), 12, 32 * 1024 * 1024)
 }
 
 pub struct Activity(Vec<PathBuf>);
 impl Activity {
+    #[cfg(test)]
+    pub(crate) fn fixed(paths: &[&Path]) -> Self {
+        Self(paths.iter().map(|p| p.to_path_buf()).collect())
+    }
     pub fn observe() -> io::Result<Self> {
         #[cfg(unix)]
         {

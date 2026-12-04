@@ -106,13 +106,12 @@ pub struct Outcome {
     stopped: Option<String>,
 }
 
-#[cfg(target_os = "macos")]
 impl Outcome {
-    pub(crate) fn project_move(source: PathBuf, trash: Option<PathBuf>) -> io::Result<Self> {
-        Ok(Self {
+    pub(crate) fn single(source: PathBuf, trash: Option<PathBuf>) -> Self {
+        Self {
             moved: vec![Transfer { source, trash }],
             stopped: None,
-        })
+        }
     }
 }
 #[derive(Serialize)]

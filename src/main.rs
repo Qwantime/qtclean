@@ -35,6 +35,34 @@ enum Commands {
         #[arg(long)]
         scan: String,
     },
+    /// List a folder from the inventory with sizes and the owner's option for each child.
+    Contents {
+        #[command(flatten)]
+        saved: Saved,
+        #[arg(long)]
+        path: PathBuf,
+    },
+    /// Check whether objects can move to the Trash on the owner's decision.
+    OwnerPreview {
+        #[command(flatten)]
+        saved: Saved,
+        #[arg(long, required = true)]
+        path: Vec<PathBuf>,
+        /// Lift the protection of these objects for this request.
+        #[arg(long)]
+        unlock: bool,
+    },
+    /// Recheck one object and move it to the native Trash.
+    RecyclePath {
+        #[command(flatten)]
+        saved: Saved,
+        #[arg(long)]
+        path: PathBuf,
+        #[arg(long)]
+        unlock: bool,
+        #[arg(long)]
+        confirm: String,
+    },
     /// Inspect backup file metadata and prove identical sibling archives locally.
     InspectBackups {
         #[arg(long)]
@@ -128,6 +156,13 @@ enum Commands {
     },
 }
 #[derive(Args)]
+struct Saved {
+    #[arg(long)]
+    report: PathBuf,
+    #[arg(long)]
+    scan: String,
+}
+#[derive(Args)]
 struct ProjectScope {
     #[arg(long)]
     report: PathBuf,
@@ -190,6 +225,36 @@ fn run() -> io::Result<()> {
             )?;
             print(&serde_json::json!({"removed":true}))
         }
+        Commands::Contents { saved, path } => print(&qtclean::owner::contents(
+            &saved.report,
+            &saved.scan,
+            &path,
+            &home,
+        )?),
+        Commands::OwnerPreview {
+            saved,
+            path,
+            unlock,
+        } => print(&qtclean::owner::preview(
+            &saved.report,
+            &saved.scan,
+            &path,
+            &home,
+            unlock,
+        )?),
+        Commands::RecyclePath {
+            saved,
+            path,
+            unlock,
+            confirm,
+        } => print(&qtclean::owner::recycle(
+            &saved.report,
+            &saved.scan,
+            &path,
+            &home,
+            unlock,
+            &confirm,
+        )?),
         Commands::Dates { report, scan } => print(&qtclean::timeline::saved(&report, &scan)?),
         Commands::InspectBackups { path } => {
             print(&qtclean::cleanup::backup::BackupInventory::inspect(&path)?)

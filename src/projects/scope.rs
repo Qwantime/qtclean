@@ -2,7 +2,7 @@
 use crate::{
     cleanup::metadata_stamp,
     disk,
-    model::{Finding, Ticket, digest, now},
+    model::{Finding, Ticket, Verdict, digest, now},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -38,6 +38,7 @@ pub(crate) struct Row {
     pub(crate) rule: String,
     pub(crate) path: Option<PathBuf>,
     pub(crate) action: Option<Ticket>,
+    verdict: Verdict,
 }
 impl Snapshot {
     pub(super) fn sources(&self) -> io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
@@ -113,6 +114,41 @@ impl Snapshot {
     }
     pub(crate) fn contains(&self, p: &Project, id: &str) -> bool {
         p.links.iter().any(|l| l.finding_id == id)
+    }
+    fn located(&self) -> impl Iterator<Item = (&Row, &Path)> {
+        self.findings
+            .iter()
+            .filter_map(|f| Some((f, f.path.as_deref()?)))
+    }
+    /// The inventory names this path, or it lies inside a named folder or project.
+    pub(super) fn covers(&self, path: &Path) -> bool {
+        self.located().any(|(_, at)| path.starts_with(at))
+            || self.projects.iter().any(|p| path.starts_with(&p.path))
+    }
+    /// A registered project root at or below the path.
+    pub(super) fn project_within(&self, path: &Path) -> Option<&Path> {
+        self.projects
+            .iter()
+            .map(|p| p.path.as_path())
+            .find(|root| root.starts_with(path))
+    }
+    /// Protected data at, above or below the path.
+    pub(super) fn protects(&self, path: &Path) -> bool {
+        self.located().any(|(f, at)| {
+            f.verdict == Verdict::Protected && (path.starts_with(at) || at.starts_with(path))
+        })
+    }
+    /// Projects linked to the deepest finding around the path, when there are several.
+    pub(super) fn sharers(&self, path: &Path) -> Vec<&Path> {
+        let nearest = self
+            .located()
+            .filter(|(_, at)| path.starts_with(at))
+            .max_by_key(|(_, at)| at.components().count());
+        let owners = nearest.map_or(vec![], |(f, _)| self.owners(&f.id));
+        if owners.len() < 2 {
+            return vec![];
+        }
+        owners.iter().map(|p| p.path.as_path()).collect()
     }
     fn directory_owner(&self, path: &Path) -> Option<&Project> {
         self.projects
@@ -417,7 +453,7 @@ mod tests {
         };
         let id = image().id().to_owned();
         let owner = digest(root.as_os_str().as_encoded_bytes());
-        let data = json!({"schema":1,"scan_id":"s","roots":[root],"projects":[{"id":owner,"path":root,"links":[{"finding_id":id,"relation":"compose_label"}]},{"id":"second","path":other,"links":[]}],"findings":[{"id":id,"rule":"docker-image","action":t}]});
+        let data = json!({"schema":1,"scan_id":"s","roots":[root],"projects":[{"id":owner,"path":root,"links":[{"finding_id":id,"relation":"compose_label"}]},{"id":"second","path":other,"links":[]}],"findings":[{"id":id,"rule":"docker-image","action":t,"verdict":"review"}]});
         let s: Snapshot = serde_json::from_value(data.clone()).unwrap();
         let p = s.project(&owner).unwrap();
         let row = &s.findings[0];
