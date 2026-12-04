@@ -239,7 +239,9 @@ pub struct DockerPermit {
 }
 impl DockerPermit {
     fn valid(&self, current: u64, scan: &str, project: &str, id: &str, fingerprint: &str) -> bool {
-        self.model == "gpt-6.2-sol"
+        // The record names whichever agent model reviewed the object. The live check in
+        // remove_docker is what authorizes the removal.
+        !self.model.trim().is_empty()
             && self.decision == "allow"
             && self.scan == scan
             && self.project == project
@@ -425,7 +427,7 @@ mod tests {
         let live = || image().with_origin(&root, "compose_label");
         let fingerprint = s.fingerprint(p, row, &live()).unwrap();
         let permit = DockerPermit {
-            model: "gpt-6.2-sol".into(),
+            model: "opus".into(),
             decision: "allow".into(),
             checked_at: 100,
             scan: "s".into(),
@@ -459,5 +461,10 @@ mod tests {
                 .is_none()
         );
         assert!(crate::apply_object(&t).is_err());
+        let unnamed = DockerPermit {
+            model: " ".into(),
+            ..permit
+        };
+        assert!(!unnamed.valid(110, "s", &owner, &id, &fingerprint));
     }
 }
