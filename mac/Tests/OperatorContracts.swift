@@ -58,6 +58,10 @@ extension NativeContracts {
     precondition(
       phases == ["review", "execute"] && dispatched == [a.id]
         && store.history.first?.executor == SolClient.model)
+    // A finished object stays hidden until the owner checks the inventory again.
+    store.toggle(a)
+    precondition(store.picks.isEmpty)
+    try await store.refresh()
     // The model may withhold even an owner-confirmed item.
     allowExtra = true
     store.toggle(a)

@@ -447,6 +447,8 @@ final class Store: ObservableObject {
           }
           self.progress = (records.count, batch.count, item.name)
           transfers += try await self.execute(item)
+          // A permit covers one removal.
+          self.dockerPermits[item.id] = nil
           self.picks.removeValue(forKey: item.id)
           self.finished.insert(item.id)
           records.append(
