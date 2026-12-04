@@ -1,0 +1,494 @@
+//! One print-mode Claude Code process holds the whole conversation. The interactive TUI
+//! would stop at its folder trust dialog in every fresh terminal directory.
+use super::{Launch, Provider, clean_text, printable};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    io::{self, BufRead, BufReader, Write},
+    path::PathBuf,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    sync::atomic::{AtomicBool, AtomicI32, Ordering},
+};
+
+const MODEL: &str = "opus";
+const EFFORT: &str = "medium";
+const SERVER: &str = "qtclean";
+const MUTED: &str = "\x1b[38;2;163;182;199m";
+const RESET: &str = "\x1b[0m";
+const FRESH: &str = "Следующий вопрос начнёт новый диалог.";
+// The stream is printed as it arrives. Nothing here renders Markdown.
+const PLAIN: &str = "Ответ печатается в терминале как обычный текст. Пиши без разметки Markdown.";
+
+fn missing() -> io::Error {
+    io::Error::other(
+        "Claude Code не найден. Установите Claude Code и войдите: запустите claude в Терминале.",
+    )
+}
+
+fn executable() -> io::Result<PathBuf> {
+    if let Some(chosen) = std::env::var_os("QTCLEAN_CLAUDE") {
+        return Ok(chosen.into());
+    }
+    let home = PathBuf::from(
+        std::env::var_os("HOME").ok_or_else(|| io::Error::other("Нет домашней папки"))?,
+    );
+    [
+        PathBuf::from("/opt/homebrew/bin/claude"),
+        "/usr/local/bin/claude".into(),
+        home.join(".local/bin/claude"),
+        home.join(".claude/local/claude"),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+    .ok_or_else(missing)
+}
+
+fn servers(engine: &str, mcp: &[String]) -> Value {
+    json!({"mcpServers": {SERVER: {"command": engine, "args": mcp}}})
+}
+
+fn arguments(model: &str, effort: &str, servers: &Value, instructions: &str) -> Vec<String> {
+    let servers = servers.to_string();
+    let tools = format!("mcp__{SERVER}");
+    [
+        "-p",
+        "--model",
+        model,
+        "--effort",
+        effort,
+        // The subscription login stays. User settings, plugins, hooks, skills and built-in
+        // tools do not load, so the agent can call the project server alone. --safe-mode
+        // would drop that server too and --bare would demand an API key.
+        "--setting-sources",
+        "",
+        "--tools",
+        "",
+        "--disable-slash-commands",
+        "--strict-mcp-config",
+        "--mcp-config",
+        &servers,
+        "--allowedTools",
+        &tools,
+        "--permission-mode",
+        "dontAsk",
+        "--no-session-persistence",
+        "--system-prompt",
+        instructions,
+        "--input-format",
+        "stream-json",
+        "--output-format",
+        "stream-json",
+        "--include-partial-messages",
+        "--verbose",
+    ]
+    .map(String::from)
+    .into()
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Message {
+    StreamEvent {
+        event: Stream,
+    },
+    Result {
+        #[serde(default)]
+        is_error: bool,
+        #[serde(default)]
+        result: Value,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Stream {
+    ContentBlockStart {
+        content_block: Block,
+    },
+    ContentBlockDelta {
+        delta: Delta,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Block {
+    ToolUse {
+        name: String,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Delta {
+    TextDelta {
+        text: String,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Debug, PartialEq)]
+enum Ending {
+    Answered,
+    Refused(String),
+    Closed,
+    Stopped,
+}
+
+/// The visible side of a turn. It remembers whether the cursor stands inside a line.
+struct Transcript<W: Write> {
+    out: W,
+    midline: bool,
+}
+
+impl<W: Write> Transcript<W> {
+    fn new(out: W) -> Self {
+        Self {
+            out,
+            midline: false,
+        }
+    }
+
+    // Tool results quote file names. Their control sequences must not reach the terminal.
+    fn text(&mut self, text: &str) -> io::Result<()> {
+        let shown: String = text
+            .chars()
+            .filter(|c| matches!(c, '\n' | '\t') || printable(*c))
+            .collect();
+        if let Some(last) = shown.chars().last() {
+            self.midline = last != '\n';
+        }
+        self.out.write_all(shown.as_bytes())?;
+        self.out.flush()
+    }
+
+    fn finish(&mut self) -> io::Result<()> {
+        if std::mem::take(&mut self.midline) {
+            self.out.write_all(b"\n")?;
+        }
+        self.out.flush()
+    }
+
+    fn line(&mut self, text: &str) -> io::Result<()> {
+        self.finish()?;
+        writeln!(self.out, "{text}")?;
+        self.out.flush()
+    }
+
+    /// Renders one stream-json line. Returns how the turn ended once its result arrives.
+    fn event(&mut self, line: &[u8]) -> io::Result<Option<Ending>> {
+        let Ok(message) = serde_json::from_slice(line) else {
+            return Ok(None);
+        };
+        match message {
+            Message::StreamEvent {
+                event:
+                    Stream::ContentBlockDelta {
+                        delta: Delta::TextDelta { text },
+                    },
+            } => self.text(&text)?,
+            Message::StreamEvent {
+                event:
+                    Stream::ContentBlockStart {
+                        content_block: Block::ToolUse { name },
+                    },
+            } => {
+                let prefix = format!("mcp__{SERVER}__");
+                let tool = clean_text(name.strip_prefix(&prefix).unwrap_or(&name));
+                self.line(&format!("{MUTED}· {tool}{RESET}"))?;
+            }
+            Message::Result {
+                is_error: false, ..
+            } => return Ok(Some(Ending::Answered)),
+            Message::Result { result, .. } => {
+                let reason = result.as_str().unwrap_or_default();
+                return Ok(Some(Ending::Refused(reason.into())));
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+}
+
+// The agent process a running turn may stop, and whether the owner asked for that.
+static AGENT: AtomicI32 = AtomicI32::new(0);
+static PRESSED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(unix)]
+extern "C" fn interrupt(_: libc::c_int) {
+    let again = PRESSED.swap(true, Ordering::SeqCst);
+    let pid = AGENT.load(Ordering::SeqCst);
+    if pid > 0 {
+        let signal = if again { libc::SIGKILL } else { libc::SIGTERM };
+        unsafe {
+            libc::kill(pid, signal);
+        }
+    }
+}
+
+/// Ctrl-C reaches the whole foreground group. During a turn it has to end the agent and
+/// spare the console. A handler function does both: unlike SIG_IGN it is reset by exec,
+/// so the agent keeps the default disposition.
+struct Watch {
+    #[cfg(unix)]
+    before: libc::sighandler_t,
+}
+
+impl Watch {
+    fn start() -> Self {
+        PRESSED.store(false, Ordering::SeqCst);
+        Self {
+            #[cfg(unix)]
+            before: unsafe {
+                libc::signal(libc::SIGINT, interrupt as *const () as libc::sighandler_t)
+            },
+        }
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        unsafe {
+            libc::signal(libc::SIGINT, self.before);
+        }
+    }
+}
+
+struct Conversation {
+    process: Child,
+    questions: ChildStdin,
+    events: BufReader<ChildStdout>,
+}
+
+impl Conversation {
+    fn start(launch: &Launch, model: &str, effort: &str) -> io::Result<Self> {
+        let servers = servers(&launch.engine, &launch.mcp);
+        let instructions = format!("{}\n{PLAIN}", launch.instructions);
+        let mut process = Command::new(executable()?)
+            .current_dir(&launch.cwd)
+            .args(arguments(model, effort, &servers, &instructions))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|error| match error.kind() {
+                io::ErrorKind::NotFound => missing(),
+                _ => io::Error::other(format!("Claude Code не запустился: {error}.")),
+            })?;
+        let pipes = process.stdin.take().zip(process.stdout.take());
+        let (questions, answers) = pipes.ok_or_else(|| io::Error::other("Нет канала Claude"))?;
+        Ok(Self {
+            process,
+            questions,
+            events: BufReader::new(answers),
+        })
+    }
+
+    fn turn(&mut self, question: &str, page: &mut Transcript<impl Write>) -> Ending {
+        AGENT.store(self.process.id() as i32, Ordering::SeqCst);
+        let ending = self.exchange(question, page);
+        AGENT.store(0, Ordering::SeqCst);
+        match ending {
+            _ if PRESSED.load(Ordering::SeqCst) => Ending::Stopped,
+            Ok(ending) => ending,
+            Err(_) => Ending::Closed,
+        }
+    }
+
+    fn exchange(
+        &mut self,
+        question: &str,
+        page: &mut Transcript<impl Write>,
+    ) -> io::Result<Ending> {
+        let message = json!({"type":"user","message":{"role":"user","content":question}});
+        writeln!(self.questions, "{message}")?;
+        self.questions.flush()?;
+        let mut line = Vec::new();
+        while !PRESSED.load(Ordering::SeqCst) {
+            line.clear();
+            if self.events.read_until(b'\n', &mut line)? == 0 {
+                return Ok(Ending::Closed);
+            }
+            if let Some(ending) = page.event(&line)? {
+                return Ok(ending);
+            }
+        }
+        Ok(Ending::Stopped)
+    }
+
+    fn close(mut self) -> String {
+        drop(self.questions);
+        let _ = self.process.kill();
+        self.process
+            .wait()
+            .map_or_else(|error| error.to_string(), |status| status.to_string())
+    }
+}
+
+pub(super) struct Claude {
+    model: String,
+    effort: String,
+    conversation: Option<Conversation>,
+}
+
+impl Claude {
+    pub(super) fn new(model: Option<String>, effort: Option<String>) -> Self {
+        Self {
+            model: model.unwrap_or_else(|| MODEL.into()),
+            effort: effort.unwrap_or_else(|| EFFORT.into()),
+            conversation: None,
+        }
+    }
+}
+
+impl Provider for Claude {
+    fn answer(&mut self, launch: &Launch, question: &str) -> io::Result<()> {
+        let _watch = Watch::start();
+        let mut conversation = match self.conversation.take() {
+            Some(open) => open,
+            None => Conversation::start(launch, &self.model, &self.effort)?,
+        };
+        let mut page = Transcript::new(io::stdout().lock());
+        let ending = conversation.turn(question, &mut page);
+        if ending == Ending::Answered {
+            self.conversation = Some(conversation);
+            return page.finish();
+        }
+        let status = conversation.close();
+        page.line(&match ending {
+            Ending::Refused(reason) => {
+                let reason = clean_text(reason.trim_end_matches('.'));
+                let cause = if reason.is_empty() {
+                    reason
+                } else {
+                    format!(": {reason}")
+                };
+                format!(
+                    "Claude не смог ответить{cause}. Запустите claude в Терминале, проверьте вход и лимит подписки. {FRESH}"
+                )
+            }
+            Ending::Stopped => format!("Ответ остановлен. {FRESH}"),
+            _ => format!(
+                "Claude Code завершился ({status}), не закончив ответ. Запустите claude в Терминале и проверьте вход. {FRESH}"
+            ),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arguments_isolate_the_agent_and_keep_one_streaming_conversation() {
+        let mcp = ["mcp", "--desk", "/tmp/qc/desk.json"].map(String::from);
+        let servers = servers("/Apps/QtClean.app/Contents/MacOS/qtclean-engine", &mcp);
+        assert_eq!(
+            servers,
+            json!({"mcpServers":{"qtclean":{
+                "command":"/Apps/QtClean.app/Contents/MacOS/qtclean-engine",
+                "args":["mcp","--desk","/tmp/qc/desk.json"]}}})
+        );
+        let expected = [
+            "-p",
+            "--model",
+            "opus",
+            "--effort",
+            "medium",
+            "--setting-sources",
+            "",
+            "--tools",
+            "",
+            "--disable-slash-commands",
+            "--strict-mcp-config",
+            "--mcp-config",
+            &servers.to_string(),
+            "--allowedTools",
+            "mcp__qtclean",
+            "--permission-mode",
+            "dontAsk",
+            "--no-session-persistence",
+            "--system-prompt",
+            "guide\nbrief",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--include-partial-messages",
+            "--verbose",
+        ];
+        assert_eq!(
+            arguments("opus", "medium", &servers, "guide\nbrief"),
+            expected
+        );
+        let tuned = Claude::new(Some("haiku".into()), None);
+        assert_eq!(
+            (tuned.model.as_str(), tuned.effort.as_str()),
+            ("haiku", EFFORT)
+        );
+    }
+
+    fn play(lines: &[&str]) -> (String, Vec<Ending>) {
+        let mut page = Transcript::new(Vec::new());
+        let endings = lines
+            .iter()
+            .filter_map(|line| page.event(line.as_bytes()).unwrap())
+            .collect();
+        (String::from_utf8(page.out).unwrap(), endings)
+    }
+
+    #[test]
+    fn a_turn_streams_text_marks_tool_calls_and_ends_on_its_result() {
+        let (shown, endings) = play(&[
+            r#"{"type":"system","subtype":"init","tools":["mcp__qtclean__inventory"]}"#,
+            r#"{"type":"stream_event","event":{"type":"message_start","message":{}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Смотрю "}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"связи"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t","name":"mcp__qtclean__inventory","input":{}}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{}"}}}"#,
+            r#"{"type":"assistant","message":{"content":[{"type":"text","text":"Смотрю связи"}]}}"#,
+            r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"[]"}]}}"#,
+            "warning printed by a wrapper",
+            r#"{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","name":"Bash"}}}"#,
+            r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Готово.\n"}}}"#,
+            r#"{"uuid":"u","is_error":false,"result":"Готово.","subtype":"success","type":"result"}"#,
+        ]);
+        assert_eq!(
+            shown,
+            format!("Смотрю связи\n{MUTED}· inventory{RESET}\n{MUTED}· Bash{RESET}\nГотово.\n")
+        );
+        assert_eq!(endings, [Ending::Answered]);
+    }
+
+    #[test]
+    fn terminal_controls_in_agent_text_are_dropped() {
+        let text = json!({"type":"stream_event","event":{"type":"content_block_delta",
+            "delta":{"type":"text_delta","text":"a\u{1b}[2J\u{202e}b\r\n\tc"}}});
+        let tool = json!({"type":"stream_event","event":{"type":"content_block_start",
+            "content_block":{"type":"tool_use","name":"mcp__qtclean__in\u{1b}[31mspect"}}});
+        let (shown, _) = play(&[&text.to_string(), &tool.to_string()]);
+        assert_eq!(shown, format!("a[2Jb\n\tc\n{MUTED}· in[31mspect{RESET}\n"));
+    }
+
+    #[test]
+    fn an_error_result_ends_the_turn_with_its_reason() {
+        let refused = r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}"#;
+        let silent = r#"{"type":"result","subtype":"error_during_execution","is_error":true}"#;
+        assert_eq!(
+            play(&[refused, silent]).1,
+            [
+                Ending::Refused("Not logged in · Please run /login".into()),
+                Ending::Refused(String::new())
+            ]
+        );
+    }
+}

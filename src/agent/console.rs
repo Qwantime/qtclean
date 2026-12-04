@@ -1,4 +1,5 @@
 //! The PTY opens locally. Only the first submitted question starts an agent conversation.
+mod claude;
 mod codex;
 use super::{field, invalid};
 use serde_json::Value;
@@ -10,6 +11,7 @@ use std::{
 /// The owner's agent CLI that answers in the project terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Agent {
+    Claude,
     Codex,
 }
 
@@ -17,8 +19,9 @@ impl std::str::FromStr for Agent {
     type Err = &'static str;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
+            "claude" => Ok(Self::Claude),
             "codex" => Ok(Self::Codex),
-            _ => Err("ожидается codex"),
+            _ => Err("ожидается claude или codex"),
         }
     }
 }
@@ -163,6 +166,7 @@ pub fn run(
     }
     println!("\x1b[38;2;163;182;199mВведите вопрос о проекте и нажмите Return.\x1b[0m");
     let mut provider: Box<dyn Provider> = match agent {
+        Agent::Claude => Box::new(claude::Claude::new(model, effort)),
         Agent::Codex => Box::new(codex::Codex::new(model, effort)),
     };
     while let Some(line) = question()? {

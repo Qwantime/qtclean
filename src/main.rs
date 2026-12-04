@@ -74,7 +74,7 @@ enum Commands {
         report_dir: PathBuf,
         #[arg(long)]
         parent: i32,
-        #[arg(long, value_name = "codex", default_value = "codex")]
+        #[arg(long, value_name = "claude|codex", default_value = "claude")]
         agent: qtclean::agent::console::Agent,
         /// Model id or alias. Each provider has its own default.
         #[arg(long)]
