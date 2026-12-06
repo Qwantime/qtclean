@@ -125,6 +125,9 @@ fn into_volume(
                     "Том {volume} не пуст. Чтобы заменить его содержимое, повторите с --replace."
                 )));
             }
+            // What the volume holds is gone for good once it is emptied, so the stream is first
+            // read from end to end to prove that the repository can supply all of it.
+            restic.dump(snapshot.id(), stream, None)?;
             docker.wipe(volume)?;
             report.replaced = true;
         }
@@ -134,7 +137,7 @@ fn into_volume(
     }
     let (reader, writer) = io::pipe()?;
     let (dumped, unpacked) = thread::scope(|scope| {
-        let dump = scope.spawn(|| restic.dump(snapshot.id(), stream, writer));
+        let dump = scope.spawn(|| restic.dump(snapshot.id(), stream, Some(writer)));
         let unpacked = docker.unpack(volume, reader);
         let dumped = dump
             .join()
@@ -142,11 +145,14 @@ fn into_volume(
         (dumped, unpacked)
     });
     // Either side may be the cause: restic stops when tar no longer reads, and tar complains of
-    // a short stream when restic stops. Both are told.
-    let failure = match (unpacked, dumped) {
+    // a short stream when restic stops. Both are told, unless both say the same.
+    let failure = match (
+        unpacked.map_err(|e| e.to_string()),
+        dumped.map_err(|e| e.to_string()),
+    ) {
         (Ok(()), Ok(())) => return Ok(()),
-        (Err(tar), Err(restic)) => format!("{tar} {restic}"),
-        (Err(only), Ok(())) | (Ok(()), Err(only)) => only.to_string(),
+        (Err(tar), Err(restic)) if tar != restic => format!("{tar} {restic}"),
+        (Err(only), _) | (_, Err(only)) => only,
     };
     Err(io::Error::other(format!(
         "{failure} Том {volume} мог остаться заполненным не до конца."

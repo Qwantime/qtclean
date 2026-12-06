@@ -227,9 +227,16 @@ impl Restic {
         let ended = self.exec(args, Sink::Lines(&mut each), None)?;
         Ok((ended, summary.and_then(|s| serde_json::from_value(s).ok())))
     }
-    /// Writes one file of a snapshot into a pipe.
-    pub(super) fn dump(&self, snapshot: &str, file: &str, into: PipeWriter) -> io::Result<()> {
-        let ended = self.exec(&["dump", snapshot, file], Sink::Pipe(into), None)?;
+    /// Writes one file of a snapshot into a pipe. Without a pipe the file is only read, which
+    /// proves it can be: restic checks the hash of every block it reads.
+    pub(super) fn dump(
+        &self,
+        snapshot: &str,
+        file: &str,
+        into: Option<PipeWriter>,
+    ) -> io::Result<()> {
+        let sink = into.map_or(Sink::Nowhere, Sink::Pipe);
+        let ended = self.exec(&["dump", snapshot, file], sink, None)?;
         if ended.code == Some(0) {
             Ok(())
         } else {

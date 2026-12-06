@@ -6,7 +6,7 @@ use std::{io, path::Path, time::Duration};
 
 /// A listing never takes a lock, so it works beside a running backup. The limit keeps a
 /// status request from hanging on a repository that stopped answering.
-const LISTING: Duration = Duration::from_secs(120);
+const LISTING: Duration = Duration::from_secs(60);
 
 /// A tag `key:value`. restic separates tags with commas, so a value keeps its own escaped.
 pub(super) fn tag(key: &str, value: &str) -> String {

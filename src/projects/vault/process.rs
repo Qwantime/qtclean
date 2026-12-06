@@ -71,6 +71,7 @@ pub(super) enum Feed<'a> {
 pub(super) enum Sink<'a> {
     Lines(&'a mut (dyn FnMut(&[u8]) + Send)),
     Pipe(PipeWriter),
+    Nowhere,
 }
 pub(super) struct Ended {
     pub code: Option<i32>,
@@ -96,8 +97,14 @@ impl Watch {
             }
             let handler = note as extern "C" fn(libc::c_int) as libc::sighandler_t;
             // SAFETY: the handler only stores an integer, which is safe inside a signal.
-            let previous = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP]
-                .map(|signal| (signal, unsafe { libc::signal(signal, handler) }));
+            let previous = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP].map(|signal| unsafe {
+                let before = libc::signal(signal, handler);
+                // A signal this process was started to ignore, as under `nohup`, stays ignored.
+                if before == libc::SIG_IGN {
+                    libc::signal(signal, libc::SIG_IGN);
+                }
+                (signal, before)
+            });
             Self { previous }
         }
         #[cfg(not(unix))]
@@ -202,6 +209,7 @@ pub(super) fn run(
     let (stdout, lines) = match sink {
         Sink::Lines(each) => (Stdio::piped(), Some(each)),
         Sink::Pipe(pipe) => (pipe.into(), None),
+        Sink::Nowhere => (Stdio::null(), None),
     };
     command.stdin(stdin).stdout(stdout).stderr(Stdio::piped());
     let mut child = Running(command.spawn().map_err(|e| match e.kind() {
