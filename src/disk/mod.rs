@@ -50,6 +50,27 @@ pub fn measure<'a>(groups: &[(&Path, &[&'a Path])]) -> Vec<(&'a Path, (u64, bool
     .collect()
 }
 
+/// Total and available bytes of the volume that holds `path`.
+pub fn volume(path: &Path) -> Option<(u64, u64)> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let path = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+        let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+        if unsafe { libc::statfs(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+            return None;
+        }
+        let stat = unsafe { stat.assume_init() };
+        let block = u64::from(stat.f_bsize);
+        Some((stat.f_blocks * block, stat.f_bavail * block))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 pub fn small_file(path: &Path, cap: u64) -> io::Result<Vec<u8>> {
     use std::io::Read;
     if !real_file(path) {

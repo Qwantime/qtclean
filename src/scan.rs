@@ -2,7 +2,7 @@ use crate::{
     catalog::Catalog,
     disk, docker,
     host::Activity,
-    model::{Finding, Report},
+    model::{Finding, Report, Volume},
     worktrees,
 };
 use std::{
@@ -10,7 +10,38 @@ use std::{
     io,
     path::{Path, PathBuf},
     thread,
+    time::{Duration, Instant},
 };
+
+/// With `QTCLEAN_TRACE` set, the time of every stage goes to stderr; stdout stays the report.
+struct Trace {
+    on: bool,
+    began: Instant,
+    mark: Instant,
+}
+impl Trace {
+    fn start() -> Self {
+        let now = Instant::now();
+        Self {
+            on: std::env::var_os("QTCLEAN_TRACE").is_some(),
+            began: now,
+            mark: now,
+        }
+    }
+    fn print(&self, stage: &str, spent: Duration) {
+        if self.on {
+            eprintln!("qtclean trace: {stage} {} ms", spent.as_millis());
+        }
+    }
+    /// The time since the previous stage ended.
+    fn stage(&mut self, stage: &str) {
+        self.print(stage, self.mark.elapsed());
+        self.mark = Instant::now();
+    }
+    fn total(&self) {
+        self.print("total", self.began.elapsed());
+    }
+}
 
 fn measure_all(rows: Vec<Finding>, roots: &[PathBuf], home: &Path) -> Vec<Finding> {
     let paths: HashSet<_> = rows
@@ -53,6 +84,7 @@ pub fn run(
     workspace_only: bool,
     include_docker: bool,
 ) -> io::Result<Report> {
+    let mut trace = Trace::start();
     let catalog = Catalog::load(rules)?;
     let mut roots = Vec::new();
     let mut warnings = Vec::new();
@@ -86,13 +118,18 @@ pub fn run(
     let mut index = crate::projects::Index::default();
     let mut manifests = Vec::new();
     let mut rows = thread::scope(|scope| {
-        let daemon =
-            (include_docker && !workspace_only).then(|| scope.spawn(|| docker::inventory(!quick)));
+        let daemon = (include_docker && !workspace_only).then(|| {
+            scope.spawn(|| {
+                let began = Instant::now();
+                (docker::inventory(!quick), began.elapsed())
+            })
+        });
         let mut hits = if workspace_only {
             vec![]
         } else {
             catalog.home(home)
         };
+        trace.stage("rules");
         if !quick {
             let repos = crate::discovery::discover(
                 &roots,
@@ -101,7 +138,9 @@ pub fn run(
                 &mut hits,
                 &mut warnings,
             );
+            trace.stage("discovery");
             let activity = Activity::observe().ok();
+            trace.stage("activity");
             hits.extend(worktrees::inspect(
                 &mut index,
                 &repos,
@@ -109,15 +148,22 @@ pub fn run(
                 activity.as_ref(),
                 &mut warnings,
             ));
+            trace.stage("worktrees");
             index.add_manifests(&manifests);
             hits.extend(crate::projects::libraries::inspect(
                 &manifests,
                 &mut warnings,
             ));
+            trace.stage("libraries");
         }
         let mut rows = measure_all(hits, &roots, home);
+        trace.stage("measuring");
         if let Some(task) = daemon {
-            match task.join().unwrap() {
+            let (inventory, spent) = task.join().unwrap();
+            // Docker runs beside the stages above; only the wait for it adds to the total.
+            trace.print("docker", spent);
+            trace.stage("docker wait");
+            match inventory {
                 Ok((v, note)) => {
                     rows.extend(v);
                     warnings.extend(note);
@@ -135,6 +181,7 @@ pub fn run(
         rows
     });
     index.connect(&mut rows, &roots);
+    trace.stage("linking");
     if !quick
         && !workspace_only
         && let Err(e) = index.sessions(home, &roots, &mut rows)
@@ -147,7 +194,8 @@ pub fn run(
     {
         warnings.push(format!("Сессии Claude Code не прочитаны: {e}"));
     }
-    Ok(Report::finish(
+    trace.stage("sessions");
+    let report = Report::finish(
         catalog.revision(),
         quick,
         roots,
@@ -155,5 +203,9 @@ pub fn run(
         index.finish(),
         rows,
         warnings,
-    ))
+    )
+    .with_volume(disk::volume(home).map(|(total, free)| Volume { total, free }));
+    trace.stage("report");
+    trace.total();
+    Ok(report)
 }

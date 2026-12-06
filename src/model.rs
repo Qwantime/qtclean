@@ -274,6 +274,13 @@ impl Finding {
     }
 }
 
+/// Bytes on the volume that holds the home folder; `free` is what the user may still write.
+#[derive(Serialize)]
+pub struct Volume {
+    pub total: u64,
+    pub free: u64,
+}
+
 #[derive(Serialize)]
 pub struct Report {
     schema: u8,
@@ -286,6 +293,9 @@ pub struct Report {
     projects: Vec<Project>,
     findings: Vec<Finding>,
     warnings: Vec<String>,
+    /// Absent in reports saved by older versions and where the system does not tell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    volume: Option<Volume>,
 }
 impl Report {
     pub fn finish(
@@ -317,6 +327,12 @@ impl Report {
             projects,
             findings,
             warnings,
+            volume: None,
         }
+    }
+    /// Attached once `scan_id` is settled, so the id never depends on the free space.
+    pub fn with_volume(mut self, volume: Option<Volume>) -> Self {
+        self.volume = volume;
+        self
     }
 }

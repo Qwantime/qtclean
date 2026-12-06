@@ -706,3 +706,48 @@ fn project_dependencies_protect_consumed_sources_and_retirement() {
         assert_eq!(fs::read(library.join("source")).unwrap(), b"original");
     }
 }
+#[test]
+fn stage_times_go_to_stderr_and_the_report_stays_one_document() {
+    let (_tmp, home) = temp();
+    let project = home.join("project");
+    fs::create_dir_all(project.join("node_modules/pack")).unwrap();
+    fs::write(project.join("package.json"), "{}").unwrap();
+    let scan = |trace: bool| {
+        let mut engine = Command::new(env!("CARGO_BIN_EXE_qtclean"));
+        engine.env("HOME", &home).env_remove("QTCLEAN_TRACE");
+        if trace {
+            engine.env("QTCLEAN_TRACE", "1");
+        }
+        engine
+            .args(["scan", "--no-docker", "--root", text(&project)])
+            .output()
+            .unwrap()
+    };
+    let out = scan(true);
+    let trace = String::from_utf8(out.stderr.clone()).unwrap();
+    for stage in [
+        "discovery",
+        "activity",
+        "worktrees",
+        "measuring",
+        "linking",
+        "sessions",
+        "total",
+    ] {
+        let line = format!("qtclean trace: {stage} ");
+        assert!(
+            trace
+                .lines()
+                .any(|l| l.starts_with(&line) && l.ends_with(" ms")),
+            "{stage}: {trace}"
+        );
+    }
+    let report = json_out(out);
+    assert_eq!(report["findings"][0]["rule"], "node-modules");
+    #[cfg(target_os = "macos")]
+    {
+        let (total, free) = (&report["volume"]["total"], &report["volume"]["free"]);
+        assert!(free.as_u64() > Some(0) && total.as_u64() >= free.as_u64());
+    }
+    assert!(scan(false).stderr.is_empty());
+}
