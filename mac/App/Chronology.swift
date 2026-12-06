@@ -27,9 +27,9 @@ struct Assessment: Codable {
     }
     var tint: Color {
       switch self {
-      case .current: .green
-      case .superseded: .orange
-      case .review: .secondary
+      case .current: Theme.kelp
+      case .superseded: Theme.amber
+      case .review: Theme.spray
       }
     }
   }
@@ -40,6 +40,13 @@ struct Assessment: Codable {
     guard let time, time > 0 else { return "Дата неизвестна" }
     return Date(timeIntervalSince1970: time).formatted(
       .dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "ru_RU")))
+  }
+}
+extension Date {
+  /// A day and a time in the language of the interface.
+  var stamp: String {
+    formatted(
+      Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Locale(identifier: "ru_RU")))
   }
 }
 enum InventoryOrder: String, CaseIterable, Identifiable {
@@ -73,15 +80,13 @@ struct OrderPicker: View {
       }
     } label: {
       Label(order.label, systemImage: "arrow.up.arrow.down")
-    }.fixedSize().controlSize(.small).accessibilityLabel("Сортировка · " + order.label)
+    }.quietMenu().accessibilityLabel("Сортировка · " + order.label)
   }
 }
 struct StatusLabel: View {
   let assessment: Assessment
   var body: some View {
-    Label(assessment.state.label, systemImage: assessment.state.icon).font(
-      .caption.weight(.semibold)
-    )
-    .foregroundStyle(assessment.state.tint).help(assessment.reason)
+    Label(assessment.state.label, systemImage: assessment.state.icon).font(Theme.label)
+      .foregroundStyle(assessment.state.tint).lineLimit(1).help(assessment.reason)
   }
 }

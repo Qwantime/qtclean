@@ -68,8 +68,10 @@ struct Finding: Codable, Identifiable {
     guard let bytes else { return "—" }
     return (partial ? "≥ " : "") + Self.format(bytes)
   }
+  /// The interface speaks Russian whatever the system language is.
   static func format(_ bytes: Int64) -> String {
-    ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    bytes.formatted(
+      .byteCount(style: .file, spellsOutZero: false).locale(Locale(identifier: "ru_RU")))
   }
   var shortPath: String? { path.map { ($0 as NSString).abbreviatingWithTildeInPath } }
 }
@@ -236,9 +238,13 @@ struct InventoryIndex {
   private(set) var projects: [Project] = []
   /// Measured leftovers linked to each project. A folder inside another linked folder counts once.
   private(set) var weights: [String: Int64] = [:]
+  /// Everything measured on this disk, counted once. Docker objects live inside the disk image
+  /// of its virtual machine, which is one file among the findings.
+  private(set) var found: Int64 = 0
   init(_ report: Report?) {
     guard let report else { return }
     items = Dictionary(uniqueKeysWithValues: report.findings.map { ($0.id, $0) })
+    found = weight(Set(report.findings.filter { $0.path != nil || $0.group != .docker }.map(\.id)))
     let unsorted = report.projects ?? []
     for project in unsorted {
       let ids = Set(project.links.map(\.findingId))
@@ -255,11 +261,9 @@ struct InventoryIndex {
   func ids(in project: Project) -> Set<String> { memberships[project.id] ?? [] }
   func weight(_ ids: Set<String>) -> Int64 {
     let rows = ids.compactMap { items[$0] }
-    let folders = rows.compactMap(\.path)
+    let folders = rows.compactMap { $0.path.map { $0 + "/" } }
     return rows.reduce(0) { sum, row in
-      let nested = row.path.map { path in
-        folders.contains { path != $0 && path.hasPrefix($0 + "/") }
-      }
+      let nested = row.path.map { path in folders.contains { path.hasPrefix($0) } }
       return nested == true ? sum : sum + (row.bytes ?? 0)
     }
   }

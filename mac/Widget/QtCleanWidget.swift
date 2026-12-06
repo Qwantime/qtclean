@@ -1,16 +1,6 @@
 import WidgetKit
 import SwiftUI
 
-private struct DiskSpace: Codable {
-    let free: Int64
-    let total: Int64
-    static func measure() -> Self? {
-        let volume = FileManager.default.homeDirectoryForCurrentUser
-        guard let values = try? volume.resourceValues(forKeys: [.volumeAvailableCapacityKey, .volumeTotalCapacityKey]),
-              let free = values.volumeAvailableCapacity, let total = values.volumeTotalCapacity, total > 0 else { return nil }
-        return .init(free: Int64(free), total: Int64(total))
-    }
-}
 private struct Entry: TimelineEntry, Codable {
     let date: Date
     let disk: DiskSpace?
@@ -33,25 +23,31 @@ private struct SummaryView: View {
     @Environment(\.widgetFamily) var family
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Label("QtClean", systemImage: "externaldrive").font(.headline).foregroundStyle(.teal)
+            Label("QtClean", systemImage: "water.waves").font(Theme.strong).foregroundStyle(Theme.current)
             Spacer()
             if let space = entry.disk {
-                Text("Свободно на диске").font(.caption).foregroundStyle(.secondary)
+                Text("Свободно на диске").font(Theme.note).foregroundStyle(Theme.mist)
                 Text(ByteCountFormatter.string(fromByteCount: space.free, countStyle: .file))
-                    .font(.system(.title, design: .rounded, weight: .semibold)).minimumScaleFactor(0.7)
-                ProgressView(value: Double(space.free), total: Double(space.total)).tint(.teal)
+                    .font(Theme.sounding(26)).minimumScaleFactor(0.7)
+                // The waterline: used space is the water.
+                Capsule().fill(Theme.trench).frame(height: 6).overlay(alignment: .leading) {
+                    Capsule().fill(Theme.tide).frame(height: 6)
+                        .scaleEffect(x: Double(space.used) / Double(space.total), y: 1, anchor: .leading)
+                }
                 if family == .systemMedium {
                     if let summary = entry.summary {
-                        Text("Находок: \(summary.findings) · \(summary.scannedAt.formatted(date: .abbreviated, time: .shortened))").font(.caption)
+                        Text("Находок: \(summary.findings) · \(summary.scannedAt.formatted(date: .abbreviated, time: .shortened))")
+                            .font(Theme.note).foregroundStyle(Theme.spray)
                     } else {
-                        Text("Открыть последний отчёт").font(.caption).foregroundStyle(.secondary)
+                        Text("Открыть последний отчёт").font(Theme.note).foregroundStyle(Theme.mist)
                     }
                 }
             } else {
-                Text("Открыть проверку").font(.headline)
+                Text("Открыть проверку").font(Theme.strong)
             }
         }.frame(maxWidth: .infinity, alignment: .leading)
-        .containerBackground(.background, for: .widget)
+        .foregroundStyle(Theme.foam)
+        .containerBackground(Theme.abyss, for: .widget)
         .widgetURL(URL(string: "qtclean://inventory"))
     }
 }
