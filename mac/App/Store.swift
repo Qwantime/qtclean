@@ -52,7 +52,9 @@ final class Store: ObservableObject {
   func loadOwnerOptions(_ items: [Finding]) async {
     let paths = items.filter(\.ownerDecides).compactMap(\.path).filter { ownerOptions[$0] == nil }
     do { try await ownerPreview(paths, unlock: false) } catch {
-      if !Task.isCancelled { message = "Варианты для папок недоступны. " + error.localizedDescription }
+      if !Task.isCancelled {
+        message = "Варианты для папок недоступны. " + error.localizedDescription
+      }
     }
   }
   func loadFolder(_ path: String, reload: Bool = false) async throws -> FolderListing {

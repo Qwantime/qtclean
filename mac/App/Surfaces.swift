@@ -142,12 +142,13 @@ struct SheetFrame<Content: View, Actions: View>: View {
             .fixedSize(horizontal: false, vertical: true)
         }
       }
-      .padding(.horizontal, 20).padding(.top, 18).padding(.bottom, Theme.Fathom.three)
+      .padding(.horizontal, Theme.Fathom.five).padding(.top, Theme.Fathom.four).padding(
+        .bottom, Theme.Fathom.three)
       Seam()
       content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       Seam()
       HStack(spacing: Theme.Fathom.two) { actions }
-        .padding(.horizontal, 20).frame(height: 56).background(Theme.abyss)
+        .padding(.horizontal, Theme.Fathom.five).frame(height: 56).background(Theme.abyss)
     }
     .nightWater()
   }

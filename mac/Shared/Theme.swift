@@ -28,6 +28,8 @@ enum Theme {
   static let seam = Color.white.opacity(0.06)
   static let rim = Color.white.opacity(0.10)
   static let glint = Color.white.opacity(0.18)
+  /// The light a pointer brings to a filled control.
+  static let sheen = Color.white.opacity(0.08)
 
   // Signals.
   /// The single accent: focus, links, live state, the agent.
@@ -71,12 +73,15 @@ enum Theme {
   static func sounding(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
     .system(size: size, weight: weight, design: .rounded).monospacedDigit()
   }
-  static let display = sounding(34)
   static let title = Font.system(size: 26, weight: .semibold, design: .rounded)
   static let heading = Font.system(size: 20, weight: .semibold, design: .rounded)
   static let lead = Font.system(size: 16, weight: .medium)
   static let body = Font.system(size: 13)
   static let strong = Font.system(size: 13, weight: .medium)
+  /// The label of a button that acts.
+  static let action = Font.system(size: 13, weight: .semibold)
+  /// The name of the app beside its mark.
+  static let brand = Font.system(size: 16, weight: .semibold, design: .rounded)
   static let note = Font.system(size: 11)
   static let label = Font.system(size: 11, weight: .medium)
   static let path = Font.system(size: 11, design: .monospaced)
@@ -90,8 +95,6 @@ enum Theme {
     static let stone: CGFloat = 8
     /// Panels inside a page.
     static let slab: CGFloat = 12
-    /// The hero and sheets.
-    static let hull: CGFloat = 16
   }
 
   /// Spacing on a four-point lead line.
@@ -101,8 +104,9 @@ enum Theme {
     static let two: CGFloat = 8
     static let three: CGFloat = 12
     static let four: CGFloat = 16
+    /// The gutter of a page.
+    static let five: CGFloat = 20
     static let six: CGFloat = 24
-    static let eight: CGFloat = 32
   }
 
   enum Size {
@@ -133,6 +137,8 @@ enum Theme {
     static let wave: Double = 7
     /// Seconds for the sonar to cross the waterline.
     static let sonar: Double = 2.4
+    /// The live dot of a running check breathes by opacity alone.
+    static let breath = Animation.easeInOut(duration: 0.9).repeatForever(autoreverses: true)
   }
 }
 

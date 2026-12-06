@@ -66,8 +66,8 @@ struct ReviewPanel: View {
       directory: item.hasBackupInventory ? nil : item.path)
   }
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(spacing: 7) {
+    VStack(alignment: .leading, spacing: Theme.Fathom.three) {
+      HStack(spacing: Theme.Fathom.two) {
         Image(systemName: "bubble.left.and.text.bubble.right.fill").foregroundStyle(Theme.current)
         Text("\(AgentClient.name) · \(AgentClient.model)").font(Theme.lead)
         Spacer()
@@ -92,12 +92,12 @@ struct ReviewPanel: View {
           entry?.turns.isEmpty == false ? "Уточнить по ответу…" : "Что это и можно ли убрать?"
         ).foregroundStyle(Theme.mist), axis: .vertical
       )
-      .textFieldStyle(.plain).font(Theme.body).lineLimit(1...3).padding(9)
+      .textFieldStyle(.plain).font(Theme.body).lineLimit(1...3).padding(Theme.Fathom.two)
       .background(Theme.trench, in: RoundedRectangle(cornerRadius: Theme.Radius.stone))
       .overlay { RoundedRectangle(cornerRadius: Theme.Radius.stone).strokeBorder(Theme.seam) }
       .onSubmit(ask).accessibilityLabel("Вопрос \(AgentClient.name) об этой находке")
       if waiting {
-        HStack(spacing: 7) {
+        HStack(spacing: Theme.Fathom.two) {
           ProgressView().controlSize(.small)
           Text("\(AgentClient.name) изучает сведения…").font(Theme.body)
           Spacer()
@@ -105,19 +105,24 @@ struct ReviewPanel: View {
         }
       } else {
         InventoryControl(
-          kind: .ask, title: entry?.turns.isEmpty == false ? "Задать вопрос" : "Спросить \(AgentClient.name)",
+          kind: .ask,
+          title: entry?.turns.isEmpty == false ? "Задать вопрос" : "Спросить \(AgentClient.name)",
           identifier: "ask-sol", enabled: !inspecting, action: ask
         ).frame(maxWidth: .infinity)
-          .help("Отправить вопрос и сведения о выбранном объекте через вашу подписку \(AgentClient.name)")
+          .help(
+            "Отправить вопрос и сведения о выбранном объекте через вашу подписку \(AgentClient.name)"
+          )
       }
       if let error = store.notebook.errors[target.key] {
         Label(error, systemImage: "exclamationmark.circle").font(Theme.note)
           .foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
       } else if entry?.turns.isEmpty != false && !waiting {
-        Text("Через вашу подписку \(AgentClient.name). В запрос входят имена, размеры и связи проекта.")
-          .font(Theme.note).foregroundStyle(Theme.spray).fixedSize(horizontal: false, vertical: true)
+        Text(
+          "Через вашу подписку \(AgentClient.name). В запрос входят имена, размеры и связи проекта."
+        )
+        .font(Theme.note).foregroundStyle(Theme.spray).fixedSize(horizontal: false, vertical: true)
       }
-    }.padding(14)
+    }.padding(Theme.Fathom.three)
       .background(Theme.swell.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Radius.slab))
       .overlay {
         RoundedRectangle(cornerRadius: Theme.Radius.slab).strokeBorder(Theme.current.opacity(0.22))
@@ -126,7 +131,7 @@ struct ReviewPanel: View {
       .onChange(of: entry?.turns.last?.date) { _, _ in question = "" }
   }
   @ViewBuilder private func reply(_ turn: ReviewTurn) -> some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: Theme.Fathom.two) {
       if turn.question != SolClient.firstQuestion {
         Text(turn.question).font(Theme.strong).textSelection(.enabled)
       }
@@ -136,7 +141,7 @@ struct ReviewPanel: View {
       }
       Text(turn.answer.assessment).font(Theme.body).lineSpacing(3)
       ForEach(Array(turn.answer.reasons.prefix(4).enumerated()), id: \.offset) { _, reason in
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Fathom.one) {
           Image(systemName: "circle.fill").font(.system(size: 4)).foregroundStyle(Theme.spray)
           Text(reason).font(Theme.body).lineSpacing(3)
         }
@@ -161,7 +166,7 @@ struct BackupContents: View {
   @State private var query = ""
   @Environment(\.accessibilityReduceMotion) private var reduce
   var body: some View {
-    VStack(alignment: .leading, spacing: 8) {
+    VStack(alignment: .leading, spacing: Theme.Fathom.two) {
       HStack {
         Label("Файлы резервных копий", systemImage: "doc.on.doc").font(Theme.lead)
         Spacer()
@@ -251,7 +256,7 @@ struct BackupContents: View {
           Text("Сверяем архивы по SHA‑256…").font(Theme.body)
         }
       }
-    }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+    }.padding(Theme.Fathom.three).frame(maxWidth: .infinity, alignment: .leading)
       .background(Theme.swell.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Radius.slab))
       .overlay { RoundedRectangle(cornerRadius: Theme.Radius.slab).strokeBorder(Theme.seam) }
   }
@@ -259,7 +264,7 @@ struct BackupContents: View {
     let target = ReviewTarget(item, file)
     let pick = Pick(item, copy: file)
     let active = focusKey == target.key
-    return HStack(alignment: .top, spacing: 8) {
+    return HStack(alignment: .top, spacing: Theme.Fathom.two) {
       if let pick {
         InventoryControl(
           kind: .checkbox(store.picks[pick.id] != nil), title: "Выбрать копию " + file.relative,
@@ -273,14 +278,14 @@ struct BackupContents: View {
       Button {
         withAnimation(reduce ? nil : Theme.Motion.ebb) { focusKey = target.key }
       } label: {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Theme.Fathom.one) {
           Text(file.relative).font(Theme.strong).lineLimit(2).truncationMode(.middle)
-          HStack(spacing: 6) {
+          HStack(spacing: Theme.Fathom.two) {
             if let fact = file.assessment, file.duplicate == nil { StatusLabel(assessment: fact) }
             Text(Assessment.date(file.modified)).font(Theme.note).monospacedDigit()
               .foregroundStyle(Theme.spray)
           }
-          HStack(spacing: 5) {
+          HStack(spacing: Theme.Fathom.one) {
             Text(file.duplicate != nil ? "Точная копия" : file.role)
               .foregroundStyle(file.duplicate != nil ? Theme.kelp : Theme.spray)
             Text(Finding.format(file.bytes)).foregroundStyle(Theme.spray)
@@ -292,6 +297,6 @@ struct BackupContents: View {
         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
       }.buttonStyle(.plain).help("Открыть разбор файла")
       MarkMenu(store: store, target: target, compact: true)
-    }.padding(6).rowGround(chosen: active, radius: 6)
+    }.padding(Theme.Fathom.two).rowGround(chosen: active, radius: Theme.Radius.pebble)
   }
 }

@@ -25,7 +25,7 @@ struct DockerOverview: View {
               Button {
                 open(group.rule, nil)
               } label: {
-                VStack(alignment: .leading, spacing: 7) {
+                VStack(alignment: .leading, spacing: Theme.Fathom.two) {
                   HStack(spacing: Theme.Fathom.two) {
                     Tile(icon: dockerIcon(group.rule), tint: Category.docker.tone, size: 24)
                     Text(group.title).font(Theme.strong).lineLimit(1)
@@ -33,7 +33,7 @@ struct DockerOverview: View {
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                       .foregroundStyle(Theme.murk)
                   }
-                  HStack(alignment: .firstTextBaseline, spacing: 3) {
+                  HStack(alignment: .firstTextBaseline, spacing: Theme.Fathom.one) {
                     if group.partial { Text("≥").font(Theme.sounding(13)) }
                     Sounding(bytes: group.bytes, size: 20)
                   }
@@ -71,9 +71,9 @@ struct DockerOverview: View {
                 Button {
                   open("docker-volumes", f.id)
                 } label: {
-                  HStack(spacing: 10) {
+                  HStack(spacing: Theme.Fathom.three) {
                     Tile(icon: "externaldrive", tint: Category.docker.tone)
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: Theme.Fathom.half) {
                       Text(f.title).font(Theme.strong).lineLimit(1).truncationMode(.middle)
                       Text(
                         store.index.owners[f.id]?.map(\.name).joined(separator: ", ")
@@ -124,7 +124,7 @@ struct DockerOverview: View {
           }
 
         }
-      }.padding(.horizontal, 20).padding(.bottom, 14)
+      }.padding(.horizontal, Theme.Fathom.five).padding(.bottom, Theme.Fathom.three)
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
   }
   private func dockerIcon(_ id: String) -> String {

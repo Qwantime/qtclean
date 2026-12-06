@@ -45,7 +45,7 @@ struct DataSettings: View {
     SettingGroup(title: "Журнал последней очистки") {
       if store.history.isEmpty {
         Text("Журнал пуст: после последней проверки ничего не убирали.")
-          .font(Theme.note).foregroundStyle(Theme.spray).padding(.vertical, 11)
+          .font(Theme.note).foregroundStyle(Theme.spray).padding(.vertical, Theme.Fathom.three)
       }
       ForEach(Array(store.history.enumerated()), id: \.element.id) { index, record in
         if index > 0 { Seam() }

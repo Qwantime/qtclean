@@ -8,7 +8,6 @@ struct OwnerControl: View {
   let path, name: String
   let bytes: Int64?
   @State private var asking = false
-  @Environment(\.accessibilityReduceMotion) private var reduce
 
   var body: some View {
     let option = store.ownerOptions[path]
@@ -22,7 +21,7 @@ struct OwnerControl: View {
           kind: .checkbox(selected), title: "Выбрать " + name, identifier: "choose-" + path,
           enabled: store.busy == nil
         ) {
-          withAnimation(reduce ? nil : Theme.Motion.hover) { store.toggle(pick) }
+          store.toggle(pick)
         }
         .fixedSize()
       } else if let option, option.locked, option.token == nil {
@@ -41,14 +40,15 @@ struct OwnerControl: View {
           .help(
             option == nil
               ? "Проверяем варианты…"
-              : option?.reason ?? "Объект удержан вашей пометкой или связан с несколькими проектами.")
+              : option?.reason
+                ?? "Объект удержан вашей пометкой или связан с несколькими проектами.")
       }
     }
     .frame(width: 22)
   }
 
   private func unlockPrompt(_ option: OwnerOption) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: Theme.Fathom.three) {
       Label("Снять замок с «\(name)»?", systemImage: "lock.open").font(Theme.lead)
       Text(
         "Здесь лежат данные, которые приложение бережёт: копии, базы или материалы восстановления. После снятия замка объект можно выбрать и отправить в Корзину. Замок снимается только с него."
@@ -104,7 +104,8 @@ struct OwnerFolder: View {
     let path = item.path ?? ""
     // A finding can be a single file, such as a session log. Only a folder unfolds.
     var directory: ObjCBool = false
-    let folder = FileManager.default.fileExists(atPath: path, isDirectory: &directory)
+    let folder =
+      FileManager.default.fileExists(atPath: path, isDirectory: &directory)
       && directory.boolValue
     let open = folder && unfolded.contains(path)
     let chosen = store.picks[path] != nil
@@ -117,10 +118,10 @@ struct OwnerFolder: View {
             unfolded.formSymmetricDifference([path])
           }
         } label: {
-          HStack(spacing: 10) {
+          HStack(spacing: Theme.Fathom.three) {
             Tile(icon: item.group.icon, tint: item.group.tone)
-            VStack(alignment: .leading, spacing: 2) {
-              HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: Theme.Fathom.half) {
+              HStack(spacing: Theme.Fathom.two) {
                 Text(item.title).font(Theme.strong).lineLimit(1).truncationMode(.middle)
                 CautionMark(option: store.ownerOptions[path])
                 if let mark = store.notebook.entries[item.id]?.mark {
@@ -197,13 +198,13 @@ struct FolderContents: View {
           }
           .buttonStyle(.inline).font(Theme.note)
         }
-        .padding(.vertical, 7).padding(.leading, indent)
+        .padding(.vertical, Theme.Fathom.two).padding(.leading, indent)
       } else {
         HStack(spacing: Theme.Fathom.two) {
           ProgressView().controlSize(.small)
           Text("Считаем размеры…").font(Theme.note).foregroundStyle(Theme.spray)
         }
-        .padding(.vertical, 7).padding(.leading, indent)
+        .padding(.vertical, Theme.Fathom.two).padding(.leading, indent)
       }
     }
     .animation(reduce ? nil : Theme.Motion.ebb, value: store.finished.count)
@@ -211,7 +212,7 @@ struct FolderContents: View {
   }
   private var indent: CGFloat { CGFloat(depth) * 22 + 15 }
   private func note(_ text: String) -> some View {
-    Text(text).font(Theme.note).foregroundStyle(Theme.mist).padding(.vertical, 6)
+    Text(text).font(Theme.note).foregroundStyle(Theme.mist).padding(.vertical, Theme.Fathom.two)
       .padding(.leading, indent)
   }
   private func load(reload: Bool) async {
@@ -256,7 +257,7 @@ private struct FolderEntryRow: View {
             .frame(minWidth: 76, alignment: .trailing)
           Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
             .foregroundStyle(Theme.murk).rotationEffect(.degrees(open ? 90 : 0))
-            .opacity(folder ? 1 : 0)
+            .opacity(folder ? 1 : 0).frame(width: 10)
         }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -267,8 +268,9 @@ private struct FolderEntryRow: View {
         }
         .help(store.ownerOptions[entry.path]?.reason ?? entry.path)
       }
-      .frame(minHeight: 32).padding(.leading, CGFloat(depth) * 22).padding(.trailing, 36)
-      .rowGround(chosen: chosen, radius: 6)
+      // The sizes of the children stand under the size of their folder.
+      .frame(minHeight: 32).padding(.leading, CGFloat(depth) * 22).padding(.trailing, 44)
+      .rowGround(chosen: chosen, radius: Theme.Radius.pebble)
       if open {
         FolderContents(
           store: store, parent: parent, path: entry.path, depth: depth + 1, unfolded: $unfolded

@@ -58,10 +58,11 @@ struct ResourceList: View {
                 row(item)
                 Seam().padding(.leading, 46)
               }
-              .transition(reduce ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+              .transition(
+                reduce ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
             }
           }
-          .padding(.horizontal, 10).padding(.vertical, Theme.Fathom.one)
+          .padding(.horizontal, Theme.Fathom.three).padding(.vertical, Theme.Fathom.one)
           .animation(reduce ? nil : Theme.Motion.ebb, value: store.finished.count)
         }
         .frame(maxHeight: .infinity)
@@ -93,7 +94,7 @@ struct ResourceList: View {
     Button(action: action) {
       Label(title, systemImage: "chevron.left").font(Theme.strong).foregroundStyle(Theme.spray)
     }
-    .buttonStyle(.plain).padding(.horizontal, 20).padding(.top, Theme.Fathom.two)
+    .buttonStyle(.plain).padding(.horizontal, Theme.Fathom.five).padding(.top, Theme.Fathom.two)
   }
   /// Search and the filters. One line in a wide window, two in a narrow one.
   @ViewBuilder private func toolbar(_ project: Project?, _ scopedRows: [Finding]) -> some View {
@@ -158,6 +159,6 @@ struct ResourceList: View {
         }
       }
     }
-    .padding(.horizontal, 20).padding(.vertical, Theme.Fathom.two)
+    .padding(.horizontal, Theme.Fathom.five).padding(.vertical, Theme.Fathom.two)
   }
 }

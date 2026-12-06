@@ -39,7 +39,7 @@ struct MarkedDesk: View {
           Text(filter?.label ?? "Все записи")
         }
         .quietMenu().accessibilityLabel("Пометка")
-      }.padding(.horizontal, 20).padding(.vertical, Theme.Fathom.two)
+      }.padding(.horizontal, Theme.Fathom.five).padding(.vertical, Theme.Fathom.two)
       Seam()
       if entries.isEmpty {
         EmptyNote(
@@ -52,14 +52,14 @@ struct MarkedDesk: View {
           LazyVStack(spacing: 0) {
             ForEach(entries) { entry in
               if let item = store.index.items[entry.target.finding] {
-                HStack(spacing: 10) {
+                HStack(spacing: Theme.Fathom.three) {
                   Tile(
                     icon: entry.mark?.icon ?? "text.bubble",
                     tint: entry.mark?.tint ?? Theme.current)
                   Button {
                     open(entry, item)
                   } label: {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: Theme.Fathom.half) {
                       Text(entry.target.relative ?? item.title).font(Theme.strong).lineLimit(2)
                         .truncationMode(.middle)
                       Text(
@@ -80,7 +80,7 @@ struct MarkedDesk: View {
                 Seam().padding(.leading, 46)
               }
             }
-          }.padding(.horizontal, 10)
+          }.padding(.horizontal, Theme.Fathom.three)
         }.frame(maxHeight: .infinity)
       }
     }

@@ -19,7 +19,7 @@ struct TerminalPanel: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 9) {
+      HStack(spacing: Theme.Fathom.two) {
         Image(systemName: "terminal").font(.system(size: 12, weight: .medium))
           .foregroundStyle(Theme.current)
         Text("Терминал проекта").font(Theme.strong)
@@ -66,7 +66,7 @@ struct TerminalPanel: View {
         .buttonStyle(.icon).help(folded ? "Показать терминал" : "Свернуть терминал")
         .accessibilityLabel(folded ? "Показать терминал" : "Свернуть терминал")
       }
-      .padding(.leading, 14).padding(.trailing, 6).frame(height: 32)
+      .padding(.leading, Theme.Fathom.three).padding(.trailing, Theme.Fathom.two).frame(height: 32)
       .background(Theme.abyss.opacity(0.6))
       if !folded {
         ZStack(alignment: .topLeading) {
@@ -75,17 +75,17 @@ struct TerminalPanel: View {
             EmbeddedPane(pane: workspace.pane).id(workspace.socket)
             if let problem = terminals.problem { notice(problem) }
           } else if let problem = terminals.problem {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: Theme.Fathom.two) {
               Text(problem).font(Theme.body).foregroundStyle(Theme.spray).lineLimit(2)
               Button("Подключить снова") { Task { await terminals.restart(project, store: store) } }
                 .buttonStyle(.inline)
-            }.padding(12)
+            }.padding(Theme.Fathom.three)
           } else {
             HStack {
               ProgressView().controlSize(.small)
               Text("Подключение к проекту…")
             }
-            .font(Theme.body).foregroundStyle(Theme.spray).padding(12)
+            .font(Theme.body).foregroundStyle(Theme.spray).padding(Theme.Fathom.three)
           }
         }.frame(maxWidth: .infinity, alignment: .topLeading)
           .frame(height: expanded ? (compact ? 212 : 345) : (compact ? 84 : 114))
@@ -100,51 +100,52 @@ struct TerminalPanel: View {
     .background(Theme.trench, in: RoundedRectangle(cornerRadius: Theme.Radius.slab))
     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.slab))
     .overlay(RoundedRectangle(cornerRadius: Theme.Radius.slab).strokeBorder(Theme.rim))
-    .padding(.horizontal, 20).padding(.vertical, Theme.Fathom.two)
-      .task(id: project.id + (store.report == nil ? "" : "+")) {
-        await terminals.activate(project, store: store)
-      }
-      .sheet(isPresented: $history) {
-        DialogHistory(project: project, folder: store.folder)
-      }
-      .task(id: draft) {
-        guard let question = draft else { return }
-        folded = false
-        for _ in 0..<100 {
-          if let pane = workspace?.pane, pane.attached {
-            pane.draft(question)
-            draft = nil
-            return
-          }
-          do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
+    .padding(.horizontal, Theme.Fathom.five).padding(.vertical, Theme.Fathom.two)
+    .task(id: project.id + (store.report == nil ? "" : "+")) {
+      await terminals.activate(project, store: store)
+    }
+    .sheet(isPresented: $history) {
+      DialogHistory(project: project, folder: store.folder)
+    }
+    .task(id: draft) {
+      guard let question = draft else { return }
+      folded = false
+      for _ in 0..<100 {
+        if let pane = workspace?.pane, pane.attached {
+          pane.draft(question)
+          draft = nil
+          return
         }
+        do { try await Task.sleep(for: .milliseconds(35)) } catch { return }
       }
-      .task(id: workspace?.socket) {
-        guard let workspace else { return }
-        let started = workspace.dir.appendingPathComponent("desk.started")
-        let inbox = store.folder.appendingPathComponent("Proposals")
-        var inConversation = false
-        var lastChange: Date?
-        while !Task.isCancelled {
-          if !inConversation, FileManager.default.fileExists(atPath: started.path) {
-            inConversation = true
-            withAnimation(reduce ? nil : Theme.Motion.ebb) { expanded = true }
-          }
-          if inConversation {
-            if asks.waiting[project.id] != nil && folded { folded = false }
-            terminals.collectMoves(workspace, store: store)
-            terminals.requestedReview(workspace, project: project, store: store)
-            let stamp = try? inbox.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-            if stamp != lastChange {
-              lastChange = stamp
-              store.checkInbox()
-            }
-          }
-          do { try await Task.sleep(for: .milliseconds(inConversation ? 350 : 1000)) } catch {
-            return
+    }
+    .task(id: workspace?.socket) {
+      guard let workspace else { return }
+      let started = workspace.dir.appendingPathComponent("desk.started")
+      let inbox = store.folder.appendingPathComponent("Proposals")
+      var inConversation = false
+      var lastChange: Date?
+      while !Task.isCancelled {
+        if !inConversation, FileManager.default.fileExists(atPath: started.path) {
+          inConversation = true
+          withAnimation(reduce ? nil : Theme.Motion.ebb) { expanded = true }
+        }
+        if inConversation {
+          if asks.waiting[project.id] != nil && folded { folded = false }
+          terminals.collectMoves(workspace, store: store)
+          terminals.requestedReview(workspace, project: project, store: store)
+          let stamp = try? inbox.resourceValues(forKeys: [.contentModificationDateKey])
+            .contentModificationDate
+          if stamp != lastChange {
+            lastChange = stamp
+            store.checkInbox()
           }
         }
+        do { try await Task.sleep(for: .milliseconds(inConversation ? 350 : 1000)) } catch {
+          return
+        }
       }
+    }
   }
 }
 extension TerminalPanel {
@@ -152,7 +153,7 @@ extension TerminalPanel {
   fileprivate func notice(_ text: String) -> some View {
     VStack {
       Spacer(minLength: 0)
-      HStack(spacing: 10) {
+      HStack(spacing: Theme.Fathom.three) {
         Image(systemName: "info.circle").foregroundStyle(Theme.amber)
         Text(text).lineLimit(1)
         Spacer()
@@ -160,7 +161,7 @@ extension TerminalPanel {
         Button("Новый диалог") { Task { await terminals.restart(project, store: store) } }
       }
       .font(Theme.label).buttonStyle(.inline)
-      .padding(.horizontal, 12).frame(height: 28)
+      .padding(.horizontal, Theme.Fathom.three).frame(height: 28)
       .background(Theme.abyss.opacity(0.94))
     }
   }

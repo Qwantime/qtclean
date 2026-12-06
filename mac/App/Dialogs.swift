@@ -56,7 +56,8 @@ struct SavedDialog: Identifiable {
   private static func usage(_ tokens: Int, _ cost: Double, _ row: [String: Any]) -> String {
     let seconds = ((row["millis"] as? Int ?? 0) + 999) / 1000
     let model = row["model"] as? String ?? ""
-    return "\(model) · \(seconds) с · токены \(tokens.formatted()) · ≈ $\(cost.formatted(.number.precision(.fractionLength(3))))"
+    return
+      "\(model) · \(seconds) с · токены \(tokens.formatted()) · ≈ $\(cost.formatted(.number.precision(.fractionLength(3))))"
   }
 
   /// The journals a project can show at once. Older ones stay on disk.
@@ -67,8 +68,9 @@ struct SavedDialog: Identifiable {
   static func recent(in folder: URL, project: String) -> [SavedDialog] {
     let home = folder.appendingPathComponent("Dialogs/\(project)", isDirectory: true)
     let key = URLResourceKey.contentModificationDateKey
-    let files = (try? FileManager.default.contentsOfDirectory(
-      at: home, includingPropertiesForKeys: [key])) ?? []
+    let files =
+      (try? FileManager.default.contentsOfDirectory(
+        at: home, includingPropertiesForKeys: [key])) ?? []
     func changed(_ file: URL) -> Date {
       (try? file.resourceValues(forKeys: [key]).contentModificationDate) ?? .distantPast
     }
@@ -125,14 +127,15 @@ struct DialogHistory: View {
                 Button {
                   chosen = dialog.id
                 } label: {
-                  VStack(alignment: .leading, spacing: 3) {
+                  VStack(alignment: .leading, spacing: Theme.Fathom.one) {
                     Text(dialog.title).font(Theme.body).lineLimit(2)
                       .multilineTextAlignment(.leading)
                     Text("\(dialog.started.stamp) · \(dialog.tokens.formatted()) ток.")
                       .font(Theme.note).monospacedDigit().foregroundStyle(Theme.spray)
                   }
                   .frame(maxWidth: .infinity, alignment: .leading)
-                  .padding(.horizontal, 10).padding(.vertical, 7).contentShape(Rectangle())
+                  .padding(.horizontal, Theme.Fathom.three).padding(.vertical, Theme.Fathom.two)
+                  .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).rowGround(chosen: dialog.id == chosen)
                 .accessibilityAddTraits(dialog.id == chosen ? .isSelected : [])
@@ -153,12 +156,12 @@ struct DialogHistory: View {
 
   private func transcript(_ dialog: SavedDialog) -> some View {
     ScrollView {
-      LazyVStack(alignment: .leading, spacing: 8) {
+      LazyVStack(alignment: .leading, spacing: Theme.Fathom.two) {
         ForEach(dialog.lines) { line in
           switch line.kind {
           case .question:
             Text("› " + line.text).font(Theme.strong).foregroundStyle(Theme.current)
-              .padding(.top, 8)
+              .padding(.top, Theme.Fathom.two)
           case .step:
             Text(line.text).font(Theme.path).foregroundStyle(Theme.mist)
           case .answer:
@@ -172,7 +175,8 @@ struct DialogHistory: View {
           }
         }
       }
-      .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16)
+      .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(
+        Theme.Fathom.four)
     }
   }
 }

@@ -12,12 +12,13 @@ struct Sidebar: View {
     let projects = store.index.projects
     let heaviest = projects.map(store.weight).max() ?? 0
     VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 9) {
+      HStack(spacing: Theme.Fathom.two) {
         Mark(size: 24)
-        Text("QtClean").font(.system(size: 16, weight: .semibold, design: .rounded))
+        Text("QtClean").font(Theme.brand)
       }
       // The window buttons sit in the corner above the mark.
-      .padding(.horizontal, Theme.Fathom.four).padding(.top, 40).padding(.bottom, 14)
+      .padding(.horizontal, Theme.Fathom.four).padding(.top, 40).padding(
+        .bottom, Theme.Fathom.three)
       pageRow(.home).padding(.horizontal, Theme.Fathom.two)
       HStack {
         SectionLabel("Проекты")
@@ -26,9 +27,10 @@ struct Sidebar: View {
           Text("\(projects.count)").font(Theme.sounding(11, .medium)).foregroundStyle(Theme.murk)
         }
       }
-      .padding(.horizontal, Theme.Fathom.four).padding(.top, 18).padding(.bottom, 7)
+      .padding(.horizontal, Theme.Fathom.four).padding(.top, Theme.Fathom.four).padding(
+        .bottom, Theme.Fathom.two)
       SearchInset(hint: "Найти проект", text: $projectQuery)
-        .padding(.horizontal, 10).padding(.bottom, 6)
+        .padding(.horizontal, Theme.Fathom.three).padding(.bottom, Theme.Fathom.two)
       ScrollView {
         LazyVStack(spacing: 1) {
           ForEach(
@@ -41,7 +43,7 @@ struct Sidebar: View {
               active: current == .project(project.id), selection: selection,
               tip: project.shortPath, action: { go(.project(project.id)) }
             ) { active in
-              VStack(spacing: 3) {
+              VStack(spacing: Theme.Fathom.one) {
                 HStack(spacing: Theme.Fathom.two) {
                   Text(project.name).font(active ? Theme.strong : Theme.body).lineLimit(1)
                     .foregroundStyle(active ? Theme.foam : Theme.spray)
@@ -63,7 +65,7 @@ struct Sidebar: View {
                     x: weight > 0 ? max(0.012, Double(weight) / Double(heaviest)) : 0, y: 1,
                     anchor: .leading)
               }
-              .padding(.top, 7).padding(.bottom, 5)
+              .padding(.top, Theme.Fathom.two).padding(.bottom, Theme.Fathom.one)
             }
           }
           if projects.isEmpty {
@@ -73,9 +75,9 @@ struct Sidebar: View {
         }
         .padding(.horizontal, Theme.Fathom.two)
       }
-      Seam().padding(.vertical, 6)
+      Seam().padding(.vertical, Theme.Fathom.two)
       VStack(spacing: 1) { ForEach(Page.fixed, id: \.destination) { pageRow($0) } }
-        .padding(.horizontal, Theme.Fathom.two).padding(.bottom, 10)
+        .padding(.horizontal, Theme.Fathom.two).padding(.bottom, Theme.Fathom.three)
     }
     .background(Theme.abyss)
   }

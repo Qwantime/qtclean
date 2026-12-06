@@ -29,7 +29,9 @@ struct StatusDeck: View {
           }
           Spacer()
         }
-        .padding(.horizontal, 20).padding(.vertical, 7).background(Theme.amber.opacity(0.10))
+        .padding(.horizontal, Theme.Fathom.five).padding(.vertical, Theme.Fathom.two).background(
+          Theme.amber.opacity(0.10)
+        )
         .transition(.opacity)
       }
       if let message = store.message, store.progress == nil {
@@ -44,7 +46,9 @@ struct StatusDeck: View {
           }
           .buttonStyle(.plain).foregroundStyle(Theme.mist).accessibilityLabel("Скрыть сообщение")
         }
-        .padding(.horizontal, 20).padding(.vertical, 7).background(Theme.trench)
+        .padding(.horizontal, Theme.Fathom.five).padding(.vertical, Theme.Fathom.two).background(
+          Theme.trench
+        )
         .transition(.opacity)
       }
       Seam()
@@ -87,7 +91,8 @@ struct StatusDeck: View {
     let chosen = !store.picks.isEmpty
     return HStack(spacing: Theme.Fathom.three) {
       if detail >= 1 {
-        waterline(depths, words: detail >= 2).frame(width: detail >= 3 ? 204 : detail == 2 ? 148 : 64)
+        waterline(depths, words: detail >= 2).frame(
+          width: detail >= 3 ? 204 : detail == 2 ? 148 : 64)
         Rectangle().fill(Theme.rim).frame(width: 1, height: 30)
       }
       if chosen {
@@ -149,7 +154,7 @@ struct StatusDeck: View {
   }
   /// The disk in one line: how much is free, and the waterline under the words.
   private func waterline(_ depths: Depths, words: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 7) {
+    VStack(alignment: .leading, spacing: Theme.Fathom.two) {
       if !words {
         EmptyView()
       } else if let disk = depths.disk {
@@ -202,14 +207,14 @@ struct StatusDeck: View {
     -> some View
   {
     VStack(alignment: .leading, spacing: 1) {
-      HStack(alignment: .firstTextBaseline, spacing: 5) { value() }
+      HStack(alignment: .firstTextBaseline, spacing: Theme.Fathom.one) { value() }
       Text(caption).font(Theme.note).foregroundStyle(Theme.mist).lineLimit(1)
     }
     .fixedSize(horizontal: rigid, vertical: false)
   }
   private func running(_ progress: (done: Int, total: Int, name: String)) -> some View {
     HStack(spacing: Theme.Fathom.four) {
-      VStack(alignment: .leading, spacing: 7) {
+      VStack(alignment: .leading, spacing: Theme.Fathom.two) {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Fathom.two) {
           Text("Очистка · \(progress.done) из \(progress.total)").font(Theme.sounding(13))
           Text(progress.name).font(Theme.note).foregroundStyle(Theme.mist).lineLimit(1)

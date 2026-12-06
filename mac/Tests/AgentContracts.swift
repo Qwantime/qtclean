@@ -99,7 +99,8 @@ extension NativeContracts {
       Inventory(store: store, destination: .project("harbor"), tab: .cleanup), to: shot,
       appearance: .darkAqua, size: NSSize(width: 1160, height: 740))
     print(
-      "An agent's request stayed with its terminal: no card and no answer in another project, and a background request was heard.")
+      "An agent's request stayed with its terminal: no card and no answer in another project, and a background request was heard."
+    )
   }
 
   /// A request to move several objects lists every one of them with its lock and cautions
@@ -119,7 +120,8 @@ extension NativeContracts {
     else { throw AppError("Строки запроса агента не прочитаны") }
     let command = try JSONDecoder().decode(
       AgentAsk.self,
-      from: Data(#"{"id":"c1","kind":"command","tool":"bash","detail":"docker volume prune"}"#.utf8))
+      from: Data(#"{"id":"c1","kind":"command","tool":"bash","detail":"docker volume prune"}"#.utf8)
+    )
     precondition(command.items == nil && command.detail == "docker volume prune")
     // The same payload reaches the owner through the terminal's desk.
     let fm = FileManager.default
@@ -170,6 +172,8 @@ extension NativeContracts {
         && dialogs.first?.title == "Вопрос \(SavedDialog.shown + extra - 1)"
         && dialogs.last?.title == "Вопрос \(extra)",
       "Список диалогов должен читать только свежие журналы")
-    print("The dialog list read the newest \(SavedDialog.shown) journals of \(SavedDialog.shown + extra).")
+    print(
+      "The dialog list read the newest \(SavedDialog.shown) journals of \(SavedDialog.shown + extra)."
+    )
   }
 }

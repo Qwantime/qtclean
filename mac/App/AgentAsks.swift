@@ -64,7 +64,8 @@ final class AgentAsks: ObservableObject {
   func poll() {
     for desk in desks.values {
       guard
-        FileManager.default.fileExists(atPath: desk.dir.appendingPathComponent("desk.started").path),
+        FileManager.default.fileExists(
+          atPath: desk.dir.appendingPathComponent("desk.started").path),
         let data = try? Data(contentsOf: desk.dir.appendingPathComponent("desk.ask")),
         let request = try? JSONDecoder().decode(AgentAsk.self, from: data)
       else {

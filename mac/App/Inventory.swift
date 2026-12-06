@@ -80,8 +80,7 @@ struct Inventory: View {
       }
     }
     .onChange(of: store.report?.scanId) { _, _ in
-      if case .project(let id) = nav.route, !store.index.projects.contains(where: { $0.id == id })
-      {
+      if case .project(let id) = nav.route, !store.index.projects.contains(where: { $0.id == id }) {
         nav.route = nil
       }
       if let selection = nav.selection, store.index.items[selection] == nil {

@@ -21,13 +21,14 @@ struct QueueSheet: View {
         Text(
           "\(store.picks.count) \(numberWord(store.picks.count,"объект","объекта","объектов")) · \(store.selectedSize)"
         )
-        .font(Theme.sounding(13)).padding(.horizontal, 20).padding(.vertical, 10)
+        .font(Theme.sounding(13)).padding(.horizontal, Theme.Fathom.five).padding(
+          .vertical, Theme.Fathom.three)
         Seam()
         ScrollView {
           LazyVStack(spacing: 0) {
             ForEach(store.selected) { pick in
               HStack(spacing: Theme.Fathom.three) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: Theme.Fathom.half) {
                   Text(pick.name).font(Theme.strong).lineLimit(1).truncationMode(.middle)
                   Text(pick.detail).font(Theme.path).foregroundStyle(Theme.mist).lineLimit(1)
                     .truncationMode(.middle)
@@ -44,8 +45,8 @@ struct QueueSheet: View {
                 .buttonStyle(.icon).help("Убрать из выбора")
                 .accessibilityLabel("Убрать из выбора " + pick.name)
               }
-              .padding(.horizontal, 20).padding(.vertical, 7)
-              Seam().padding(.leading, 20)
+              .padding(.horizontal, Theme.Fathom.five).padding(.vertical, Theme.Fathom.two)
+              Seam().padding(.leading, Theme.Fathom.five)
             }
           }
         }
@@ -68,7 +69,7 @@ struct ReviewSheet: View {
       ScrollView {
         LazyVStack(alignment: .leading, spacing: 0) {
           ForEach(batch.notes, id: \.id) { note in
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: Theme.Fathom.one) {
               Text(store.index.items[note.id]?.title ?? note.id).font(Theme.strong)
               Text(note.text).font(Theme.body).foregroundStyle(Theme.spray)
                 .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
@@ -82,8 +83,8 @@ struct ReviewSheet: View {
               }
               .font(Theme.note).foregroundStyle(Theme.mist)
             }
-            .padding(.horizontal, 20).padding(.vertical, 9)
-            Seam().padding(.leading, 20)
+            .padding(.horizontal, Theme.Fathom.five).padding(.vertical, Theme.Fathom.two)
+            Seam().padding(.leading, Theme.Fathom.five)
           }
         }
       }
@@ -109,7 +110,7 @@ struct HistoryRow: View {
   }
   var body: some View {
     HStack(spacing: Theme.Fathom.three) {
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: Theme.Fathom.half) {
         Text(record.name).font(Theme.strong).lineLimit(1).truncationMode(.middle)
         Text(record.detail).font(Theme.path).foregroundStyle(Theme.mist).lineLimit(1)
           .truncationMode(.middle).textSelection(.enabled)
@@ -132,8 +133,8 @@ struct HistorySheet: View {
       ScrollView {
         LazyVStack(spacing: 0) {
           ForEach(store.history, id: \.id) { record in
-            HistoryRow(store: store, record: record).padding(.horizontal, 20)
-            Seam().padding(.leading, 20)
+            HistoryRow(store: store, record: record).padding(.horizontal, Theme.Fathom.five)
+            Seam().padding(.leading, Theme.Fathom.five)
           }
         }
       }

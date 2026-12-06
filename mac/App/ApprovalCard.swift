@@ -28,7 +28,8 @@ struct ApprovalCard: View {
             }
           }
         }
-        .frame(height: min(132, items.reduce(0) { $0 + 26 + CGFloat($1.cautions?.count ?? 0) * 16 }))
+        .frame(
+          height: min(132, items.reduce(0) { $0 + 26 + CGFloat($1.cautions?.count ?? 0) * 16 }))
       } else {
         ScrollView {
           Text(ask.detail).font(Theme.path).textSelection(.enabled)
@@ -46,14 +47,14 @@ struct ApprovalCard: View {
         Label(caution, systemImage: "exclamationmark.triangle").font(Theme.note)
           .foregroundStyle(Theme.amber)
       }
-      HStack(spacing: 10) {
+      HStack(spacing: Theme.Fathom.three) {
         Button("Отклонить") { answer(false, false) }.buttonStyle(.quiet)
         Spacer()
         Button("Разрешать до конца диалога") { answer(true, true) }.buttonStyle(.quiet)
         Button(trash ? "В Корзину" : "Разрешить") { answer(true, false) }.buttonStyle(.pill)
       }
     }
-    .padding(12).background(Theme.amber.opacity(0.10))
+    .padding(Theme.Fathom.three).background(Theme.amber.opacity(0.10))
     .overlay(alignment: .top) { Rectangle().fill(Theme.amber.opacity(0.45)).frame(height: 1) }
     .transition(reduce ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
   }
@@ -63,7 +64,7 @@ struct ApprovalCard: View {
       Image(systemName: item.locked ? "lock.fill" : "doc").font(.system(size: 10))
         .foregroundStyle(item.locked ? Theme.amber : Theme.mist).frame(width: 14)
         .accessibilityLabel(item.locked ? "Под замком" : "")
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: Theme.Fathom.half) {
         Text((item.path as NSString).abbreviatingWithTildeInPath).font(Theme.path)
           .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
         ForEach(item.cautions ?? [], id: \.self) { caution in
@@ -72,6 +73,7 @@ struct ApprovalCard: View {
         }
       }
     }
-    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 5).help(item.path)
+    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Fathom.one).help(
+      item.path)
   }
 }

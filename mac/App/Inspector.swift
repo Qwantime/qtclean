@@ -27,10 +27,10 @@ struct ResourceRow: View {
       }
       .frame(width: 22)
       Button(action: inspect) {
-        HStack(spacing: 10) {
+        HStack(spacing: Theme.Fathom.three) {
           Tile(icon: item.group.icon, tint: item.group.tone)
-          VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 6) {
+          VStack(alignment: .leading, spacing: Theme.Fathom.half) {
+            HStack(spacing: Theme.Fathom.two) {
               Text(item.title).font(Theme.strong).lineLimit(1).truncationMode(.middle)
               if store.notes[item.id] != nil {
                 Image(systemName: "text.bubble.fill").font(.system(size: 10))
@@ -57,7 +57,7 @@ struct ResourceRow: View {
           // The last slot of every row kind is as wide as a control, so sizes line up.
           Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
             .foregroundStyle(Theme.murk).frame(width: Theme.Size.control + 8, alignment: .trailing)
-            .padding(.trailing, 10)
+            .padding(.trailing, Theme.Fathom.three)
         }
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
       }
@@ -77,7 +77,7 @@ struct Measure: View {
   let size: String
   var date: Double? = nil
   var body: some View {
-    VStack(alignment: .trailing, spacing: 2) {
+    VStack(alignment: .trailing, spacing: Theme.Fathom.half) {
       Text(size).font(Theme.sounding(13)).lineLimit(1)
       if let date {
         Text(Assessment.date(date)).font(Theme.note).monospacedDigit()
@@ -118,7 +118,7 @@ struct Inspector: View {
       let columns = geo.size.width >= 820
       ScrollViewReader { scroll in
         ScrollView {
-          VStack(alignment: .leading, spacing: 18) {
+          VStack(alignment: .leading, spacing: Theme.Fathom.four) {
             HStack {
               Button(action: close) {
                 Label(backTitle, systemImage: "chevron.backward").font(Theme.strong)
@@ -153,7 +153,7 @@ struct Inspector: View {
               }
               provenance
             }
-          }.padding(.horizontal, columns ? 28 : 20).padding(.vertical, 18)
+          }.padding(.horizontal, columns ? 28 : 20).padding(.vertical, Theme.Fathom.four)
             .frame(maxWidth: 1220, alignment: .leading).frame(
               maxWidth: .infinity, alignment: .leading
             ).id("review-top")
@@ -166,7 +166,7 @@ struct Inspector: View {
     }.task(id: store.report?.scanId) { await store.inspectBackups(item) }
   }
   private var header: some View {
-    VStack(alignment: .leading, spacing: 9) {
+    VStack(alignment: .leading, spacing: Theme.Fathom.two) {
       if focusKey != nil {
         Button {
           focusKey = nil
@@ -174,19 +174,19 @@ struct Inspector: View {
           Label(item.title, systemImage: "chevron.backward")
         }.buttonStyle(.inline)
       }
-      HStack(alignment: .firstTextBaseline, spacing: 14) {
+      HStack(alignment: .firstTextBaseline, spacing: Theme.Fathom.three) {
         Text(file?.relative ?? item.title).font(Theme.title).tracking(Theme.tightening)
           .textSelection(.enabled)
         Spacer(minLength: Theme.Fathom.two)
         if let bytes = file?.bytes ?? item.bytes {
-          HStack(alignment: .firstTextBaseline, spacing: 3) {
+          HStack(alignment: .firstTextBaseline, spacing: Theme.Fathom.one) {
             if file == nil, item.partial { Text("≥").font(Theme.sounding(16)) }
             Sounding(bytes: bytes, size: 26, tint: Theme.sand)
           }
         }
       }
       if let path = reviewPath {
-        HStack(spacing: 6) {
+        HStack(spacing: Theme.Fathom.two) {
           Text((path as NSString).abbreviatingWithTildeInPath).font(Theme.path)
             .foregroundStyle(Theme.mist).textSelection(.enabled)
           Button {
@@ -218,7 +218,7 @@ struct Inspector: View {
     }
   }
   private var provenance: some View {
-    VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: Theme.Fathom.three) {
       if let owners = store.index.owners[item.id], !owners.isEmpty {
         Seam()
         SectionLabel("Проекты")
@@ -246,7 +246,7 @@ struct Inspector: View {
               Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(Theme.murk)
             }
-            .padding(.horizontal, 6).frame(minHeight: 30).contentShape(Rectangle())
+            .padding(.horizontal, Theme.Fathom.two).frame(minHeight: 30).contentShape(Rectangle())
           }.buttonStyle(.plain).font(Theme.body).rowGround().help(f.title)
         }
         if neighbours.count > 8 {
@@ -281,7 +281,7 @@ struct Inspector: View {
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
   private var decisions: some View {
-    VStack(alignment: .leading, spacing: 7) {
+    VStack(alignment: .leading, spacing: Theme.Fathom.two) {
       if let retained = file?.duplicate?.retained {
         Label("Останется " + retained, systemImage: "equal.circle").font(Theme.note)
           .foregroundStyle(Theme.kelp).textSelection(.enabled)

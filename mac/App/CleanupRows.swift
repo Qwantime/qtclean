@@ -4,13 +4,12 @@ struct CleanupOptionRow: View {
   @ObservedObject var store: Store
   let option: CleanupOption
   var info: (() -> Void)? = nil
-  @Environment(\.accessibilityReduceMotion) private var reduce
   var body: some View {
     let selected = store.picks[option.id] != nil
     HStack(spacing: Theme.Fathom.two) {
       let toggle: () -> Void = {
         if let pick = option.pick, store.canSelect(pick) || selected {
-          withAnimation(reduce ? nil : Theme.Motion.hover) { store.toggle(pick) }
+          store.toggle(pick)
         } else {
           info?()
         }
@@ -28,10 +27,10 @@ struct CleanupOptionRow: View {
         }
       }
       .frame(width: 22)
-      HStack(spacing: 10) {
+      HStack(spacing: Theme.Fathom.three) {
         Tile(icon: option.parent.group.icon, tint: option.parent.group.tone)
-        VStack(alignment: .leading, spacing: 2) {
-          HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: Theme.Fathom.half) {
+          HStack(spacing: Theme.Fathom.two) {
             Text(option.name).font(Theme.strong).lineLimit(1).truncationMode(.middle)
             if let note = option.assessment(in: store) { StatusLabel(assessment: note) }
           }
@@ -47,7 +46,7 @@ struct CleanupOptionRow: View {
           size: option.bytes.map(Finding.format) ?? "—", date: option.assessment(in: store)?.at)
         Color.clear.frame(width: 10, height: 1)
       }
-      .padding(.vertical, 6).contentShape(Rectangle())
+      .padding(.vertical, Theme.Fathom.two).contentShape(Rectangle())
       .onTapGesture { if store.busy == nil { toggle() } }
       .help(option.entry?.reason ?? option.pick?.effect ?? option.location)
       if let info {
@@ -79,9 +78,9 @@ struct InlineFolder: View {
         Button {
           withAnimation(reduce ? nil : Theme.Motion.ebb) { expanded.toggle() }
         } label: {
-          HStack(spacing: 10) {
+          HStack(spacing: Theme.Fathom.three) {
             Tile(icon: listing.item.group.icon, tint: listing.item.group.tone)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Theme.Fathom.half) {
               Text(listing.item.title).font(Theme.strong).lineLimit(1)
               Text(listing.item.shortPath ?? "").lineLimit(1).truncationMode(.middle)
                 .font(Theme.note).foregroundStyle(Theme.mist)
@@ -109,7 +108,7 @@ struct InlineFolder: View {
             HStack(spacing: Theme.Fathom.two) {
               Image(systemName: "lock").font(.system(size: 11)).foregroundStyle(Theme.murk)
                 .frame(width: 22)
-              VStack(alignment: .leading, spacing: 2) {
+              VStack(alignment: .leading, spacing: Theme.Fathom.half) {
                 Text(entry.title ?? URL(fileURLWithPath: entry.path).lastPathComponent)
                   .font(Theme.body).lineLimit(1)
                 Text(entry.reason ?? "").font(Theme.note).foregroundStyle(Theme.mist)
@@ -122,7 +121,7 @@ struct InlineFolder: View {
             .padding(.horizontal, Theme.Fathom.two).frame(minHeight: 36)
           }
         }
-        .padding(.leading, 22).transition(.opacity)
+        .padding(.leading, Theme.Fathom.five).transition(.opacity)
       }
     }
   }
@@ -151,9 +150,9 @@ struct InspectableFolder: View {
             issue = nil
           }
         } label: {
-          HStack(spacing: 10) {
+          HStack(spacing: Theme.Fathom.three) {
             Tile(icon: item.group.icon, tint: item.group.tone)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Theme.Fathom.half) {
               Text(item.title).font(Theme.strong).lineLimit(1)
               Text(issue ?? item.shortPath ?? "").font(Theme.note)
                 .foregroundStyle(issue == nil ? Theme.mist : Theme.amber)

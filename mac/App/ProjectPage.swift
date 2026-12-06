@@ -19,7 +19,7 @@ struct ProjectHeader: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(alignment: .center, spacing: Theme.Fathom.six) {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: Theme.Fathom.one) {
           Text(project.name).font(Theme.title).tracking(Theme.tightening).lineLimit(1)
           Text(project.shortPath).font(Theme.path).foregroundStyle(Theme.mist).lineLimit(1)
             .truncationMode(.middle).textSelection(.enabled)
@@ -28,8 +28,9 @@ struct ProjectHeader: View {
         figure("хвосты", store.weight(project), Theme.sand)
         figure("можно убрать сейчас", ready, Theme.shell)
       }
-      .padding(.horizontal, Theme.Fathom.six).padding(.top, 14).padding(.bottom, 6)
-      HStack(spacing: 18) {
+      .padding(.horizontal, Theme.Fathom.six).padding(.top, Theme.Fathom.three).padding(
+        .bottom, Theme.Fathom.two)
+      HStack(spacing: Theme.Fathom.four) {
         ForEach([ProjectTab.links, .proposal, .cleanup, .sessions], id: \.self) { tab in
           let active = nav.tab == tab
           Button {
@@ -100,7 +101,7 @@ struct PlaceHeader: View {
     HStack(alignment: .center, spacing: Theme.Fathom.three) {
       Tile(
         icon: place.page.icon, tint: docker ? Category.docker.tone : Theme.current, size: 36)
-      VStack(alignment: .leading, spacing: 2) {
+      VStack(alignment: .leading, spacing: Theme.Fathom.half) {
         Text(place.title).font(Theme.title).tracking(Theme.tightening).lineLimit(1)
         Group {
           if docker {
@@ -130,7 +131,7 @@ struct PlaceHeader: View {
             }))
       }
     }
-    .padding(.horizontal, Theme.Fathom.six).padding(.vertical, 14)
+    .padding(.horizontal, Theme.Fathom.six).padding(.vertical, Theme.Fathom.three)
     .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
@@ -142,7 +143,7 @@ struct SessionList: View {
   var body: some View {
     VStack(spacing: 0) {
       SearchInset(hint: "Поиск по папке или ID сессии", text: $nav.query)
-        .padding(.horizontal, 20).padding(.vertical, Theme.Fathom.two)
+        .padding(.horizontal, Theme.Fathom.five).padding(.vertical, Theme.Fathom.two)
       Seam()
       let list = (project?.sessions ?? []).filter {
         nav.query.isEmpty || $0.cwd.localizedCaseInsensitiveContains(nav.query)
@@ -161,9 +162,9 @@ struct SessionList: View {
                 nav.selection = nil
                 nav.query = ""
               } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: Theme.Fathom.three) {
                   Tile(icon: Category.agents.icon, tint: Category.agents.tone)
-                  VStack(alignment: .leading, spacing: 2) {
+                  VStack(alignment: .leading, spacing: Theme.Fathom.half) {
                     Text(session.label).font(Theme.strong)
                     Text((session.cwd as NSString).abbreviatingWithTildeInPath).font(Theme.note)
                       .lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.mist)
@@ -174,14 +175,14 @@ struct SessionList: View {
                   Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(Theme.murk)
                 }
-                .padding(.horizontal, 10).frame(minHeight: Theme.Size.row)
+                .padding(.horizontal, Theme.Fathom.three).frame(minHeight: Theme.Size.row)
                 .contentShape(Rectangle())
               }
               .buttonStyle(.plain).rowGround()
               Seam().padding(.leading, 48)
             }
           }
-          .padding(.horizontal, 10)
+          .padding(.horizontal, Theme.Fathom.three)
         }
       }
     }

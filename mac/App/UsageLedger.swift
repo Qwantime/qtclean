@@ -42,13 +42,16 @@ struct UsageLedger {
 
   /// The largest spender first.
   private func shares(_ key: (Entry) -> String) -> [Share] {
-    Dictionary(grouping: entries, by: key).map { Share(id: $0.key, total: $0.value.reduce(Total(), +)) }
-      .sorted { ($0.total.cost, $1.id) > ($1.total.cost, $0.id) }
+    Dictionary(grouping: entries, by: key).map {
+      Share(id: $0.key, total: $0.value.reduce(Total(), +))
+    }
+    .sorted { ($0.total.cost, $1.id) > ($1.total.cost, $0.id) }
   }
   /// Dollars at the API list price. A subscription does not bill this amount.
   static func money(_ cost: Double) -> String {
-    "$" + cost.formatted(
-      .number.precision(.fractionLength(cost < 10 ? 2 : 0)).locale(Locale(identifier: "ru_RU")))
+    "$"
+      + cost.formatted(
+        .number.precision(.fractionLength(cost < 10 ? 2 : 0)).locale(Locale(identifier: "ru_RU")))
   }
 }
 

@@ -37,7 +37,7 @@ struct AvailableActions: View {
       if let result {
         let rows = visible
         if rows.isEmpty {
-          VStack(spacing: 9) {
+          VStack(spacing: Theme.Fathom.two) {
             Image(systemName: "checkmark.shield").font(.system(size: 26, weight: .light))
               .foregroundStyle(Theme.kelp)
             Text(query.isEmpty ? "Доступных действий нет" : "Совпадений нет").font(Theme.lead)
@@ -49,7 +49,7 @@ struct AvailableActions: View {
             )
             .font(Theme.body).foregroundStyle(Theme.mist).multilineTextAlignment(.center)
             Button("Показать все связи", action: showAll).buttonStyle(.inline)
-          }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
+          }.padding(Theme.Fathom.three).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
           ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
@@ -64,7 +64,7 @@ struct AvailableActions: View {
               ForEach(rows) { action in
                 let pick = action.pick
                 let chosen = store.picks[pick.id] != nil
-                HStack(spacing: 10) {
+                HStack(spacing: Theme.Fathom.three) {
                   InventoryControl(
                     kind: .checkbox(chosen),
                     title: "Выбрать " + pick.name, identifier: "choose-" + pick.id,
@@ -74,7 +74,7 @@ struct AvailableActions: View {
                     store.toggle(pick)
                   } label: {
                     HStack {
-                      VStack(alignment: .leading, spacing: 2) {
+                      VStack(alignment: .leading, spacing: Theme.Fathom.half) {
                         Text(pick.name).font(Theme.strong).lineLimit(1).truncationMode(.middle)
                         Text(action.reason).font(Theme.note).foregroundStyle(Theme.spray)
                           .lineLimit(1)
@@ -95,11 +95,11 @@ struct AvailableActions: View {
                     .accessibilityLabel("Сведения о " + parent.title)
                   }
                 }
-                .padding(.horizontal, Theme.Fathom.two).padding(.vertical, 6)
+                .padding(.horizontal, Theme.Fathom.two).padding(.vertical, Theme.Fathom.two)
                 .frame(minHeight: Theme.Size.row).rowGround(chosen: chosen)
                 Seam().padding(.leading, 40)
               }
-            }.padding(.horizontal, 10)
+            }.padding(.horizontal, Theme.Fathom.three)
           }
         }
       } else if let failure {

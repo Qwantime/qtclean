@@ -37,21 +37,26 @@ struct UsageSettings: View {
   private func totals(_ usage: UsageLedger) -> some View {
     HStack(alignment: .top, spacing: 0) {
       total("Сегодня", usage.today, lead: true)
-      Rectangle().fill(Theme.rim).frame(width: 1, height: 54).padding(.horizontal, 20)
+      Rectangle().fill(Theme.rim).frame(width: 1, height: 54).padding(
+        .horizontal, Theme.Fathom.five)
       total("7 дней", usage.week, lead: false)
-      Rectangle().fill(Theme.rim).frame(width: 1, height: 54).padding(.horizontal, 20)
+      Rectangle().fill(Theme.rim).frame(width: 1, height: 54).padding(
+        .horizontal, Theme.Fathom.five)
       total("Всё время", usage.total(), lead: false)
       Spacer(minLength: 0)
     }
     .padding(.bottom, Theme.Fathom.six)
   }
   private func total(_ title: String, _ sum: UsageLedger.Total, lead: Bool) -> some View {
-    VStack(alignment: .leading, spacing: 2) {
+    VStack(alignment: .leading, spacing: Theme.Fathom.half) {
       SectionLabel(title)
       Text(UsageLedger.money(sum.cost)).font(Theme.sounding(lead ? 34 : 26))
         .tracking(Theme.tightening).foregroundStyle(lead ? Theme.foam : Theme.spray)
-      Text(Self.tokens(sum.tokens) + " · " + "\(sum.turns) " + numberWord(sum.turns, "ход", "хода", "ходов"))
-        .font(Theme.note).monospacedDigit().foregroundStyle(Theme.mist)
+      Text(
+        Self.tokens(sum.tokens) + " · " + "\(sum.turns) "
+          + numberWord(sum.turns, "ход", "хода", "ходов")
+      )
+      .font(Theme.note).monospacedDigit().foregroundStyle(Theme.mist)
     }
   }
   private func breakdown(_ title: String, _ shares: [UsageLedger.Share]) -> some View {
@@ -59,7 +64,7 @@ struct UsageSettings: View {
     return SettingGroup(title: title) {
       ForEach(Array(shares.enumerated()), id: \.element.id) { index, share in
         if index > 0 { Seam() }
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Theme.Fathom.two) {
           HStack(spacing: Theme.Fathom.two) {
             Text(share.id).font(Theme.strong).lineLimit(1).truncationMode(.middle)
             Spacer()
@@ -73,7 +78,7 @@ struct UsageSettings: View {
               .scaleEffect(x: max(0.01, share.total.cost / largest), y: 1, anchor: .leading)
           }
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, Theme.Fathom.three)
       }
     }
   }

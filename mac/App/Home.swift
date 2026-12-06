@@ -33,7 +33,7 @@ struct Home: View {
           access.padding(.top, Theme.Fathom.six)
         }
       }
-      .padding(.horizontal, Theme.Fathom.six).padding(.vertical, 20)
+      .padding(.horizontal, Theme.Fathom.six).padding(.vertical, Theme.Fathom.five)
       .frame(maxWidth: 1040, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
     }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
@@ -100,7 +100,7 @@ private struct StepRow: View {
     Button(action: action) {
       HStack(spacing: Theme.Fathom.three) {
         Tile(icon: icon, tint: tint, size: 32)
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: Theme.Fathom.half) {
           Text(title).font(Theme.strong).lineLimit(1)
           Text(reason).font(Theme.note).foregroundStyle(Theme.mist).lineLimit(1)
             .truncationMode(.middle)
@@ -151,8 +151,11 @@ private struct Hero: View {
         Sounding(
           bytes: depths.disk?.free, size: 34, tint: depths.nearlyFull ? Theme.coral : Theme.foam)
         if let disk = depths.disk {
-          Text("из " + Finding.format(disk.total) + " · занято \(Int((depths.level.water * 100).rounded())) %")
-            .font(Theme.note).monospacedDigit().foregroundStyle(Theme.mist)
+          Text(
+            "из " + Finding.format(disk.total)
+              + " · занято \(Int((depths.level.water * 100).rounded())) %"
+          )
+          .font(Theme.note).monospacedDigit().foregroundStyle(Theme.mist)
         }
       }
       Seam()
@@ -167,7 +170,7 @@ private struct Hero: View {
             Sounding(bytes: depths.found, size: 20, tint: Theme.sand)
           }
         }
-        HStack(spacing: 6) {
+        HStack(spacing: Theme.Fathom.two) {
           Circle().fill(Theme.shell).frame(width: 6, height: 6)
           if let ready = depths.ready {
             Text(
@@ -180,11 +183,15 @@ private struct Hero: View {
         }
         .font(Theme.note).foregroundStyle(Theme.shell).lineLimit(1)
       } else if scanning {
-        Text("Идёт первая проверка: папки проектов, сборки и Docker. Цифры появятся, когда она закончится.")
-          .font(Theme.body).foregroundStyle(Theme.spray).fixedSize(horizontal: false, vertical: true)
+        Text(
+          "Идёт первая проверка: папки проектов, сборки и Docker. Цифры появятся, когда она закончится."
+        )
+        .font(Theme.body).foregroundStyle(Theme.spray).fixedSize(horizontal: false, vertical: true)
       } else {
-        Text("Проверьте Mac: QtClean найдёт сборки, кэши, рабочие копии и объекты Docker и покажет, что лежит на дне.")
-          .font(Theme.body).foregroundStyle(Theme.spray).fixedSize(horizontal: false, vertical: true)
+        Text(
+          "Проверьте Mac: QtClean найдёт сборки, кэши, рабочие копии и объекты Docker и покажет, что лежит на дне."
+        )
+        .font(Theme.body).foregroundStyle(Theme.spray).fixedSize(horizontal: false, vertical: true)
         Button("Начать проверку") { store.scan() }.buttonStyle(.pill).disabled(store.busy != nil)
       }
     }
@@ -217,7 +224,7 @@ private struct TankLabels: View {
     .padding(.horizontal, Theme.Fathom.three)
   }
   private func tag(_ text: String, _ tint: Color) -> some View {
-    HStack(spacing: 5) {
+    HStack(spacing: Theme.Fathom.one) {
       Circle().fill(tint).frame(width: 6, height: 6)
       Text(text).font(Theme.label).foregroundStyle(Theme.foam).lineLimit(1)
     }

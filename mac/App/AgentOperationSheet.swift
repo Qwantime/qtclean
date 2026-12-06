@@ -16,10 +16,10 @@ struct AgentOperationSheet: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 0) {
           Text(draft.summary).font(Theme.body).lineSpacing(3).textSelection(.enabled)
-            .padding(.horizontal, 20).padding(.vertical, Theme.Fathom.three)
+            .padding(.horizontal, Theme.Fathom.five).padding(.vertical, Theme.Fathom.three)
           ForEach(draft.lines) { line in
-            Seam().padding(.leading, 20)
-            HStack(alignment: .top, spacing: 10) {
+            Seam().padding(.leading, Theme.Fathom.five)
+            HStack(alignment: .top, spacing: Theme.Fathom.three) {
               Group {
                 if line.decision == "hold" {
                   Image(systemName: "lock").font(.system(size: 11)).foregroundStyle(Theme.murk)
@@ -32,7 +32,7 @@ struct AgentOperationSheet: View {
                 }
               }
               .frame(width: 22, height: 18)
-              VStack(alignment: .leading, spacing: 3) {
+              VStack(alignment: .leading, spacing: Theme.Fathom.one) {
                 Text(line.pick.name).font(Theme.strong)
                 Text(line.pick.detail).font(Theme.path).foregroundStyle(Theme.mist)
                   .textSelection(.enabled)
@@ -45,7 +45,7 @@ struct AgentOperationSheet: View {
               Spacer()
               Text(line.pick.bytes.map(Finding.format) ?? "—").font(Theme.sounding(13))
             }
-            .padding(.horizontal, 20).padding(.vertical, 9)
+            .padding(.horizontal, Theme.Fathom.five).padding(.vertical, Theme.Fathom.two)
           }
         }.frame(maxWidth: .infinity, alignment: .leading)
       }

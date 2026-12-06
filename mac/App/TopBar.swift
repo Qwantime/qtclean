@@ -6,8 +6,8 @@ struct TopBar: View {
   let crumbs: [String]
 
   var body: some View {
-    HStack(spacing: 10) {
-      HStack(spacing: 6) {
+    HStack(spacing: Theme.Fathom.three) {
+      HStack(spacing: Theme.Fathom.two) {
         ForEach(Array(crumbs.enumerated()), id: \.offset) { step, crumb in
           if step > 0 {
             Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
@@ -44,7 +44,7 @@ struct TopBar: View {
         .help("Полная проверка · ⌘R. Быстрая сводка есть в меню «Проверка».")
       }
     }
-    .padding(.horizontal, 20).frame(height: Theme.Size.bar)
+    .padding(.horizontal, Theme.Fathom.five).frame(height: Theme.Size.bar)
     .overlay(alignment: .bottom) { Seam() }
   }
 }
@@ -56,7 +56,8 @@ private struct FreshnessChip: View {
 
   private var text: String {
     if let busy = store.busy {
-      return busy.hasPrefix(AgentClient.name) ? busy : busy.prefix(1).lowercased() + busy.dropFirst()
+      return busy.hasPrefix(AgentClient.name)
+        ? busy : busy.prefix(1).lowercased() + busy.dropFirst()
     }
     guard let report = store.report else { return "ещё не проверяли" }
     let today = Calendar.current.isDateInToday(report.date)
@@ -67,18 +68,18 @@ private struct FreshnessChip: View {
   }
   var body: some View {
     let live = store.busy != nil
-    HStack(spacing: 6) {
+    HStack(spacing: Theme.Fathom.two) {
       Circle().fill(live ? Theme.current : store.report == nil ? Theme.murk : Theme.kelp)
         .frame(width: 6, height: 6).opacity(live && dim ? 0.3 : 1)
       Text(text).font(Theme.note).foregroundStyle(live ? Theme.foam : Theme.spray).lineLimit(1)
     }
-    .padding(.horizontal, 9).frame(height: 22)
+    .padding(.horizontal, Theme.Fathom.two).frame(height: 22)
     .background(Theme.trench, in: Capsule()).capsuleEdge(Theme.seam)
     // The live dot breathes by opacity only, so it stays under Reduce Motion.
     .task(id: live) {
       dim = false
       guard live else { return }
-      withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true }
+      withAnimation(Theme.Motion.breath) { dim = true }
     }
     .accessibilityElement(children: .combine)
   }

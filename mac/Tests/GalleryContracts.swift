@@ -29,37 +29,86 @@ enum Fixture {
       })
   }
   static let findings: [Finding] = [
-    finding("crm-target", "cargo-target", "Cargo · результаты сборки", .build, .review, "Work/harbor/target", 41.2, days: 12, cleanup: "cargo"),
-    finding("crm-modules", "node-modules", "Node.js · зависимости", .packages, .review, "Work/harbor/web/node_modules", 6.4, days: 45, cleanup: "dependency"),
-    finding("crm-next", "next-build", "Next.js · сборка", .build, .review, "Work/harbor/web/.next", 3.1, days: 52, cleanup: "webpack"),
-    finding("crm-backups", "backups", "Резервные копии", .workspace, .protected, "Work/harbor/migration/backups", 2.2, days: 20),
-    finding("crm-tree", "git-worktree", "Worktree · release-fix", .worktrees, .protected, "Work/trees/harbor-release", 0.96, days: 9),
+    finding(
+      "crm-target", "cargo-target", "Cargo · результаты сборки", .build, .review,
+      "Work/harbor/target", 41.2, days: 12, cleanup: "cargo"),
+    finding(
+      "crm-modules", "node-modules", "Node.js · зависимости", .packages, .review,
+      "Work/harbor/web/node_modules", 6.4, days: 45, cleanup: "dependency"),
+    finding(
+      "crm-next", "next-build", "Next.js · сборка", .build, .review, "Work/harbor/web/.next", 3.1,
+      days: 52, cleanup: "webpack"),
+    finding(
+      "crm-backups", "backups", "Резервные копии", .workspace, .protected,
+      "Work/harbor/migration/backups", 2.2, days: 20),
+    finding(
+      "crm-tree", "git-worktree", "Worktree · release-fix", .worktrees, .protected,
+      "Work/trees/harbor-release", 0.96, days: 9),
     finding("crm-volume", "docker-volume", "harbor_pg", .docker, .protected, nil, 18.6),
-    finding("atlas-build", "swift-build", "SwiftPM · результаты сборки", .build, .review, "Work/atlas/.build", 8.7, days: 70),
-    finding("atlas-modules", "node-modules", "Node.js · зависимости", .packages, .review, "Work/atlas/site/node_modules", 2.1, days: 3, cleanup: "dependency"),
-    finding("atlas-runtime", "workspace-runtime", "Рабочие данные проекта", .workspace, .review, "Work/atlas/.runtime", 1.4, days: 6),
-    finding("studio-target", "cargo-target", "Cargo · результаты сборки", .build, .review, "Work/studio/target", 12.7, days: 2, cleanup: "cargo"),
-    finding("notes-venv", "python-env", "Python · окружение", .packages, .review, "Work/notes/.venv", 1.1, days: 96),
-    finding("pnpm", "pnpm-mac", "pnpm · хранилище пакетов", .packages, .rebuildable, "Library/pnpm/store", 5.2, days: 1),
-    finding("uv", "uv-cache", "uv · кэш пакетов", .packages, .rebuildable, ".cache/uv", 3.9, days: 0.2),
-    finding("go", "go-mac", "Go · кэш компилятора", .packages, .rebuildable, "Library/Caches/go-build", 2.3, days: 4),
-    finding("cargo", "cargo-cache", "Cargo · реестр пакетов", .packages, .rebuildable, ".cargo/registry", 1.6, days: 8),
-    finding("playwright", "playwright-mac", "Playwright · браузеры", .packages, .rebuildable, "Library/Caches/ms-playwright", 1.1, days: 30),
-    finding("npm", "npm-content", "npm · объекты SHA-512", .packages, .rebuildable, ".npm/_cacache/content-v2/sha512", 0.64, days: 5, cleanup: "npm"),
-    finding("vm", "docker-vm", "Docker Desktop · диск виртуальной машины", .docker, .protected, "Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw", 64),
-    finding("volumes", "docker-volumes", "Тома", .docker, .protected, nil, 31, related: ["crm-volume", "atlas-volume"]),
-    finding("images", "docker-images", "Образы", .docker, .protected, nil, 12.4, related: ["image-old"]),
-    finding("build", "docker-build", "Кэш сборки", .docker, .protected, nil, 7.8, related: ["layer-1"]),
-    finding("containers", "docker-containers", "Контейнеры", .docker, .protected, nil, 0.12, related: []),
+    finding(
+      "atlas-build", "swift-build", "SwiftPM · результаты сборки", .build, .review,
+      "Work/atlas/.build", 8.7, days: 70),
+    finding(
+      "atlas-modules", "node-modules", "Node.js · зависимости", .packages, .review,
+      "Work/atlas/site/node_modules", 2.1, days: 3, cleanup: "dependency"),
+    finding(
+      "atlas-runtime", "workspace-runtime", "Рабочие данные проекта", .workspace, .review,
+      "Work/atlas/.runtime", 1.4, days: 6),
+    finding(
+      "studio-target", "cargo-target", "Cargo · результаты сборки", .build, .review,
+      "Work/studio/target", 12.7, days: 2, cleanup: "cargo"),
+    finding(
+      "notes-venv", "python-env", "Python · окружение", .packages, .review, "Work/notes/.venv", 1.1,
+      days: 96),
+    finding(
+      "pnpm", "pnpm-mac", "pnpm · хранилище пакетов", .packages, .rebuildable, "Library/pnpm/store",
+      5.2, days: 1),
+    finding(
+      "uv", "uv-cache", "uv · кэш пакетов", .packages, .rebuildable, ".cache/uv", 3.9, days: 0.2),
+    finding(
+      "go", "go-mac", "Go · кэш компилятора", .packages, .rebuildable, "Library/Caches/go-build",
+      2.3, days: 4),
+    finding(
+      "cargo", "cargo-cache", "Cargo · реестр пакетов", .packages, .rebuildable, ".cargo/registry",
+      1.6, days: 8),
+    finding(
+      "playwright", "playwright-mac", "Playwright · браузеры", .packages, .rebuildable,
+      "Library/Caches/ms-playwright", 1.1, days: 30),
+    finding(
+      "npm", "npm-content", "npm · объекты SHA-512", .packages, .rebuildable,
+      ".npm/_cacache/content-v2/sha512", 0.64, days: 5, cleanup: "npm"),
+    finding(
+      "vm", "docker-vm", "Docker Desktop · диск виртуальной машины", .docker, .protected,
+      "Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw", 64),
+    finding(
+      "volumes", "docker-volumes", "Тома", .docker, .protected, nil, 31,
+      related: ["crm-volume", "atlas-volume"]),
+    finding(
+      "images", "docker-images", "Образы", .docker, .protected, nil, 12.4, related: ["image-old"]),
+    finding(
+      "build", "docker-build", "Кэш сборки", .docker, .protected, nil, 7.8, related: ["layer-1"]),
+    finding(
+      "containers", "docker-containers", "Контейнеры", .docker, .protected, nil, 0.12, related: []),
     finding("atlas-volume", "docker-volume", "atlas_search", .docker, .protected, nil, 9.4),
-    finding("image-old", "docker-image", "postgres без тега", .docker, .review, nil, 1.3, ticket: true),
-    finding("layer-1", "docker-cache", "regular · zcpuelghwje2", .docker, .rebuildable, nil, 0.89, days: 40, ticket: true),
-    finding("codex-1", "codex-session", "Журнал сессии Codex", .agents, .protected, ".codex/sessions/2026/11/rollout-1.jsonl", 0.31, days: 14),
-    finding("codex-2", "codex-session", "Журнал сессии Codex", .agents, .protected, ".codex/sessions/2026/11/rollout-2.jsonl", 0.22, days: 21),
-    finding("claude-history", "claude-history", "Claude Code · история сеансов", .agents, .protected, ".claude/projects", 4.1, days: 1),
+    finding(
+      "image-old", "docker-image", "postgres без тега", .docker, .review, nil, 1.3, ticket: true),
+    finding(
+      "layer-1", "docker-cache", "regular · zcpuelghwje2", .docker, .rebuildable, nil, 0.89,
+      days: 40, ticket: true),
+    finding(
+      "codex-1", "codex-session", "Журнал сессии Codex", .agents, .protected,
+      ".codex/sessions/2026/11/rollout-1.jsonl", 0.31, days: 14),
+    finding(
+      "codex-2", "codex-session", "Журнал сессии Codex", .agents, .protected,
+      ".codex/sessions/2026/11/rollout-2.jsonl", 0.22, days: 21),
+    finding(
+      "claude-history", "claude-history", "Claude Code · история сеансов", .agents, .protected,
+      ".claude/projects", 4.1, days: 1),
   ]
   static let projects: [Project] = [
-    project("harbor", ["crm-target", "crm-modules", "crm-next", "crm-backups", "crm-tree", "crm-volume"], sessions: 2),
+    project(
+      "harbor", ["crm-target", "crm-modules", "crm-next", "crm-backups", "crm-tree", "crm-volume"],
+      sessions: 2),
     project("atlas", ["atlas-build", "atlas-modules", "atlas-runtime", "atlas-volume"]),
     project("studio", ["studio-target"]),
     project("notes", ["notes-venv"]),
@@ -68,10 +117,13 @@ enum Fixture {
   static func project(_ name: String, _ ids: [String], sessions: Int = 0) -> Project {
     Project(
       id: name, path: home + "/Work/" + name,
-      links: ids.map { .init(findingId: $0, relation: $0.hasSuffix("volume") ? "compose" : "directory") },
+      links: ids.map {
+        .init(findingId: $0, relation: $0.hasSuffix("volume") ? "compose" : "directory")
+      },
       sessions: (0..<sessions).map {
         .init(
-          id: "0199-\(name)-\($0)", cwd: home + "/Work/" + name, agent: $0 == 0 ? "claude" : "codex",
+          id: "0199-\(name)-\($0)", cwd: home + "/Work/" + name,
+          agent: $0 == 0 ? "claude" : "codex",
           updatedAt: now - Double($0 + 1) * 86400, archived: false, related: Array(ids.prefix(2)))
       })
   }
@@ -102,9 +154,11 @@ enum Fixture {
       case "choices":
         let root = value("--path") ?? ""
         return try JSONEncoder.wire.encode(
-          ["debug/incremental/crm-1a2b/s-old", "debug/incremental/api-9f3c/s-old"].enumerated().map {
+          ["debug/incremental/crm-1a2b/s-old", "debug/incremental/api-9f3c/s-old"].enumerated().map
+          {
             CacheChoice(
-              title: nil, reason: nil, path: root + "/" + $1, bytes: Int64(2_400_000_000 / ($0 + 1)),
+              title: nil, reason: nil, path: root + "/" + $1,
+              bytes: Int64(2_400_000_000 / ($0 + 1)),
               token: "leaf", assessment: findings[0].assessment)
           })
       case "recycle-path":
@@ -113,7 +167,10 @@ enum Fixture {
         }
         moved.append((path, token))
         return try JSONEncoder.wire.encode(
-          Outcome(moved: [.init(source: path, trash: home + "/.Trash/" + (path as NSString).lastPathComponent)], stopped: nil))
+          Outcome(
+            moved: [
+              .init(source: path, trash: home + "/.Trash/" + (path as NSString).lastPathComponent)
+            ], stopped: nil))
       default: throw AppError("Галерея допускает только чтение")
       }
     }
@@ -127,8 +184,10 @@ enum Fixture {
   static func writeLedger(to folder: URL) throws {
     let rows: [(Double, String, String, Int, Double)] = [
       (1, "harbor", "claude-opus-4", 182_000, 1.84), (2, "harbor", "claude-opus-4", 96_000, 0.92),
-      (3, "atlas", "claude-sonnet-4", 61_000, 0.21), (2 * 86400, "atlas", "gpt-6.2-sol", 240_000, 1.37),
-      (4 * 86400, "studio", "claude-opus-4", 310_000, 3.05), (20 * 86400, "harbor", "claude-sonnet-4", 520_000, 1.66),
+      (3, "atlas", "claude-sonnet-4", 61_000, 0.21),
+      (2 * 86400, "atlas", "gpt-6.2-sol", 240_000, 1.37),
+      (4 * 86400, "studio", "claude-opus-4", 310_000, 3.05),
+      (20 * 86400, "harbor", "claude-sonnet-4", 520_000, 1.66),
     ]
     let lines = rows.map { age, name, model, tokens, cost in
       #"{"at":\#(Int(now - age)),"project":"\#(name)","name":"\#(name)","source":"terminal","agent":"claude","model":"\#(model)","effort":"high","input":\#(tokens / 4),"output":\#(tokens / 8),"cache_read":\#(tokens / 2),"cache_write":\#(tokens / 8),"cost_usd":\#(cost),"millis":14200,"steps":3}"#
@@ -153,14 +212,23 @@ extension NativeContracts {
     let large = NSSize(width: 1160, height: 740)
     let small = NSSize(width: 730, height: 490)
 
-    try await render(Inventory(store: store), to: shot("home-first-run"), appearance: .aqua, size: large)
+    try await render(
+      Inventory(store: store), to: shot("home-first-run"), appearance: .aqua, size: large)
     store.report = Fixture.report
     store.history = [
-      .init(id: Fixture.home + "/Library/Caches/Homebrew", name: "Homebrew · загрузки", detail: "~/Library/Caches/Homebrew", effect: "В Корзину"),
-      .init(id: Fixture.home + "/Work/atlas/dist", name: "dist", detail: "~/Work/atlas/dist", effect: "В Корзину", executor: "opus"),
+      .init(
+        id: Fixture.home + "/Library/Caches/Homebrew", name: "Homebrew · загрузки",
+        detail: "~/Library/Caches/Homebrew", effect: "В Корзину"),
+      .init(
+        id: Fixture.home + "/Work/atlas/dist", name: "dist", detail: "~/Work/atlas/dist",
+        effect: "В Корзину", executor: "opus"),
     ]
     store.receipt = Outcome(
-      moved: [.init(source: Fixture.home + "/Library/Caches/Homebrew", trash: Fixture.home + "/.Trash/Homebrew")],
+      moved: [
+        .init(
+          source: Fixture.home + "/Library/Caches/Homebrew",
+          trash: Fixture.home + "/.Trash/Homebrew")
+      ],
       stopped: nil)
 
     // The overview: the quick cleanup is what the engine gave a token for, and nothing else.
@@ -191,8 +259,10 @@ extension NativeContracts {
           + (store.message ?? ""))
     }
     try await render(Inventory(store: store), to: shot("home"), appearance: .darkAqua, size: large)
-    try await render(Inventory(store: store), to: shot("home-light-system"), appearance: .aqua, size: large)
-    try await render(Inventory(store: store), to: shot("home-narrow"), appearance: .darkAqua, size: small)
+    try await render(
+      Inventory(store: store), to: shot("home-light-system"), appearance: .aqua, size: large)
+    try await render(
+      Inventory(store: store), to: shot("home-narrow"), appearance: .darkAqua, size: small)
 
     // The deck: silent without a selection, armed by one.
     guard let confirm = button("confirm-selection", in: host), !confirm.isEnabled,
@@ -225,7 +295,8 @@ extension NativeContracts {
         && store.picks.isEmpty && store.freed == total && store.depths.found == found - total
         && store.quickPicks.isEmpty && store.history.count == allowed.count,
       "Быстрая очистка обошла выбор или не дошла до ядра")
-    try await render(Inventory(store: store), to: shot("home-after-cleanup"), appearance: .darkAqua, size: large)
+    try await render(
+      Inventory(store: store), to: shot("home-after-cleanup"), appearance: .darkAqua, size: large)
     // A folder the owner or the agent removed takes the findings inside it out of the
     // project's weight, whether it left by its id or by its path.
     let crm = store.index.projects.first { $0.id == "harbor" }!
@@ -252,13 +323,35 @@ extension NativeContracts {
     ] {
       try await render(view, to: shot(name), appearance: .darkAqua, size: large)
     }
+    let summary = ["docker-volumes", "docker-images", "docker-build", "docker-containers"]
+      .compactMap { rule in Fixture.findings.first { $0.rule == rule } }
+    try await render(
+      DockerOverview(store: store, dockerSummary: summary) { _, _ in }.nightWater(),
+      to: shot("docker-technical"), appearance: .darkAqua, size: NSSize(width: 928, height: 632))
+    store.setMark(.keep, target: ReviewTarget(Fixture.findings.first { $0.id == "crm-backups" }!))
+    store.setMark(
+      .later, target: ReviewTarget(Fixture.findings.first { $0.id == "atlas-runtime" }!))
+    try await render(
+      Inventory(store: store, destination: .triage), to: shot("triage"), appearance: .darkAqua,
+      size: large)
+    store.setMark(nil, target: ReviewTarget(Fixture.findings.first { $0.id == "crm-backups" }!))
+    store.setMark(nil, target: ReviewTarget(Fixture.findings.first { $0.id == "atlas-runtime" }!))
+    // A running check: the chip turns live and the waterline carries the sonar.
+    store.busy = "Идёт проверка"
+    try await render(
+      Inventory(store: store), to: shot("home-scanning"), appearance: .darkAqua, size: large)
+    store.busy = nil
     try await render(
       Inventory(store: store, destination: .project("harbor"), tab: .cleanup),
       to: shot("project-cleanup-narrow"), appearance: .darkAqua, size: small)
     store.toggle(pick)
-    try await render(QueueSheet(store: store), to: shot("sheet-queue"), appearance: .darkAqua, size: NSSize(width: 575, height: 440))
+    try await render(
+      QueueSheet(store: store), to: shot("sheet-queue"), appearance: .darkAqua,
+      size: NSSize(width: 575, height: 440))
     store.toggle(pick)
-    try await render(HistorySheet(store: store), to: shot("sheet-history"), appearance: .darkAqua, size: NSSize(width: 560, height: 380))
+    try await render(
+      HistorySheet(store: store), to: shot("sheet-history"), appearance: .darkAqua,
+      size: NSSize(width: 560, height: 380))
 
     // Settings: every tab renders, and the look does not follow the system appearance.
     for tab in SettingsTab.allCases {
@@ -280,22 +373,28 @@ extension NativeContracts {
     defer { for (key, value) in zip(keys, before) { defaults.set(value, forKey: key) } }
     store.chooseAgent(.codex, model: nil)
     precondition(
-      defaults.string(forKey: "agentProvider") == "codex" && defaults.string(forKey: "agentModel") == nil
+      defaults.string(forKey: "agentProvider") == "codex"
+        && defaults.string(forKey: "agentModel") == nil
         && AgentClient.provider == .codex && AgentClient.model == AgentProvider.codex.defaultModel)
     store.chooseAgent(.claude, model: "sonnet")
     store.tuneAgent("agentEffort", "xhigh", restart: true)
     store.tuneAgent("agentAccess", "read", restart: false)
     precondition(
-      defaults.string(forKey: "agentProvider") == "claude" && defaults.string(forKey: "agentModel") == "sonnet"
-        && defaults.string(forKey: "agentEffort") == "xhigh" && defaults.string(forKey: "agentAccess") == "read"
+      defaults.string(forKey: "agentProvider") == "claude"
+        && defaults.string(forKey: "agentModel") == "sonnet"
+        && defaults.string(forKey: "agentEffort") == "xhigh"
+        && defaults.string(forKey: "agentAccess") == "read"
         && AgentClient.effort == "xhigh" && AgentClient.access == "read")
     store.autoRefresh = false
     store.refreshMinutes = 5
-    precondition(defaults.bool(forKey: "autoRefresh") == false && defaults.integer(forKey: "refreshMinutes") == 5)
+    precondition(
+      defaults.bool(forKey: "autoRefresh") == false
+        && defaults.integer(forKey: "refreshMinutes") == 5)
     defaults.removeObject(forKey: "autoRefresh")
     defaults.removeObject(forKey: "refreshMinutes")
     print(
-      "The overview freed exactly the caches the engine allowed, the deck followed the disk and the selection, the settings kept the agent's keys.")
+      "The overview freed exactly the caches the engine allowed, the deck followed the disk and the selection, the settings kept the agent's keys."
+    )
   }
 }
 

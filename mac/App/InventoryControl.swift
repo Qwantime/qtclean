@@ -88,6 +88,7 @@ final class ThemedButton: NSButton {
   private var label: NSAttributedString {
     NSAttributedString(
       string: title,
+      // The same face as `Theme.action`.
       attributes: [.font: NSFont.systemFont(ofSize: 13, weight: .semibold), .foregroundColor: ink])
   }
   private var ink: NSColor {
@@ -157,7 +158,7 @@ final class ThemedButton: NSButton {
     ground.setFill()
     outline.fill()
     if hovering, isEnabled, case .confirmation = kind {
-      NSColor.white.withAlphaComponent(0.08).setFill()
+      Theme.sheen.ns.setFill()
       outline.fill()
     }
     // A one-point edge inside the shape: the stroke is clipped to it.

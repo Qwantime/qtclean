@@ -12,14 +12,14 @@ struct PillStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @State private var hovering = false
     var body: some View {
-      configuration.label.font(.system(size: 13, weight: .semibold)).lineLimit(1)
+      configuration.label.font(Theme.action).lineLimit(1)
         .foregroundStyle(enabled ? (destructive ? Theme.abyss : Theme.foam) : Theme.murk)
         .padding(.horizontal, Theme.Fathom.four).frame(height: Theme.Size.pill)
         .background(
           enabled ? (destructive ? Theme.coral : Theme.tide) : Theme.swell.opacity(0.6),
           in: Capsule()
         )
-        .overlay(Capsule().fill(Color.white.opacity(hovering && enabled ? 0.08 : 0)))
+        .overlay(Capsule().fill(Theme.sheen.opacity(hovering && enabled ? 1 : 0)))
         .capsuleEdge(enabled ? Theme.glint : Theme.seam)
         .scaleEffect(configuration.isPressed ? Theme.Motion.press : 1)
         .onHover { hovering = $0 }
@@ -124,12 +124,17 @@ struct Segments<Value: Hashable>: View {
         } label: {
           Text(title).font(Theme.strong).lineLimit(1)
             .foregroundStyle(active ? Theme.foam : Theme.spray)
-            .padding(.horizontal, 10).frame(height: 24)
+            .padding(.horizontal, Theme.Fathom.three).frame(height: 24)
             .frame(maxWidth: stretch ? .infinity : nil)
             .background {
               if active {
-                RoundedRectangle(cornerRadius: 6).fill(Theme.swell)
-                  .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.rim))
+                // The thumb's corner is the track's corner less the gap between them.
+                RoundedRectangle(cornerRadius: Theme.Radius.stone - Theme.Fathom.half)
+                  .fill(Theme.swell)
+                  .overlay(
+                    RoundedRectangle(cornerRadius: Theme.Radius.stone - Theme.Fathom.half)
+                      .strokeBorder(Theme.rim)
+                  )
                   .matchedGeometryEffect(id: "thumb", in: thumb)
               }
             }
@@ -151,7 +156,7 @@ struct SearchInset: View {
   @Binding var text: String
 
   var body: some View {
-    HStack(spacing: 6) {
+    HStack(spacing: Theme.Fathom.two) {
       Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium))
         .foregroundStyle(Theme.mist)
       TextField("", text: $text, prompt: Text(hint).foregroundStyle(Theme.mist))
@@ -165,7 +170,7 @@ struct SearchInset: View {
         .buttonStyle(.plain).accessibilityLabel("Очистить поиск")
       }
     }
-    .padding(.horizontal, 9).frame(height: Theme.Size.control)
+    .padding(.horizontal, Theme.Fathom.two).frame(height: Theme.Size.control)
     .background(Theme.trench, in: RoundedRectangle(cornerRadius: Theme.Radius.stone))
     .overlay(RoundedRectangle(cornerRadius: Theme.Radius.stone).strokeBorder(Theme.seam))
   }
@@ -175,7 +180,7 @@ extension View {
   /// A menu trigger that sits in the surface like the other quiet controls.
   func quietMenu() -> some View {
     menuStyle(.borderlessButton).fixedSize().font(Theme.strong).tint(Theme.foam)
-      .padding(.horizontal, 10).frame(height: Theme.Size.control)
+      .padding(.horizontal, Theme.Fathom.three).frame(height: Theme.Size.control)
       .background(Theme.swell, in: RoundedRectangle(cornerRadius: Theme.Radius.stone))
       .overlay(RoundedRectangle(cornerRadius: Theme.Radius.stone).strokeBorder(Theme.rim))
   }

@@ -49,7 +49,8 @@ struct Tank: View, Animatable {
   }
 
   private func draw(_ context: inout GraphicsContext, _ size: CGSize, time: Double) {
-    let width = size.width, height = size.height
+    let width = size.width
+    let height = size.height
     let surface = height * (1 - min(max(level.water, 0), 1))
     let bed = height * (1 - min(max(level.sediment, 0), level.water))
     defer {
@@ -152,10 +153,12 @@ struct Strand: View, Animatable {
       .animation(minimumInterval: 1.0 / 24, paused: !scanning || reduce || window != .key)
     ) { moment in
       Canvas { context, size in
-        let width = size.width, height = size.height
+        let width = size.width
+        let height = size.height
         let shore = width * min(max(level.water, 0), 1)
         let bank = width * min(max(level.sediment, 0), level.water)
-        context.clip(to: Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: height / 2))
+        context.clip(
+          to: Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: height / 2))
         context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Theme.trench))
         context.fill(
           Path(CGRect(x: 0, y: 0, width: shore, height: height)),

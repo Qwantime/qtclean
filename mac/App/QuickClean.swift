@@ -17,7 +17,7 @@ struct QuickClean: View {
       VStack(alignment: .leading, spacing: Theme.Fathom.three) {
         HStack(spacing: Theme.Fathom.three) {
           Tile(icon: "sparkles", tint: Theme.shell, size: 36)
-          VStack(alignment: .leading, spacing: 2) {
+          VStack(alignment: .leading, spacing: Theme.Fathom.half) {
             Text("Быстрая очистка").font(Theme.lead)
             Text("Кэши инструментов. Они скачаются или соберутся заново, когда понадобятся.")
               .font(Theme.note).foregroundStyle(Theme.spray).lineLimit(2)
@@ -42,7 +42,7 @@ struct QuickClean: View {
         }
         .animation(reduce ? nil : Theme.Motion.ebb, value: candidates.map(\.id))
       }
-      .padding(14)
+      .padding(Theme.Fathom.three)
       .background(Theme.swell.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Radius.slab))
       .overlay(RoundedRectangle(cornerRadius: Theme.Radius.slab).strokeBorder(Theme.rim))
     }

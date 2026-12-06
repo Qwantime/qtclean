@@ -37,7 +37,7 @@ struct SettingsView: View {
           Button {
             withAnimation(reduce ? nil : Theme.Motion.glide) { tab = item }
           } label: {
-            VStack(spacing: 5) {
+            VStack(spacing: Theme.Fathom.one) {
               Image(systemName: item.icon).font(.system(size: 15, weight: .medium))
                 .foregroundStyle(active ? Theme.current : Theme.mist).frame(height: 18)
               Text(item.rawValue).font(Theme.label)
@@ -83,7 +83,7 @@ struct SettingGroup<Content: View>: View {
     VStack(alignment: .leading, spacing: 0) {
       SectionLabel(title).padding(.bottom, Theme.Fathom.two)
       VStack(alignment: .leading, spacing: 0) { content }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, Theme.Fathom.three).frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.swell.opacity(0.5), in: RoundedRectangle(cornerRadius: Theme.Radius.slab))
         .overlay(RoundedRectangle(cornerRadius: Theme.Radius.slab).strokeBorder(Theme.seam))
     }
@@ -100,7 +100,7 @@ struct SettingRow<Control: View>: View {
   @ViewBuilder let control: Control
 
   var body: some View {
-    let text = VStack(alignment: .leading, spacing: 2) {
+    let text = VStack(alignment: .leading, spacing: Theme.Fathom.half) {
       Text(title).font(Theme.strong)
       Text(note).font(Theme.note).foregroundStyle(Theme.spray)
         .fixedSize(horizontal: false, vertical: true)
@@ -119,7 +119,7 @@ struct SettingRow<Control: View>: View {
         }
       }
     }
-    .padding(.vertical, 11).frame(maxWidth: .infinity, alignment: .leading)
+    .padding(.vertical, Theme.Fathom.three).frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 
@@ -129,7 +129,7 @@ private struct GeneralSettings: View {
     SettingGroup(title: "Папки проектов") {
       if store.roots.isEmpty {
         Text("Проверяются стандартные папки. Добавьте свои, чтобы ограничить проверку ими.")
-          .font(Theme.note).foregroundStyle(Theme.spray).padding(.vertical, 11)
+          .font(Theme.note).foregroundStyle(Theme.spray).padding(.vertical, Theme.Fathom.three)
       }
       ForEach(store.roots, id: \.self) { root in
         HStack(spacing: Theme.Fathom.two) {
@@ -154,7 +154,7 @@ private struct GeneralSettings: View {
           Button("Вернуть стандартные") { store.defaultScope() }.buttonStyle(.quiet)
         }
       }
-      .padding(.vertical, 10)
+      .padding(.vertical, Theme.Fathom.three)
     }
     SettingGroup(title: "Правила") {
       SettingRow(

@@ -45,7 +45,7 @@ struct ProjectProposalView: View {
           if let item = store.index.items[group.key] { section(item, group.value) }
         }
         if !docker.isEmpty {
-          VStack(alignment: .leading, spacing: 6) {
+          VStack(alignment: .leading, spacing: Theme.Fathom.two) {
             HStack {
               Label("Docker проекта", systemImage: Category.docker.icon).font(Theme.lead)
               Spacer()
@@ -85,7 +85,7 @@ struct ProjectProposalView: View {
           }.buttonStyle(.inline)
         }
         Seam()
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: Theme.Fathom.one) {
           HStack {
             Label("Проект целиком", systemImage: "folder").font(Theme.lead)
             Spacer()
@@ -106,7 +106,7 @@ struct ProjectProposalView: View {
           .font(Theme.body).foregroundStyle(Theme.spray)
         }
       }.padding(.horizontal, Theme.Fathom.six).padding(.vertical, Theme.Fathom.four)
-        .padding(.bottom, 20).frame(maxWidth: 1040, alignment: .leading)
+        .padding(.bottom, Theme.Fathom.five).frame(maxWidth: 1040, alignment: .leading)
     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .task(id: "\(project.id)/\(store.report?.scanId ?? "")/\(store.days)") {
         error = nil
@@ -117,7 +117,7 @@ struct ProjectProposalView: View {
   }
   /// What the engine suggests for the whole project and the one press that selects it.
   private func summary(_ fits: [Pick], total: Int64) -> some View {
-    VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: Theme.Fathom.three) {
       HStack {
         SectionLabel("Предложение очистки")
         Spacer()
@@ -134,7 +134,7 @@ struct ProjectProposalView: View {
           ).font(Theme.body).foregroundStyle(Theme.spray)
         } else {
           Sounding(bytes: total, size: 34, tint: Theme.shell)
-          HStack(spacing: 14) {
+          HStack(spacing: Theme.Fathom.three) {
             InventoryControl(
               kind: .proposal(fits.allSatisfy { store.picks[$0.id] != nil }),
               title: fits.allSatisfy { store.picks[$0.id] != nil }
@@ -161,7 +161,7 @@ struct ProjectProposalView: View {
   /// The suggestions under one finding: its reason, and each object when unfolded.
   private func section(_ item: Finding, _ options: [OfferItem]) -> some View {
     let open = expanded.contains(item.id)
-    return VStack(alignment: .leading, spacing: 6) {
+    return VStack(alignment: .leading, spacing: Theme.Fathom.two) {
       HStack {
         Button {
           withAnimation(reduceMotion ? nil : Theme.Motion.ebb) {
@@ -207,7 +207,7 @@ struct ProjectProposalView: View {
               enabled: store.busy == nil
             ) { store.toggle(option.pick) }
             .fixedSize()
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Theme.Fathom.half) {
               Text(option.pick.name).font(Theme.body).lineLimit(2)
               Text(option.pick.detail).font(Theme.note).foregroundStyle(Theme.mist).lineLimit(1)
                 .truncationMode(.middle)
@@ -217,7 +217,7 @@ struct ProjectProposalView: View {
           }
           .padding(.horizontal, Theme.Fathom.two).frame(minHeight: 40)
           .rowGround(chosen: store.picks[option.id] != nil)
-        }.padding(.leading, 13)
+        }.padding(.leading, Theme.Fathom.three)
       }
       Seam()
     }
@@ -255,9 +255,9 @@ struct ProjectDockerList: View {
           Button {
             open(group.0)
           } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: Theme.Fathom.three) {
               Tile(icon: "folder", tint: Category.workspace.tone)
-              VStack(alignment: .leading, spacing: 2) {
+              VStack(alignment: .leading, spacing: Theme.Fathom.half) {
                 Text(group.0.name).font(Theme.strong)
                 Text(group.0.shortPath + " · связей \(group.1.count)").font(Theme.note)
                   .foregroundStyle(Theme.mist).lineLimit(1).truncationMode(.middle)
@@ -276,7 +276,7 @@ struct ProjectDockerList: View {
           Text("Подтверждённых привязок к проектам в отчёте нет.").font(Theme.body)
             .foregroundStyle(Theme.mist).padding(.vertical, Theme.Fathom.two)
         }
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: Theme.Fathom.two) {
           Label("Общие между проектами · \(shared.count)", systemImage: "person.2")
           Label("Без подтверждённого проекта · \(unowned.count)", systemImage: "link.badge.plus")
           Text("Эти объекты доступны в техническом составе.").font(Theme.note)
