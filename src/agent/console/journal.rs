@@ -189,12 +189,12 @@ impl Journal {
         }
         let mut earlier = String::new();
         for (asked, answered) in &self.turns {
-            earlier += &format!("Владелец: {asked}\nАгент: {}\n", answered.trim());
+            earlier += &format!("Owner: {asked}\nAgent: {}\n", answered.trim());
         }
         let skip = earlier.chars().count().saturating_sub(RECAP);
         let earlier: String = earlier.chars().skip(skip).collect();
         format!(
-            "Процесс агента был перезапущен. Диалог с владельцем продолжается, вот его прежние реплики:\n{earlier}\nНовый вопрос владельца:\n{question}"
+            "The agent process was restarted. The dialog with the owner goes on. Its earlier turns:\n{earlier}\nNew question from the owner:\n{question}"
         )
     }
 }
@@ -243,8 +243,8 @@ mod tests {
         journal.ended("Ответ остановлен.");
         let resumed = journal.resumed("третий");
         assert!(
-            resumed.contains("Владелец: первый\nАгент: Ответ один.\nВладелец: второй\nАгент: \n")
-                && resumed.ends_with("Новый вопрос владельца:\nтретий"),
+            resumed.contains("Owner: первый\nAgent: Ответ один.\nOwner: второй\nAgent: \n")
+                && resumed.ends_with("New question from the owner:\nтретий"),
             "{resumed}"
         );
 

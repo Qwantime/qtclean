@@ -1,5 +1,7 @@
 //! A built-in terminal can inspect just its bound project and the current owner selection.
+pub(super) mod brief;
 mod hands;
+mod scout;
 use super::{Snapshot, array, field, invalid, tool};
 use crate::disk;
 use serde_json::{Value, json};
@@ -34,20 +36,32 @@ impl Desk {
         vec![
             tool(
                 "inventory",
-                "Saved project links, sizes, duplicate ownership and sessions, 30 per page.",
+                "All project links beyond the brief: sizes, verdicts, other owners, sessions. 30 per page.",
                 page,
                 &[],
             ),
             tool(
                 "inspect",
-                "Evidence and verified neighbours for one linked finding.",
+                "Evidence, path and verified neighbours of one link. id: the short id from the brief.",
                 json!({"id":id}),
                 &["id"],
             ),
             tool(
                 "contents",
-                "List names, dates and file sizes in this project. Start at the root or a linked finding. A relative subdirectory can be inspected next.",
+                "Children of a project folder with measured sizes, largest first, and whether QtClean lets each be moved. Use instead of du and ls. Start at the project root, a link id, or a path relative to either.",
                 json!({"id":id,"relative":{"type":"string"},"offset":{"type":"integer","minimum":0}}),
+                &[],
+            ),
+            tool(
+                "find",
+                "Search inside the project, largest first. Use instead of find. name: part of a file name; kind dir finds whole folders by name and measures them.",
+                json!({"name":{"type":"string"},"min_mb":{"type":"number","minimum":0},"older_days":{"type":"integer","minimum":0},"kind":{"type":"string","enum":["file","dir"]},"relative":{"type":"string"}}),
+                &[],
+            ),
+            tool(
+                "git",
+                "Fresh repository state: branch, changed and untracked files, commits that exist only on this Mac, stashes, working copies, remotes.",
+                json!({}),
                 &[],
             ),
             tool(
@@ -76,9 +90,9 @@ impl Desk {
             ),
             tool(
                 "trash",
-                "Move one file or folder to the Finder Trash through QtClean's checks, with a receipt and a journal entry. Prefer this to rm: it is recoverable. The owner confirms each move in the app. Protected data needs unlock=true, set only when the owner decided to remove that object.",
-                json!({"path":{"type":"string","description":"Absolute path"},"reason":{"type":"string","maxLength":300},"unlock":{"type":"boolean"}}),
-                &["path", "reason"],
+                "Move files or folders to the Finder Trash through QtClean's checks, with receipts. Recoverable, so prefer it to rm. Pass everything that belongs to one decision in one call: the owner confirms the call once. Protected data needs unlock=true, set only when the owner decided to remove it.",
+                json!({"paths":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":30,"description":"Absolute paths"},"reason":{"type":"string","maxLength":300},"unlock":{"type":"boolean"}}),
+                &["paths", "reason"],
             ),
             tool(
                 "approve",
@@ -107,11 +121,46 @@ impl Desk {
         let p = self.project(report)?;
         let links = array(p, "links");
         let ids: HashSet<_> = links.iter().map(|l| field(l, "finding_id")).collect();
+        // The brief shows the first characters of an id. They name one link of this project.
         let row = |id: &str| {
-            array(report, "findings")
-                .iter()
-                .find(|r| r["id"] == id && ids.contains(id))
-                .ok_or_else(|| invalid("Объект отсутствует среди подтверждённых связей проекта"))
+            let mut named = array(report, "findings").iter().filter(|r| {
+                let whole = field(r, "id");
+                ids.contains(whole) && (whole == id || id.len() >= 4 && whole.starts_with(id))
+            });
+            match (named.next(), named.next()) {
+                (Some(one), None) => Ok(one),
+                (Some(_), Some(_)) => Err(invalid("Таких связей несколько. Укажите id полнее")),
+                _ => Err(invalid(
+                    "Объект отсутствует среди подтверждённых связей проекта",
+                )),
+            }
+        };
+        let root = Path::new(field(p, "path"));
+        // A folder the agent may look into: inside this project, outside its Git internals
+        // and outside a project nested in it.
+        let folder_in = |base: &Path| -> io::Result<PathBuf> {
+            let relative = Path::new(field(args, "relative"));
+            if relative
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(s) if s != ".git"))
+            {
+                return Err(invalid("Укажите подпапку относительно корня проекта"));
+            }
+            let target = base.join(relative);
+            let nested_owner = array(report, "projects").iter().any(|other| {
+                let path = Path::new(field(other, "path"));
+                path != root && path.starts_with(root) && target.starts_with(path)
+            });
+            if !target.starts_with(root)
+                || nested_owner
+                || !disk::physical(&target)
+                || !target.is_dir()
+            {
+                return Err(invalid(
+                    "Состав доступен для физической папки внутри проекта",
+                ));
+            }
+            Ok(target)
         };
         let id = field(args, "id");
         let offset = args["offset"].as_u64().unwrap_or(0) as usize;
@@ -122,7 +171,7 @@ impl Desk {
                     .filter(|f| ids.contains(field(f, "id")))
                     .collect();
                 json!({"path":p["path"],"count":rows.len(),"scanned_at":report["scanned_at"],
-                    "items":rows.iter().skip(offset).take(30).map(|f|json!({"id":f["id"],"title":f["title"],"bytes":f["bytes"],"rule":f["rule"],"verdict":f["verdict"],"assessment":f["assessment"],
+                    "items":rows.iter().skip(offset).take(30).map(|f|json!({"id":brief::short(field(f,"id")),"title":f["title"],"path":f["path"],"bytes":f["bytes"],"rule":f["rule"],"verdict":f["verdict"],"assessment":f["assessment"],
                         "relations":links.iter().filter(|l|l["finding_id"]==f["id"]).map(|l|&l["relation"]).collect::<Vec<_>>(),
                         "owners":owner_names(report,field(f,"id"))})).collect::<Vec<_>>(),
                     "session_count":array(p,"sessions").len(),"sessions":array(p,"sessions").iter().skip(offset).take(30).map(|s|json!({"id":s["id"],"cwd":s["cwd"],"updated_at":s["updated_at"]})).collect::<Vec<_>>()})
@@ -167,35 +216,17 @@ impl Desk {
                 }
             }
             "contents" => {
-                let root = Path::new(field(p, "path"));
                 let base = if id.is_empty() {
                     root
                 } else {
                     Path::new(field(row(id)?, "path"))
                 };
-                let relative = Path::new(field(args, "relative"));
-                if relative
-                    .components()
-                    .any(|c| !matches!(c, std::path::Component::Normal(s) if s != ".git"))
-                {
-                    return Err(invalid("Укажите подпапку относительно корня проекта"));
-                }
-                let target = base.join(relative);
-                let nested_owner = array(report, "projects").iter().any(|other| {
-                    let path = Path::new(field(other, "path"));
-                    path != root && path.starts_with(root) && target.starts_with(path)
-                });
-                if !target.starts_with(root)
-                    || nested_owner
-                    || !disk::physical(&target)
-                    || !target.is_dir()
-                {
-                    return Err(invalid(
-                        "Состав доступен для физической папки внутри проекта",
-                    ));
-                }
-                directory_page(&target, offset)?
+                let target = folder_in(base)?;
+                measured_page(&folder.join("last.json"), scan, &target, offset)
+                    .or_else(|_| directory_page(&target, offset))?
             }
+            "find" => scout::find(root, &folder_in(root)?, args)?,
+            "git" => scout::git(root)?,
             "tails" => {
                 let home = std::env::home_dir()
                     .ok_or_else(|| invalid("Домашняя папка недоступна"))?
@@ -220,8 +251,8 @@ impl Desk {
             )?)?,
             "trash" => self.trash(args, scan, folder)?,
             "propose_review" => {
-                row(id)?;
-                snap.propose(&json!({"scan_id":scan,"notes":[{"id":id,"project_id":self.project,"text":args["text"]}]}),folder)?
+                let whole = &row(id)?["id"];
+                snap.propose(&json!({"scan_id":scan,"notes":[{"id":whole,"project_id":self.project,"text":args["text"]}]}),folder)?
             }
             _ => return Err(invalid("Неизвестная операция проекта")),
         };
@@ -237,6 +268,36 @@ fn owner_names<'a>(report: &'a Value, id: &str) -> Vec<&'a Value> {
         .collect()
 }
 
+/// A folder as the app unfolds it: every child measured, largest first, with the engine's
+/// answer whether it may be moved. The token that confirms a move stays with the app.
+fn measured_page(report: &Path, scan: &str, target: &Path, offset: usize) -> io::Result<Value> {
+    let home = std::env::home_dir()
+        .ok_or_else(|| invalid("Домашняя папка недоступна"))?
+        .canonicalize()?;
+    let listing = serde_json::to_value(crate::owner::contents(report, scan, target, &home)?)?;
+    let entries = array(&listing, "entries");
+    let items: Vec<_> = entries
+        .iter()
+        .skip(offset)
+        .take(40)
+        .map(|e| {
+            let mut item = json!({"name":e["name"],"kind":e["kind"],"bytes":e["bytes"],
+                "modified":e["modified"],"movable":!e["token"].is_null()});
+            for key in ["locked", "reason", "partial"] {
+                if e[key] == true || e[key].is_string() {
+                    item[key] = e[key].clone();
+                }
+            }
+            if !array(e, "cautions").is_empty() {
+                item["cautions"] = e["cautions"].clone();
+            }
+            item
+        })
+        .collect();
+    Ok(json!({"entries":items,"count":entries.len(),"limited":listing["limited"]}))
+}
+
+/// Names only, for a folder outside the inventoried area of the project.
 fn directory_page(target: &Path, offset: usize) -> io::Result<Value> {
     let mut entries = fs::read_dir(target)?
         .take(4097)

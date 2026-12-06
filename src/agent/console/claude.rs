@@ -41,7 +41,7 @@ const MUTED: &str = "\x1b[38;2;163;182;199m";
 const RESET: &str = "\x1b[0m";
 const FRESH: &str = "Диалог сохранён, следующий вопрос продолжит его.";
 // The stream is printed as it arrives. Nothing here renders Markdown.
-const PLAIN: &str = "Ответ печатается в терминале как обычный текст. Пиши без разметки Markdown.";
+const PLAIN: &str = "The answer is printed in a terminal as plain text. Write without Markdown.";
 
 fn missing() -> io::Error {
     io::Error::other(

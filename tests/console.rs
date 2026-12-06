@@ -26,7 +26,7 @@ while IFS= read -r line; do
   printf '%s\n' "$line" >> "$0.asked"
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"s"}'
   # A restarted process gets the earlier dialog first. Only the new question counts.
-  case "${line##*Новый вопрос владельца:}" in
+  case "${line##*New question from the owner:}" in
     *inventory*)
       say 'Смотрю'
       printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t","name":"mcp__qtclean__inventory","input":{}}}}'
@@ -166,11 +166,11 @@ fn claude_conversation_streams_survives_failures_and_restarts() {
     let asked = text("claude.asked");
     let asked: Vec<_> = asked.lines().collect();
     assert_eq!(asked.len(), 7);
-    assert!(!asked[1].contains("перезапущен") && !asked[4].contains("перезапущен"));
+    assert!(!asked[1].contains("restarted") && !asked[4].contains("restarted"));
     assert!(
-        asked[3].contains("Процесс агента был перезапущен")
-            && asked[3].contains(r"Владелец: inventory again\nАгент: Смотрю\nХод 2")
-            && asked[3].contains(r"Новый вопрос владельца:\ninventory"),
+        asked[3].contains("The agent process was restarted")
+            && asked[3].contains(r"Owner: inventory again\nAgent: Смотрю\nХод 2")
+            && asked[3].contains(r"New question from the owner:\ninventory"),
         "{}",
         asked[3]
     );
@@ -182,12 +182,13 @@ fn claude_conversation_streams_survives_failures_and_restarts() {
     assert_eq!((after("--model"), after("--effort")), ("haiku", "low"));
     let prompt = args.iter().position(|a| *a == "--system-prompt").unwrap() + 1;
     assert_eq!(
-        args[prompt..prompt + 4],
+        args[prompt..prompt + 5],
         [
             "Отвечай по отчёту.",
-            "Сводка открытого проекта из QtClean (JSON)",
+            "# Project summary from QtClean (JSON)",
+            "",
             terminal.brief.to_string().as_str(),
-            "Ответ печатается в терминале как обычный текст. Пиши без разметки Markdown."
+            "The answer is printed in a terminal as plain text. Write without Markdown."
         ]
     );
     // The agent leads its own process group, apart from the terminal's.

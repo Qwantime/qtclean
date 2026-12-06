@@ -60,12 +60,25 @@ impl Launch {
             engine: text(&std::env::current_exe()?, "Недоступный путь ядра")?,
             mcp: mcp.map(String::from).into(),
             instructions: format!(
-                "{}\nСводка открытого проекта из QtClean (JSON)\n{}",
+                "{}\n{}",
                 fs::read_to_string(guide)?,
-                info["brief"]
+                summary(report_dir, info)
             ),
         })
     }
+}
+
+/// What the agent knows about the project before its first tool call: the engine's brief
+/// from the report on disk, or the app's short summary when there is no report to read.
+fn summary(report_dir: &Path, info: &Value) -> String {
+    crate::disk::small_file(&report_dir.join("last.json"), 48 * 1024 * 1024)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<Value>(&raw).ok())
+        .and_then(|report| {
+            super::project::brief::render(&report, field(info, "project"), crate::model::now())
+        })
+        .map(|brief| format!("# Project brief from QtClean\n\n{brief}"))
+        .unwrap_or_else(|| format!("# Project summary from QtClean (JSON)\n\n{}", info["brief"]))
 }
 
 trait Provider {

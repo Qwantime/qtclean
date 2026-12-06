@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use std::{
     fs, io,
     io::Write,
-    path::Path,
+    path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
 };
@@ -96,48 +96,95 @@ impl Desk {
         })
     }
     /// Moves one object to the Trash through the engine's checks, with a receipt.
+    /// Moves the named objects to the Trash through the engine's checks. The owner sees the
+    /// whole list once. What the engine refuses is reported back and never shown as a choice.
     pub(super) fn trash(&self, args: &Value, scan: &str, folder: &Path) -> io::Result<Value> {
-        let path = Path::new(field(args, "path"));
+        let mut paths: Vec<PathBuf> = args["paths"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(PathBuf::from)
+            .collect();
+        // One object may still be named the earlier way.
+        if let Some(single) = args["path"].as_str() {
+            paths.push(single.into());
+        }
+        if paths.is_empty() || paths.len() > 30 {
+            return Err(invalid("Назовите от 1 до 30 путей в paths"));
+        }
         let unlock = args["unlock"] == true;
         let report = folder.join("last.json");
         let home = std::env::home_dir()
             .ok_or_else(|| invalid("Домашняя папка недоступна"))?
             .canonicalize()?;
-        let preview = owner::preview(&report, scan, &[path.to_owned()], &home, unlock)?;
-        let decision =
-            serde_json::to_value(preview.first().ok_or_else(|| invalid("Нет решения"))?)?;
-        let Some(token) = decision["token"].as_str() else {
-            return Ok(json!({
-                "moved": false,
-                "locked": decision["locked"],
-                "reason": decision["reason"],
-                "hint": if decision["locked"] == true {
-                    "Объект под замком. Если владелец решил его убрать, повторите вызов с unlock=true."
-                } else {
-                    "Движок не разрешает перенос этого объекта."
-                },
-            }));
-        };
+        let decisions =
+            serde_json::to_value(owner::preview(&report, scan, &paths, &home, unlock)?)?;
+        let decisions = decisions.as_array().map(Vec::as_slice).unwrap_or_default();
+        let mut results = Vec::new();
+        let mut ready = Vec::new();
+        let mut cautions = Vec::new();
+        for (path, decision) in paths.iter().zip(decisions) {
+            match decision["token"].as_str() {
+                Some(token) => {
+                    cautions.extend(decision["cautions"].as_array().into_iter().flatten().cloned());
+                    ready.push((path, token));
+                }
+                None => results.push(json!({
+                    "path": path,
+                    "moved": false,
+                    "locked": decision["locked"],
+                    "reason": decision["reason"],
+                    "hint": if decision["locked"] == true {
+                        "Объект под замком. Если владелец решил его убрать, повторите вызов с unlock=true."
+                    } else {
+                        "Движок не разрешает перенос этого объекта."
+                    },
+                })),
+            }
+        }
+        if ready.is_empty() {
+            return Ok(json!({"results": results}));
+        }
+        let listed: Vec<_> = ready
+            .iter()
+            .map(|(path, _)| path.to_string_lossy())
+            .collect();
         let allowed = self.ask(json!({
             "kind": "trash",
             "tool": "trash",
-            "detail": path,
+            "detail": listed.join("\n"),
             "note": field(args, "reason"),
-            "cautions": decision["cautions"],
+            "cautions": cautions,
             "unlock": unlock,
         }))?;
-        if !allowed {
-            return Ok(json!({"moved": false, "reason": "Владелец не подтвердил перенос."}));
-        }
-        let outcome =
-            serde_json::to_value(owner::recycle(&report, scan, path, &home, unlock, token)?)?;
-        // The app reads this journal to hide the row and keep the Finder receipt.
+        // The app reads this journal to hide the rows and keep the Finder receipts.
         let mut journal = fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(self.selection.with_extension("moved"))?;
-        writeln!(journal, "{}", outcome["moved"][0])?;
-        Ok(json!({"moved": true, "receipt": outcome["moved"][0]}))
+        for (path, token) in ready {
+            if !allowed {
+                results.push(json!({"path": path, "moved": false,
+                    "reason": "Владелец не подтвердил перенос."}));
+                continue;
+            }
+            // One object that changed meanwhile does not stop the rest of the list.
+            results.push(
+                match owner::recycle(&report, scan, path, &home, unlock, token)
+                    .and_then(|outcome| Ok(serde_json::to_value(outcome)?))
+                {
+                    Ok(outcome) => {
+                        writeln!(journal, "{}", outcome["moved"][0])?;
+                        json!({"path": path, "moved": true, "receipt": outcome["moved"][0]})
+                    }
+                    Err(error) => {
+                        json!({"path": path, "moved": false, "reason": error.to_string()})
+                    }
+                },
+            );
+        }
+        Ok(json!({"results": results}))
     }
 }
 
