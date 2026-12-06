@@ -212,6 +212,9 @@ enum Commands {
         #[arg(long)]
         ticket: String,
     },
+    /// Archive projects and Docker volumes in a restic repository and unfold them back.
+    #[command(subcommand)]
+    Vault(Vault),
     /// Preview an exact, recoverable cleanup batch.
     Plan(Selection),
     /// Rebuild a preview and recycle only when its digest still matches.
@@ -246,6 +249,146 @@ struct Selection {
     path: PathBuf,
     #[arg(long, default_value_t = 7)]
     days: u16,
+}
+#[derive(Args)]
+struct Config {
+    /// The app's folder. The vault keeps its settings there in `vault.json`.
+    #[arg(long)]
+    config: PathBuf,
+}
+#[derive(Args)]
+#[group(required = true, multiple = false)]
+struct Place {
+    /// A new or empty folder.
+    #[arg(long)]
+    target: Option<PathBuf>,
+    /// The folder the snapshot was taken of, if it is gone or empty.
+    #[arg(long)]
+    original: bool,
+    /// A Docker volume, for a volume snapshot.
+    #[arg(long)]
+    volume: Option<String>,
+}
+#[derive(Subcommand)]
+enum Vault {
+    /// Show whether restic and the repository are ready and what the repository holds.
+    Status(Config),
+    /// Remember the repository and create it if needed. A keychain password is one line of stdin.
+    Setup {
+        #[command(flatten)]
+        dir: Config,
+        #[arg(long)]
+        repo: String,
+        #[arg(long, value_name = "keychain|none")]
+        password: qtclean::vault::Password,
+        #[arg(long, value_name = "auto|max|off", default_value = "auto")]
+        compression: qtclean::vault::Compression,
+    },
+    /// Snapshot a project folder and the named Docker volumes. Progress goes to stderr.
+    Backup {
+        #[command(flatten)]
+        dir: Config,
+        #[arg(long)]
+        project: PathBuf,
+        /// A path inside the project to leave out.
+        #[arg(long)]
+        exclude: Vec<PathBuf>,
+        #[arg(long)]
+        volume: Vec<String>,
+        #[arg(long)]
+        label: Option<String>,
+    },
+    /// List snapshots, all or those of one project folder name.
+    Snapshots {
+        #[command(flatten)]
+        dir: Config,
+        #[arg(long)]
+        project: Option<String>,
+    },
+    /// Unfold a snapshot and verify what was written.
+    Restore {
+        #[command(flatten)]
+        dir: Config,
+        #[arg(long)]
+        snapshot: String,
+        #[command(flatten)]
+        place: Place,
+        /// Empty a volume that holds data before unfolding into it.
+        #[arg(long, conflicts_with_all = ["target", "original"])]
+        replace: bool,
+    },
+    /// Remove one snapshot and the data only it needed.
+    Forget {
+        #[command(flatten)]
+        dir: Config,
+        #[arg(long)]
+        snapshot: String,
+    },
+    /// Check the repository, and with `--full` read all its data.
+    Verify {
+        #[command(flatten)]
+        dir: Config,
+        #[arg(long)]
+        snapshot: Option<String>,
+        #[arg(long)]
+        full: bool,
+    },
+}
+fn vault(command: Vault) -> io::Result<()> {
+    use qtclean::vault;
+    match command {
+        Vault::Status(dir) => print(&vault::status(&dir.config)?),
+        Vault::Setup {
+            dir,
+            repo,
+            password,
+            compression,
+        } => print(&vault::setup(
+            &dir.config,
+            &repo,
+            password,
+            compression,
+            &mut io::stdin().lock(),
+        )?),
+        Vault::Backup {
+            dir,
+            project,
+            exclude,
+            volume,
+            label,
+        } => {
+            let request = vault::Backup {
+                project: &project,
+                excludes: &exclude,
+                volumes: &volume,
+                label: label.as_deref(),
+            };
+            print(&vault::backup(&dir.config, &request, &mut io::stderr())?)
+        }
+        Vault::Snapshots { dir, project } => {
+            print(&vault::snapshots(&dir.config, project.as_deref())?)
+        }
+        Vault::Restore {
+            dir,
+            snapshot,
+            place,
+            replace,
+        } => {
+            let destination = match (&place.target, &place.volume) {
+                (Some(folder), _) => vault::Destination::Folder(folder),
+                (_, Some(name)) => vault::Destination::Volume { name, replace },
+                _ => vault::Destination::Original,
+            };
+            let done = vault::restore(&dir.config, &snapshot, destination, &mut io::stderr())?;
+            print(&done)
+        }
+        Vault::Forget { dir, snapshot } => print(&vault::forget(&dir.config, &snapshot)?),
+        Vault::Verify {
+            dir,
+            snapshot,
+            full,
+        } => print(&vault::verify(&dir.config, snapshot.as_deref(), full)?),
+    }
 }
 fn print<T: Serialize>(v: &T) -> io::Result<()> {
     serde_json::to_writer(io::stdout().lock(), v)?;
@@ -470,6 +613,7 @@ fn run() -> io::Result<()> {
             qtclean::apply_object(&t)?;
             print(&serde_json::json!({"removed":true}))
         }
+        Commands::Vault(command) => vault(command),
         Commands::Plan(s) => print(&Plan::prepare(&home, s.kind, &s.path, s.days)?),
         Commands::Apply {
             selection: s,

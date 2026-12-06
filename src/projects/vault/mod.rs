@@ -1,0 +1,196 @@
+//! The built-in archive: snapshots of a project folder and its Docker volumes in a restic
+//! repository that is compressed, deduplicated and optionally protected by a password.
+//!
+//! The vault runs the `restic` program and never touches repository files itself. It deletes
+//! nothing outside the repository except helper containers it started, and it writes outside
+//! the repository only where a restore was told to.
+
+mod backup;
+mod keychain;
+mod process;
+mod restic;
+mod restore;
+mod settings;
+mod snapshot;
+mod upkeep;
+mod volume;
+
+pub use backup::{Backup, backup};
+pub use restore::{Destination, restore};
+pub use settings::{Compression, Password};
+pub use snapshot::snapshots;
+pub use upkeep::{forget, verify};
+
+use process::Watch;
+use restic::Restic;
+use serde::Serialize;
+use serde_json::Value;
+use settings::Settings;
+use snapshot::Snapshot;
+use std::{
+    fs,
+    io::{self, BufRead},
+    path::{Path, PathBuf},
+    thread,
+    time::Duration,
+};
+
+/// A status request gives up on a repository that takes longer than this to answer.
+const ANSWER: Duration = Duration::from_secs(60);
+
+#[derive(Serialize)]
+pub struct Status {
+    restic: Program,
+    configured: bool,
+    repo: Option<String>,
+    password: Option<Password>,
+    compression: Option<Compression>,
+    /// The repository opened and listed its snapshots.
+    reachable: bool,
+    /// Why the vault cannot be used, or what could not be measured.
+    problem: Option<String>,
+    snapshots: Option<usize>,
+    last_snapshot: Option<String>,
+    /// What the stored data takes in the repository after deduplication and compression.
+    stored_bytes: Option<u64>,
+    /// The same data after deduplication, before compression.
+    unique_bytes: Option<u64>,
+    /// What all snapshots would take if each were restored on its own.
+    logical_bytes: Option<u64>,
+}
+#[derive(Serialize)]
+struct Program {
+    found: bool,
+    path: Option<PathBuf>,
+    version: Option<String>,
+}
+#[derive(Serialize)]
+pub struct Setup {
+    repo: String,
+    password: Password,
+    compression: Compression,
+    /// The repository did not exist and was created.
+    created: bool,
+}
+
+/// What the vault is set up with and what it holds. Answers without a prompt even when restic
+/// is missing or the repository is out of reach: those are states to show, not failures.
+pub fn status(config: &Path) -> io::Result<Status> {
+    let binary = Restic::binary();
+    let settings = Settings::load(config)?;
+    let mut status = Status {
+        restic: Program {
+            found: binary.is_ok(),
+            version: binary
+                .as_ref()
+                .ok()
+                .and_then(|path| Restic::version(path).ok()),
+            path: binary.as_ref().ok().cloned(),
+        },
+        configured: settings.is_some(),
+        repo: settings.as_ref().map(|settings| settings.repo.clone()),
+        password: settings.as_ref().map(|settings| settings.password),
+        compression: settings.as_ref().map(|settings| settings.compression),
+        reachable: false,
+        problem: binary.as_ref().err().map(io::Error::to_string),
+        snapshots: None,
+        last_snapshot: None,
+        stored_bytes: None,
+        unique_bytes: None,
+        logical_bytes: None,
+    };
+    let (Ok(_), Some(settings)) = (binary, settings) else {
+        return Ok(status);
+    };
+    let restic = Restic::with(settings, None)?;
+    // Each question opens the repository anew, so the three are asked at once.
+    let size = |mode: &'static str| {
+        let restic = &restic;
+        move || restic.json::<Value>(&["--no-lock", "stats", "--mode", mode], Some(ANSWER))
+    };
+    let (listed, stored, logical) = thread::scope(|scope| {
+        let stored = scope.spawn(size("raw-data"));
+        let logical = scope.spawn(size("restore-size"));
+        (Snapshot::list(&restic, None), stored.join(), logical.join())
+    });
+    let listed = match listed {
+        Ok(listed) => listed,
+        Err(e) => {
+            status.problem = Some(e.to_string());
+            return Ok(status);
+        }
+    };
+    status.reachable = true;
+    status.snapshots = Some(listed.len());
+    status.last_snapshot = listed.last().map(|snapshot| snapshot.time().to_owned());
+    match (stored, logical) {
+        (Ok(Ok(stored)), Ok(Ok(logical))) => {
+            // restic leaves out a size that is zero.
+            let bytes = |answer: &Value, key: &str| Some(answer[key].as_u64().unwrap_or(0));
+            status.stored_bytes = bytes(&stored, "total_size");
+            status.unique_bytes = bytes(&stored, "total_uncompressed_size");
+            status.logical_bytes = bytes(&logical, "total_size");
+        }
+        (Ok(Err(e)), _) | (_, Ok(Err(e))) => {
+            status.problem = Some(format!("Размер хранилища не подсчитан. {e}"));
+        }
+        _ => status.problem = Some("Размер хранилища не подсчитан.".into()),
+    }
+    Ok(status)
+}
+
+/// Remembers the repository in `vault.json` and creates it if it does not exist yet. With
+/// `Password::Keychain` the password is one line of `typed`.
+///
+/// The keychain learns a password only after that password has opened the repository, so a
+/// mistyped one never replaces a working item.
+pub fn setup(
+    config: &Path,
+    repo: &str,
+    password: Password,
+    compression: Compression,
+    typed: &mut dyn BufRead,
+) -> io::Result<Setup> {
+    let _stop = Watch::start();
+    let settings = Settings::new(repo, password, compression)?;
+    let typed = match password {
+        Password::Keychain if !cfg!(target_os = "macos") => {
+            return Err(io::Error::other(
+                "Связка ключей есть только в macOS. Выберите хранилище без пароля.",
+            ));
+        }
+        Password::Keychain => Some(keychain::read(typed)?),
+        Password::None => None,
+    };
+    // restic reads a typed password from its input.
+    let first = Restic::with(settings.clone(), typed.clone())?;
+    let created = !first.exists()?;
+    if created {
+        let taken = settings.folder().filter(|folder| {
+            fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some())
+        });
+        if let Some(folder) = taken {
+            return Err(io::Error::other(format!(
+                "Папка {} не пуста и не хранилище restic. Выберите новую или пустую папку.",
+                folder.display()
+            )));
+        }
+        first.each(&["init"], &mut |_| {}, None)?;
+    }
+    if let Some(typed) = &typed {
+        keychain::store(repo, typed)?;
+        // The same question again, asked the way every later command will ask it.
+        if !Restic::with(settings.clone(), None)?.exists()? {
+            return Err(io::Error::other(
+                "Хранилище не открылось паролем из связки ключей.",
+            ));
+        }
+    }
+    settings.save(config)?;
+    Ok(Setup {
+        repo: settings.repo,
+        password,
+        compression,
+        created,
+    })
+}

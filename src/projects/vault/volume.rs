@@ -1,0 +1,323 @@
+//! Docker volumes travel as tar streams. A short-lived helper container without a network
+//! reads or writes the volume, and no container outlives the operation that started it.
+
+use super::process::{Ended, Feed, Sink, run, tool};
+use crate::docker::Containers;
+use std::{
+    io::{self, PipeReader},
+    sync::atomic::{AtomicU32, Ordering},
+    time::Duration,
+};
+
+/// Pulled only when no local image can serve.
+const FALLBACK: &str = "alpine:3";
+/// A question to the engine or a helper that only looks.
+const SHORT: Option<Duration> = Some(Duration::from_secs(60));
+const PULL: Option<Duration> = Some(Duration::from_secs(600));
+/// How many local images are tried before the fallback is pulled.
+const TRIED: usize = 4;
+
+/// One helper container under a name of its own: the `docker` arguments that start it.
+/// Dropping it removes the container with its anonymous volumes, whether or not Docker has
+/// already done so.
+pub(super) struct Helper {
+    name: String,
+    line: Vec<String>,
+}
+impl Helper {
+    pub(super) fn args(&self) -> Vec<&str> {
+        self.line.iter().map(String::as_str).collect()
+    }
+}
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = docker(&["rm", "--force", "--volumes", &self.name], SHORT);
+    }
+}
+
+fn docker(args: &[&str], limit: Option<Duration>) -> io::Result<(Ended, String)> {
+    let mut command = tool("docker");
+    command.args(args);
+    let mut out = Vec::new();
+    let mut keep = |line: &[u8]| {
+        out.extend_from_slice(line);
+        out.push(b'\n');
+    };
+    let ended = run(command, Feed::Nothing, Sink::Lines(&mut keep), limit)?;
+    Ok((ended, String::from_utf8_lossy(&out).into_owned()))
+}
+fn refused(what: &str, ended: &Ended) -> io::Error {
+    let said = ended
+        .errors
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let said: String = said.chars().take(400).collect();
+    io::Error::other(format!("{what} Ответ Docker: {said}"))
+}
+fn checked(args: &[&str], limit: Option<Duration>, what: &str) -> io::Result<String> {
+    let (ended, out) = docker(args, limit)?;
+    if ended.code == Some(0) {
+        Ok(out)
+    } else {
+        Err(refused(what, &ended))
+    }
+}
+
+/// Docker turns an unknown name into a new empty volume and reads a path as a bind mount, so
+/// only a plain volume name ever reaches it.
+pub(super) fn named(volume: &str) -> io::Result<()> {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"_.-".contains(&b);
+    let first = volume.bytes().next();
+    if first.is_some_and(|b| b.is_ascii_alphanumeric()) && volume.bytes().all(plain) {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "«{volume}» не имя тома Docker: допустимы латинские буквы, цифры и знаки _ . - \
+             после первой буквы или цифры."
+        )))
+    }
+}
+
+/// Local images with busybox tools, best first: the base images themselves, then images
+/// built on them.
+fn candidates(listing: &str) -> Vec<&str> {
+    let rank = |image: &&str| {
+        let name = image.rsplit('/').next().unwrap_or(image);
+        match name.split_once(':') {
+            Some(("alpine" | "busybox", _)) => 0,
+            _ => 1,
+        }
+    };
+    let mut images: Vec<&str> = listing
+        .lines()
+        .filter(|image| !image.contains("<none>"))
+        .filter(|image| image.contains("alpine") || image.contains("busybox"))
+        .collect();
+    images.sort_unstable();
+    images.dedup();
+    images.sort_by_key(rank);
+    images.truncate(TRIED);
+    images
+}
+
+/// The local Docker engine with the helper image chosen for this operation.
+pub(super) struct Engine {
+    image: String,
+    pulled: bool,
+    containers: serde_json::Value,
+}
+impl Engine {
+    /// Confirms that the engine answers and picks an image that has `tar`. The network is
+    /// used only when no local image can serve.
+    pub(super) fn connect() -> io::Result<Self> {
+        let containers = match Containers::observe()? {
+            Containers::Listed(list) => list,
+            Containers::Stopped => {
+                return Err(io::Error::other(
+                    "Docker не запущен. Запустите Docker Desktop и повторите.",
+                ));
+            }
+            Containers::Absent => {
+                return Err(io::Error::other("Docker не найден на компьютере."));
+            }
+        };
+        let listing = checked(
+            &["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"],
+            SHORT,
+            "Docker не показал локальные образы.",
+        )?;
+        let mut engine = Self {
+            image: FALLBACK.into(),
+            pulled: false,
+            containers,
+        };
+        for image in candidates(&listing) {
+            engine.image = image.into();
+            let probe = engine.helper("tar", &[], &["-cf", "/dev/null", "/etc/hostname"]);
+            if docker(&probe.args(), SHORT).is_ok_and(|(ended, _)| ended.code == Some(0)) {
+                return Ok(engine);
+            }
+        }
+        engine.image = FALLBACK.into();
+        checked(
+            &["pull", "--quiet", FALLBACK],
+            PULL,
+            "Для чтения томов нужен образ с tar, а локального нет. Загрузить alpine:3 не удалось.",
+        )?;
+        engine.pulled = true;
+        Ok(engine)
+    }
+    pub(super) fn image(&self) -> (&str, bool) {
+        (&self.image, self.pulled)
+    }
+    fn helper(&self, entry: &str, options: &[&str], args: &[&str]) -> Helper {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let (process, next) = (std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let name = format!("qtclean-vault-{process}-{next}");
+        let mut line: Vec<String> = [
+            "run",
+            "--rm",
+            "--name",
+            &name,
+            "--label",
+            "dev.qtclean.vault=helper",
+            "--pull",
+            "never",
+            "--network",
+            "none",
+            // The stream must not be copied into the container log inside the Docker VM.
+            "--log-driver",
+            "none",
+            "--no-healthcheck",
+            // Every file of the volume is read and its owner restored, whoever that is.
+            "--user",
+            "0:0",
+            "--entrypoint",
+            entry,
+        ]
+        .map(String::from)
+        .into();
+        line.extend(options.iter().map(|option| option.to_string()));
+        line.push(self.image.clone());
+        line.extend(args.iter().map(|arg| arg.to_string()));
+        Helper { name, line }
+    }
+
+    pub(super) fn exists(&self, volume: &str) -> io::Result<bool> {
+        Ok(docker(&["volume", "inspect", volume], SHORT)?.0.code == Some(0))
+    }
+    pub(super) fn create(&self, volume: &str) -> io::Result<()> {
+        checked(
+            &["volume", "create", volume],
+            SHORT,
+            "Docker не создал том.",
+        )
+        .map(drop)
+    }
+    /// Running containers that have the volume mounted.
+    pub(super) fn users(&self, volume: &str) -> Vec<String> {
+        let mounted = |container: &&serde_json::Value| {
+            matches!(
+                container["State"].as_str(),
+                Some("running" | "paused" | "restarting")
+            ) && container["Mounts"].as_array().is_some_and(|mounts| {
+                mounts
+                    .iter()
+                    .any(|mount| mount["Type"] == "volume" && mount["Name"] == volume)
+            })
+        };
+        let name = |container: &serde_json::Value| {
+            let name = container["Names"][0].as_str().unwrap_or_default();
+            name.trim_start_matches('/').to_owned()
+        };
+        let list = self.containers.as_array();
+        list.into_iter()
+            .flatten()
+            .filter(mounted)
+            .map(name)
+            .collect()
+    }
+    pub(super) fn is_empty(&self, volume: &str) -> io::Result<bool> {
+        let mount = format!("{volume}:/v:ro");
+        let helper = self.helper("ls", &["--volume", &mount], &["-A", "/v"]);
+        let listed = checked(&helper.args(), SHORT, "Не удалось заглянуть в том.")?;
+        Ok(listed.trim().is_empty())
+    }
+    /// Removes everything inside the volume and keeps the volume itself with its labels.
+    pub(super) fn wipe(&self, volume: &str) -> io::Result<()> {
+        let mount = format!("{volume}:/v");
+        let args = ["/v", "-mindepth", "1", "-delete"];
+        let helper = self.helper("find", &["--volume", &mount], &args);
+        // A volume with millions of files takes as long as it takes.
+        checked(&helper.args(), None, "Не удалось очистить том.").map(drop)
+    }
+    /// The command that writes the volume to stdout as a tar stream. The volume is mounted
+    /// read-only. The container lives no longer than the returned helper.
+    pub(super) fn pack(&self, volume: &str) -> Helper {
+        let mount = format!("{volume}:/v:ro");
+        let args = ["--numeric-owner", "-cf", "-", "-C", "/v", "."];
+        self.helper("tar", &["--volume", &mount], &args)
+    }
+    /// Unpacks a tar stream into the volume.
+    pub(super) fn unpack(&self, volume: &str, stream: PipeReader) -> io::Result<()> {
+        let mount = format!("{volume}:/v");
+        let args = ["--numeric-owner", "-xf", "-", "-C", "/v"];
+        let helper = self.helper("tar", &["--interactive", "--volume", &mount], &args);
+        let mut command = tool("docker");
+        command.args(helper.args());
+        let ended = run(command, Feed::Pipe(stream), Sink::Lines(&mut |_| {}), None)?;
+        if ended.code == Some(0) {
+            Ok(())
+        } else {
+            Err(refused("Не удалось распаковать том.", &ended))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_plain_volume_name_reaches_docker() {
+        for good in ["pg", "shop_pgdata", "a.b-c_1", "0day"] {
+            assert!(named(good).is_ok(), "{good}");
+        }
+        for bad in [
+            "", "-v", ".hidden", "_x", "a/b", "/Users/a", "a:b", "a b", "том", "a\n", "$(id)",
+        ] {
+            let reason = named(bad).unwrap_err().to_string();
+            assert!(reason.contains("не имя тома Docker"), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_local_busybox_image_is_preferred_and_base_images_come_first() {
+        let listing = "mysql:8.0\nredis:7.4-alpine\nnginx:alpine\n<none>:<none>\nalpine:<none>\n\
+                       registry.local/busybox:1.36\npython:3.12-alpine\nnginx:alpine\n\
+                       postgres:16-alpine\nalpine:3.20\n";
+        assert_eq!(
+            candidates(listing),
+            [
+                "alpine:3.20",
+                "registry.local/busybox:1.36",
+                "nginx:alpine",
+                "postgres:16-alpine"
+            ]
+        );
+        assert!(candidates("mysql:8.0\nwordpress:php8.3-apache\n").is_empty());
+    }
+
+    #[test]
+    fn a_helper_is_isolated_and_reads_the_volume_only() {
+        let engine = Engine {
+            image: "alpine:3.20".into(),
+            pulled: false,
+            containers: serde_json::json!([
+                {"Names": ["/db"], "State": "running",
+                 "Mounts": [{"Type": "volume", "Name": "pg"}]},
+                {"Names": ["/old"], "State": "exited",
+                 "Mounts": [{"Type": "volume", "Name": "pg"}]},
+                {"Names": ["/web"], "State": "running",
+                 "Mounts": [{"Type": "bind", "Source": "/pg"}]},
+            ]),
+        };
+        assert_eq!(engine.users("pg"), ["db"]);
+        assert!(engine.users("other").is_empty());
+        // The helpers are never started, so there is no container for a drop to remove.
+        let (helper, next) = (engine.pack("pg"), engine.pack("pg"));
+        let line = helper.args().join(" ");
+        assert!(line.starts_with("run --rm --name qtclean-vault-"), "{line}");
+        for part in [
+            "--pull never",
+            "--network none",
+            "--log-driver none",
+            "--user 0:0 --entrypoint tar --volume pg:/v:ro alpine:3.20 --numeric-owner -cf - -C /v .",
+        ] {
+            assert!(line.contains(part), "{part}: {line}");
+        }
+        assert_ne!(helper.name, next.name);
+        std::mem::forget((helper, next));
+    }
+}
