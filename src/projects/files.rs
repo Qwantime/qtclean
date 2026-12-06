@@ -5,7 +5,7 @@ use super::owner;
 use crate::{
     cleanup::{Outcome, metadata_stamp},
     disk::{self, Listed},
-    host::Activity,
+    host::{Activity, each},
     model::digest,
     timeline,
 };
@@ -16,7 +16,10 @@ use std::{
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+    },
 };
 
 /// A search stops after this many entries and says so.
@@ -213,43 +216,57 @@ struct Copy {
 /// A candidate: where it is, its device and its bytes on disk.
 type Candidate = (PathBuf, u64, u64);
 
+/// Divides every group of two or more files by what `mark` reads from each file, on all
+/// cores. A file that gives no mark leaves its group.
+fn split<K: Ord + Clone + Send + Sync, M: Ord + Send>(
+    groups: impl IntoIterator<Item = (K, Vec<Candidate>)>,
+    mark: impl Fn(&K, &Candidate) -> Option<M> + Sync,
+) -> BTreeMap<(K, M), Vec<Candidate>> {
+    let files: Vec<(K, Candidate)> = groups
+        .into_iter()
+        .filter(|(_, files)| files.len() > 1)
+        .flat_map(|(group, files)| files.into_iter().map(move |file| (group.clone(), file)))
+        .collect();
+    let marks = each(&files, |(group, file)| mark(group, file));
+    let mut parts: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for ((group, file), mark) in files.into_iter().zip(marks) {
+        if let Some(mark) = mark {
+            parts.entry((group, mark)).or_default().push(file);
+        }
+    }
+    parts
+}
+
 /// Files with the same content under the roots. Hard links to one file are one file. The
 /// content is compared by size, then by the edges, then by SHA-256 of the whole file.
 pub fn duplicates(home: &Path, roots: &[PathBuf], least: u64, shown: usize) -> Duplicates {
     // By logical size, one entry for every file however many hard links name it.
-    let (found, mut limited) = each_file(home, roots, least);
+    let (found, limited) = each_file(home, roots, least);
     let mut by_size: HashMap<u64, Vec<Candidate>> = HashMap::new();
     for file in found {
         let sized = by_size.entry(file.length).or_default();
         sized.push((file.path, file.device, file.bytes));
     }
-    let mut budget = HASHED;
-    let mut groups = Vec::new();
-    for (len, files) in by_size {
-        if files.len() < 2 || len == 0 {
-            continue;
+    // Every step narrows the files that are still alike, and reads them on all cores.
+    let alike = split(
+        by_size.into_iter().filter(|(len, _)| *len > 0),
+        |len, file| edges(&file.0, *len).ok(),
+    );
+    let budget = AtomicU64::new(HASHED);
+    let spent = AtomicBool::new(false);
+    let same = split(alike, |(len, _), file| {
+        let taken = budget.fetch_update(Relaxed, Relaxed, |left| left.checked_sub(*len));
+        if taken.is_err() {
+            spent.store(true, Relaxed);
         }
-        let mut alike: HashMap<[u8; 32], Vec<Candidate>> = HashMap::new();
-        for file in files {
-            if let Ok(key) = edges(&file.0, len) {
-                alike.entry(key).or_default().push(file);
-            }
-        }
-        for candidates in alike.into_values().filter(|c| c.len() > 1) {
-            let mut same: BTreeMap<[u8; 32], Vec<Candidate>> = BTreeMap::new();
-            for file in candidates {
-                if budget < len {
-                    limited = true;
-                    continue;
-                }
-                budget = budget.saturating_sub(len);
-                if let Ok(key) = whole(&file.0) {
-                    same.entry(key).or_default().push(file);
-                }
-            }
-            groups.extend(same.into_values().filter(|g| g.len() > 1).map(copies));
-        }
-    }
+        taken.ok().and_then(|_| whole(&file.0).ok())
+    });
+    let limited = limited || spent.load(Relaxed);
+    let mut groups: Vec<_> = same
+        .into_values()
+        .filter(|files| files.len() > 1)
+        .map(copies)
+        .collect();
     groups.sort_by(|a, b| {
         b.wasted
             .cmp(&a.wasted)
