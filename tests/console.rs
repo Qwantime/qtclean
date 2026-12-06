@@ -29,8 +29,10 @@ while IFS= read -r line; do
   turn=$((turn + 1))
   printf '%s\n' "$line" >> "$0.asked"
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"s"}'
-  # A restarted process gets the earlier dialog first. Only the new question counts.
-  case "${line##*New question from the owner:}" in
+  # A dialog opens with the project brief, and a restarted process gets the earlier dialog
+  # too. Only the question counts.
+  asked="${line##*The owner asks}"
+  case "${asked##*New question from the owner:}" in
     *inventory*)
       say 'Смотрю'
       printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t","name":"mcp__qtclean__inventory","input":{}}}}'
@@ -170,6 +172,18 @@ fn claude_conversation_streams_survives_failures_and_restarts() {
     let asked = text("claude.asked");
     let asked: Vec<_> = asked.lines().collect();
     assert_eq!(asked.len(), 7);
+    // A dialog opens with what QtClean knows about the project. A follow-up is the bare
+    // question.
+    let opening: Value = serde_json::from_str(asked[0]).unwrap();
+    assert_eq!(
+        opening["message"]["content"],
+        format!(
+            "# Project summary from QtClean (JSON)\n\n{}\nOwner's selection in the app: nothing selected.\n\n# The owner asks\n\ninventory",
+            terminal.brief
+        )
+    );
+    let follow_up: Value = serde_json::from_str(asked[1]).unwrap();
+    assert_eq!(follow_up["message"]["content"], "inventory again");
     assert!(!asked[1].contains("restarted") && !asked[4].contains("restarted"));
     assert!(
         asked[3].contains("The agent process was restarted")
@@ -186,14 +200,13 @@ fn claude_conversation_streams_survives_failures_and_restarts() {
     assert_eq!((after("--model"), after("--effort")), ("haiku", "low"));
     let prompt = args.iter().position(|a| *a == "--system-prompt").unwrap() + 1;
     assert_eq!(
-        args[prompt..prompt + 5],
+        args[prompt..prompt + 3],
         [
             "Отвечай по отчёту.",
-            "# Project summary from QtClean (JSON)",
-            "",
-            terminal.brief.to_string().as_str(),
-            "The answer is printed in a terminal as plain text. Write without Markdown."
-        ]
+            "The answer is printed in a terminal as plain text. Write without Markdown.",
+            "--input-format"
+        ],
+        "the instructions are the same for every project, so the prompt cache serves them"
     );
     // The agent leads its own process group, apart from the terminal's.
     assert_ne!(

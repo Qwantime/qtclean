@@ -145,7 +145,7 @@ impl Codex {
         override_value(
             &mut cmd,
             "developer_instructions",
-            serde_json::to_string(&launch.instructions()?)?,
+            serde_json::to_string(&format!("{}\n{}", launch.guide()?, launch.brief()))?,
         );
         Ok(cmd)
     }

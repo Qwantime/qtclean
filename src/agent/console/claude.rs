@@ -420,7 +420,7 @@ impl Drop for Conversation {
 impl Conversation {
     fn start(launch: &Launch, model: &str, effort: &str) -> io::Result<Self> {
         let servers = servers(&launch.engine, &launch.mcp);
-        let instructions = format!("{}\n{PLAIN}", launch.instructions()?);
+        let instructions = format!("{}\n{PLAIN}", launch.guide()?);
         let mut command = Command::new(executable()?);
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -522,9 +522,14 @@ impl Provider for Claude {
         let _watch = Watch::start();
         let (mut conversation, asked) = match self.conversation.take() {
             Some(open) => (open, question.to_owned()),
+            // A dialog opens with the project brief, then what was said before a restart.
             None => (
                 Conversation::start(launch, &self.model, &self.effort)?,
-                journal.resumed(question),
+                format!(
+                    "{}\n\n# The owner asks\n\n{}",
+                    launch.brief(),
+                    journal.resumed(question)
+                ),
             ),
         };
         let mut page = Transcript::new(io::stdout().lock());

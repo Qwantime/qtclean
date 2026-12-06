@@ -67,14 +67,23 @@ impl Launch {
         })
     }
 
-    /// The guide with the project brief. Built when a conversation starts: reading the
-    /// report and asking Git costs time that a follow-up question does not need.
-    fn instructions(&self) -> io::Result<String> {
-        Ok(format!(
-            "{}\n{}",
-            fs::read_to_string(&self.guide)?,
-            summary(&self.report_dir, &self.info)
-        ))
+    /// The agent's standing instructions. They are the same for every project and every
+    /// dialog, so the provider's prompt cache serves them to the next dialog too.
+    fn guide(&self) -> io::Result<String> {
+        fs::read_to_string(&self.guide)
+    }
+
+    /// What the agent knows about the project before its first tool call. It changes with
+    /// every scan, so it opens the dialog instead of sitting in the cached instructions.
+    /// Built when a conversation starts: reading the report and asking Git costs time that
+    /// a follow-up question does not need.
+    fn brief(&self) -> String {
+        let selected = self.info["selectedCount"].as_u64().unwrap_or(0);
+        let selection = match selected {
+            0 => "Owner's selection in the app: nothing selected.".to_owned(),
+            n => format!("Owner's selection in the app: {n} objects. Read them with selection."),
+        };
+        format!("{}\n{selection}", summary(&self.report_dir, &self.info))
     }
 }
 
