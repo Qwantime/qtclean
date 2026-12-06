@@ -346,8 +346,8 @@ fn decide(home: &Path, path: &Path, activity: &Activity) -> Result<String, Strin
         Ok(true) => return refuse("Файл под Git. Удалите его через Git."),
         Err(error) => return Err(error.to_string()),
     }
-    if activity.uses(path) {
-        return refuse("Файл открыт работающим процессом.");
+    if let Some(name) = activity.user(path) {
+        return Err(format!("Файл открыт программой «{name}»."));
     }
     let stamp = metadata_stamp(path).map_err(|e| e.to_string())?;
     serde_json::to_vec(&("file-v1", path, stamp))
@@ -418,8 +418,10 @@ pub fn recycle(home: &Path, path: &Path, token: &str, kept: Option<&Path>) -> io
     #[cfg(target_os = "macos")]
     return recycle_with(home, path, (token, kept), &Activity::observe()?, |object| {
         // Open files are read once more at the last moment before the move.
-        if Activity::observe()?.uses(object) {
-            return Err(io::Error::other("Файл открыт работающим процессом."));
+        if let Some(name) = Activity::observe()?.user(object) {
+            return Err(io::Error::other(format!(
+                "Файл открыт программой «{name}»."
+            )));
         }
         crate::cleanup::mac_trash(object)
     });

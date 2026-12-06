@@ -250,8 +250,8 @@ impl Watch<'_> {
         if tracked {
             return reason("Здесь есть файлы под контролем Git. Исходный код убирается через Git.");
         }
-        if self.activity.uses(path) {
-            return reason("Объект использует работающий процесс. Закройте его и повторите.");
+        if let Some(busy) = self.activity.busy(path) {
+            return Ok(Some(busy));
         }
         if let Some(name) = self.containers.running_on(path)? {
             return Ok(Some(format!(
@@ -556,10 +556,8 @@ pub fn recycle(
         let snapshot = Snapshot::load(report, scan)?;
         // Open files are read once more at the last moment before the move.
         observe(&snapshot, home)?.recycle(path, unlock, token, |object| {
-            if Activity::observe()?.uses(object) {
-                return Err(io::Error::other(
-                    "Объект использует работающий процесс. Закройте его и повторите.",
-                ));
+            if let Some(busy) = Activity::observe()?.busy(object) {
+                return Err(io::Error::other(busy));
             }
             cleanup::mac_trash(object)
         })

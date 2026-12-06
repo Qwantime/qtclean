@@ -253,20 +253,73 @@ fn processes(listing: &[u8]) -> std::collections::BTreeMap<u32, Process> {
     found
 }
 
+/// The parent of a process and its name, from the kernel. lsof leaves out protected
+/// programs, such as the `/usr/bin/git` of the Command Line Tools, which runs the real `git`
+/// as its child when the environment is cleared, as the engine clears it.
+#[cfg(target_os = "macos")]
+fn kin(pid: u32) -> Option<(u32, String)> {
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let read = unsafe {
+        libc::proc_pidinfo(
+            pid as libc::c_int,
+            libc::PROC_PIDTBSDINFO,
+            0,
+            (&raw mut info).cast(),
+            size,
+        )
+    };
+    if read == size {
+        let name = unsafe { std::ffi::CStr::from_ptr(info.pbi_comm.as_ptr()) };
+        return Some((info.pbi_ppid, name.to_string_lossy().into_owned()));
+    }
+    // A protected process does not answer this call. `ps` reads the process table instead.
+    let pid = pid.to_string();
+    let answer = command("ps", &["-o", "ppid=,comm=", "-p", &pid], None, 4, 4096).ok()?;
+    let line = String::from_utf8(answer.output().ok()?).ok()?;
+    let (parent, path) = line.trim().split_once(char::is_whitespace)?;
+    let name = Path::new(path.trim())
+        .file_name()?
+        .to_string_lossy()
+        .into_owned();
+    Some((parent.parse().ok()?, name))
+}
+#[cfg(all(unix, not(target_os = "macos")))]
+fn kin(_: u32) -> Option<(u32, String)> {
+    None
+}
+
 /// The processes that use something: every one but the engine and the tools it started.
 /// Two calls of the engine at once, such as the minutely check and a move the owner
 /// confirmed, would otherwise each find the other's `git` in the project and refuse it.
-/// `engine` is the name this program runs under; anything the agent started still counts.
+/// `engine` is the name this program runs under; `kin` answers for a process lsof left out.
+/// A tool's launcher of the same name counts as the tool. Anything the agent started, a
+/// grandchild of the engine under another name, still counts.
 #[cfg(unix)]
-fn users(listing: &[u8], engine: &str) -> Vec<(u32, Process)> {
+fn users(
+    listing: &[u8],
+    engine: &str,
+    kin: &dyn Fn(u32) -> Option<(u32, String)>,
+) -> Vec<(u32, Process)> {
     let mut all = processes(listing);
-    let ours = |pid: u32, all: &std::collections::BTreeMap<u32, Process>| {
+    let about = |pid: u32| {
         all.get(&pid)
-            .is_some_and(|process| process.command == engine)
+            .map(|process| (process.parent, process.command.clone()))
+            .or_else(|| kin(pid))
     };
     let theirs: Vec<u32> = all
         .iter()
-        .filter(|(pid, process)| !ours(**pid, &all) && !ours(process.parent, &all))
+        .filter(|(_, process)| {
+            if process.command == engine {
+                return false;
+            }
+            let Some((grandparent, parent)) = about(process.parent) else {
+                return true;
+            };
+            let launched = parent == process.command
+                && about(grandparent).is_some_and(|(_, name)| name == engine);
+            parent != engine && !launched
+        })
         .map(|(pid, _)| *pid)
         .collect();
     theirs
@@ -300,12 +353,17 @@ fn listing() -> io::Result<Vec<u8>> {
 /// working directory at or under `root`, apart from the engine and its tools.
 #[cfg(unix)]
 pub fn holders(root: &Path) -> io::Result<Vec<(u32, String)>> {
-    Ok(held(&listing()?, root, &engine()))
+    Ok(held(&listing()?, root, &engine(), &kin))
 }
 
 #[cfg(unix)]
-fn held(listing: &[u8], root: &Path, engine: &str) -> Vec<(u32, String)> {
-    users(listing, engine)
+fn held(
+    listing: &[u8],
+    root: &Path,
+    engine: &str,
+    kin: &dyn Fn(u32) -> Option<(u32, String)>,
+) -> Vec<(u32, String)> {
+    users(listing, engine, kin)
         .into_iter()
         .filter(|(_, process)| process.paths.iter().any(|path| path.starts_with(root)))
         .map(|(pid, process)| (pid, process.command))
@@ -317,18 +375,31 @@ pub fn holders(_: &Path) -> io::Result<Vec<(u32, String)>> {
     Err(io::Error::other("проверка открытых файлов недоступна"))
 }
 
-pub struct Activity(Vec<PathBuf>);
+/// What this user's processes hold, each path with the name of its process.
+pub struct Activity(Vec<(PathBuf, String)>);
 impl Activity {
     #[cfg(test)]
     pub(crate) fn fixed(paths: &[&Path]) -> Self {
-        Self(paths.iter().map(|p| p.to_path_buf()).collect())
+        Self(
+            paths
+                .iter()
+                .map(|p| (p.to_path_buf(), "test".into()))
+                .collect(),
+        )
     }
     pub fn observe() -> io::Result<Self> {
         #[cfg(unix)]
         {
             // A user's cwd and mapped/open files are local evidence of use.
-            let users = users(&listing()?, &engine());
-            let paths: Vec<_> = users.into_iter().flat_map(|(_, p)| p.paths).collect();
+            let users = users(&listing()?, &engine(), &kin);
+            let paths: Vec<_> = users
+                .into_iter()
+                .flat_map(|(_, p)| {
+                    p.paths
+                        .into_iter()
+                        .map(move |path| (path, p.command.clone()))
+                })
+                .collect();
             if paths.is_empty() {
                 return Err(io::Error::other("список открытых файлов недоступен"));
             }
@@ -340,7 +411,20 @@ impl Activity {
         }
     }
     pub fn uses(&self, root: &Path) -> bool {
-        self.0.iter().any(|p| p.starts_with(root))
+        self.user(root).is_some()
+    }
+    /// The name of a process that holds something at or under `root`.
+    pub fn user(&self, root: &Path) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|(path, _)| path.starts_with(root))
+            .map(|(_, name)| name.as_str())
+    }
+    /// The refusal the owner reads, with the process to close.
+    pub fn busy(&self, root: &Path) -> Option<String> {
+        self.user(root).map(|name| {
+            format!("Объект использует работающий процесс «{name}». Закройте его и повторите.")
+        })
     }
 }
 
@@ -353,28 +437,46 @@ mod tests {
     fn holders_are_the_processes_with_something_open_under_the_folder() {
         // 500 is another call of the engine, measuring the project; 501 is the `git` it
         // started there. 600 is the agent, started by the engine's console, and 610 the dev
-        // server the agent started: that one is a use.
+        // server the agent started: that one is a use. 701 is the real `git` that the
+        // protected `/usr/bin/git` launcher 700 runs for the engine; lsof does not list 700.
+        // 801 runs under a parent lsof does not list either, started by somebody else.
         let listing = b"p410\0R1\0cnode\0\nfcwd\0n/w/app\0\nf12\0n/w/app/node_modules/x.node\0\n\
             p77\0R1\0cPreview\0\nf5\0n/w/application/a.pdf\0\nf6\0n/elsewhere\0\n\
             p90\0R410\0cnext-server\0\nftxt\0n/w/app/.next/server.js\0\n\
             p500\0R300\0cqtclean-engine\0\nf9\0n/w/app/target\0\n\
             p501\0R500\0cgit\0\nfcwd\0n/w/app/.runtime/backups\0\n\
             p600\0R500\0cclaude\0\nfcwd\0n/tmp/desk\0\n\
-            p610\0R600\0cnpm\0\nfcwd\0n/w/app/web\0\n";
+            p610\0R600\0cnpm\0\nfcwd\0n/w/app/web\0\n\
+            p701\0R700\0cgit\0\nfcwd\0n/w/app/.runtime/backups\0\n\
+            p801\0R800\0cgit\0\nfcwd\0n/w/app/src\0\n";
+        let kin = |pid: u32| match pid {
+            700 => Some((500, "git".to_owned())),
+            800 => Some((1, "git".to_owned())),
+            _ => None,
+        };
         let app = std::path::Path::new("/w/app");
         assert_eq!(
-            super::held(listing, app, "qtclean-engine"),
+            super::held(listing, app, "qtclean-engine", &kin),
             [
                 (90, "next-server".to_owned()),
                 (410, "node".to_owned()),
-                (610, "npm".to_owned())
+                (610, "npm".to_owned()),
+                (801, "git".to_owned())
             ]
         );
-        assert!(
-            super::held(listing, std::path::Path::new("/w/other"), "qtclean-engine").is_empty()
-        );
+        let other = std::path::Path::new("/w/other");
+        assert!(super::held(listing, other, "qtclean-engine", &kin).is_empty());
         // Under another name the engine and its `git` are anybody's processes again.
-        assert_eq!(super::held(listing, app, "qtclean").len(), 5);
+        assert_eq!(super::held(listing, app, "qtclean", &kin).len(), 7);
+    }
+
+    /// The kernel names the parent of this very process, as it names a launcher lsof skips.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_kernel_names_a_parent() {
+        let (parent, name) = super::kin(std::process::id()).unwrap();
+        assert_eq!(parent, std::os::unix::process::parent_id());
+        assert!(!name.is_empty());
     }
 
     #[cfg(unix)]
