@@ -92,7 +92,9 @@ struct TerminalPanel: View {
       }
       // The card belongs to the terminal that asked, never to the one that happens to be open.
       if let workspace, let asked = asks.waiting[project.id], asked.desk == workspace.desk {
-        approval(asked.request)
+        ApprovalCard(ask: asked.request) { allow, forConversation in
+          asks.answer(project.id, allow: allow, forConversation: forConversation)
+        }
       }
     }
     .background(Theme.trench, in: RoundedRectangle(cornerRadius: Theme.Radius.slab))
@@ -161,44 +163,6 @@ extension TerminalPanel {
       .padding(.horizontal, 12).frame(height: 28)
       .background(Theme.abyss.opacity(0.94))
     }
-  }
-  /// The exact request, shown until the owner answers. No key answers it by accident.
-  fileprivate func approval(_ ask: AgentAsk) -> some View {
-    let trash = ask.kind == "trash"
-    return VStack(alignment: .leading, spacing: 8) {
-      Label(
-        trash ? "Агент просит убрать в Корзину" : "Агент просит выполнить команду",
-        systemImage: trash ? "trash" : "terminal"
-      ).font(Theme.strong).foregroundStyle(Theme.amber)
-      ScrollView {
-        Text(ask.detail).font(Theme.path).textSelection(.enabled)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }.frame(maxHeight: 92)
-      if let note = ask.note, !note.isEmpty {
-        Text(note).font(Theme.note).foregroundStyle(Theme.spray)
-      }
-      if ask.unlock == true {
-        Label("Объект под замком. Агент снимет замок для этого переноса.", systemImage: "lock.open")
-          .font(Theme.note).foregroundStyle(Theme.amber)
-      }
-      ForEach(ask.cautions ?? [], id: \.self) { caution in
-        Label(caution, systemImage: "exclamationmark.triangle").font(Theme.note)
-          .foregroundStyle(Theme.amber)
-      }
-      HStack(spacing: 10) {
-        Button("Отклонить") { asks.answer(project.id, allow: false) }.buttonStyle(.quiet)
-        Spacer()
-        Button("Разрешать до конца диалога") {
-          asks.answer(project.id, allow: true, forConversation: true)
-        }
-        .buttonStyle(.quiet)
-        Button(trash ? "В Корзину" : "Разрешить") { asks.answer(project.id, allow: true) }
-          .buttonStyle(.pill)
-      }
-    }
-    .padding(12).background(Theme.amber.opacity(0.10))
-    .overlay(alignment: .top) { Rectangle().fill(Theme.amber.opacity(0.45)).frame(height: 1) }
-    .transition(reduce ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
   }
 }
 private struct EmbeddedPane: NSViewRepresentable {

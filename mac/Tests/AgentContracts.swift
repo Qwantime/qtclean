@@ -102,6 +102,47 @@ extension NativeContracts {
       "An agent's request stayed with its terminal: no card and no answer in another project, and a background request was heard.")
   }
 
+  /// A request to move several objects lists every one of them with its lock and cautions
+  /// under a count that never scrolls away. A command still shows its text.
+  @MainActor static func testApprovalRows(folder: URL) async throws {
+    let paths = (1...12).map { "/Users/dev/Work/atlas/.runtime/cache-\($0)" }
+    let rows = paths.enumerated().map { index, path in
+      #"{"path":"\#(path)","locked":\#(index % 3 == 0),"cautions":\#(index == 3 ? #"["Изменён сегодня."]"# : "[]")}"#
+    }
+    let moving = Data(
+      #"{"id":"m1","kind":"trash","tool":"trash","detail":"\#(paths.joined(separator: "\\n"))","note":"Старые кэши проекта.","unlock":true,"items":[\#(rows.joined(separator: ","))]}"#
+        .utf8)
+    let move = try JSONDecoder().decode(AgentAsk.self, from: moving)
+    guard let items = move.items, items.count == 12, items.filter(\.locked).count == 4,
+      items[3].cautions == ["Изменён сегодня."], items[1].cautions == [],
+      ApprovalCard.summary(items) == "Объектов: 12, под замком: 4"
+    else { throw AppError("Строки запроса агента не прочитаны") }
+    let command = try JSONDecoder().decode(
+      AgentAsk.self,
+      from: Data(#"{"id":"c1","kind":"command","tool":"bash","detail":"docker volume prune"}"#.utf8))
+    precondition(command.items == nil && command.detail == "docker volume prune")
+    // The same payload reaches the owner through the terminal's desk.
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    try Data().write(to: dir.appendingPathComponent("desk.started"))
+    try moving.write(to: dir.appendingPathComponent("desk.ask"))
+    let asks = AgentAsks()
+    asks.follow(.init(project: "atlas", socket: "s", dir: dir))
+    defer { asks.forget("atlas") }
+    asks.poll()
+    precondition(asks.waiting["atlas"]?.request.items?.count == 12, "Запрос со строками потерян")
+    for (name, ask) in [("approval-rows", move), ("approval-command", command)] {
+      try await render(
+        ApprovalCard(ask: ask) { _, _ in }.frame(maxHeight: .infinity, alignment: .top)
+          .nightWater(Theme.trench),
+        to: folder.appendingPathComponent(name + ".png"), appearance: .darkAqua,
+        size: NSSize(width: 720, height: 330))
+    }
+    print("The approval card listed 12 objects, 4 of them locked, and kept a command as text.")
+  }
+
   /// The dialog list reads only the newest journals, newest first.
   @MainActor static func testDialogJournals() throws {
     let fm = FileManager.default

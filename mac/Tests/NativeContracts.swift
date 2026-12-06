@@ -10,6 +10,7 @@ enum NativeContracts {
     if ProcessInfo.processInfo.environment["QTCLEAN_TEST_ONLY"] == "agent" {
       let folder = URL(fileURLWithPath: CommandLine.arguments[1]).deletingLastPathComponent()
       try await testAgentAsks(shot: folder.appendingPathComponent("agent-waiting.png"))
+      try await testApprovalRows(folder: folder)
       return
     }
     if ProcessInfo.processInfo.environment["QTCLEAN_TEST_ONLY"] == "gallery" {
@@ -183,6 +184,7 @@ enum NativeContracts {
     try testDialogJournals()
     try await testAgentAsks(
       shot: target.deletingLastPathComponent().appendingPathComponent("agent-waiting.png"))
+    try await testApprovalRows(folder: target.deletingLastPathComponent())
     if let id = ProcessInfo.processInfo.environment["QTCLEAN_TEST_REVIEW_ID"],
       let f = store.index.items[id], let p = store.index.owners[id]?.first
     {

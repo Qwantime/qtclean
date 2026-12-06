@@ -3,10 +3,18 @@ import Foundation
 
 /// One request from the agent that changes something on this Mac.
 struct AgentAsk: Decodable, Equatable {
+  /// One object of a request to move things to the Trash.
+  struct Item: Decodable, Equatable {
+    let path: String
+    let locked: Bool
+    var cautions: [String]? = nil
+  }
   let id, kind, tool, detail: String
   var note: String? = nil
   var cautions: [String]? = nil
   var unlock: Bool? = nil
+  /// The objects of a move, one by one. A command carries only `detail`.
+  var items: [Item]? = nil
 }
 
 /// The requests that wait for the owner. Each one stays with the terminal that asked: it is
