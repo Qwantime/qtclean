@@ -119,8 +119,8 @@ fn proof(s: &Snapshot, p: &Project, home: &Path) -> io::Result<String> {
         ));
     }
     Ok(digest(&serde_json::to_vec(&(
-        "retire-v1",
-        &s.scan_id,
+        "retire-v2",
+        &s.shape,
         &p.id,
         root,
         cleanup::metadata_stamp(root)?,

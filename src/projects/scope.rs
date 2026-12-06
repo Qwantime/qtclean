@@ -15,6 +15,9 @@ use std::{
 pub(crate) struct Snapshot {
     schema: u8,
     pub(crate) scan_id: String,
+    /// Computed from the file itself when it is loaded, never read from it.
+    #[serde(skip)]
+    pub(crate) shape: String,
     roots: Vec<PathBuf>,
     #[serde(default)]
     manifests: Vec<PathBuf>,
@@ -92,12 +95,16 @@ impl Snapshot {
     }
 
     pub(crate) fn load(file: &Path, scan: &str) -> io::Result<Self> {
-        let s: Self = serde_json::from_slice(&disk::small_file(file, 64 * 1024 * 1024)?)?;
+        let raw: serde_json::Value =
+            serde_json::from_slice(&disk::small_file(file, 64 * 1024 * 1024)?)?;
+        let shape = crate::model::shape(&raw);
+        let mut s: Self = serde_json::from_value(raw)?;
         if s.schema != 1 || s.scan_id != scan {
             return Err(io::Error::other(
                 "Отчёт сменился. Откройте предложение заново.",
             ));
         }
+        s.shape = shape;
         Ok(s)
     }
     pub(crate) fn project(&self, id: &str) -> io::Result<&Project> {

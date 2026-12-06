@@ -281,11 +281,60 @@ pub struct Volume {
     pub free: u64,
 }
 
+/// What a report says about ownership: its roots, manifests, projects with their links, and
+/// for every finding the id, rule, path, verdict and action. Sizes and times are left out.
+/// A confirmation is bound to this, so a later scan that found the same things at the same
+/// places keeps it valid, while any change in what belongs to what makes it stale.
+pub(crate) fn shape(report: &serde_json::Value) -> String {
+    let list = |key: &str| {
+        report[key]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    };
+    // A report lists its findings by size, so a folder that grew moves in the list. The
+    // order of anything is not a fact about ownership: every list is put in its own order.
+    let ordered = |mut lines: Vec<String>| {
+        lines.sort();
+        lines
+    };
+    let text = |parts: &[&serde_json::Value]| serde_json::to_string(parts).unwrap_or_default();
+    let plain = |key: &str| ordered(list(key).iter().map(|v| text(&[v])).collect());
+    let projects = ordered(
+        list("projects")
+            .iter()
+            .map(|p| {
+                let links = p["links"].as_array().into_iter().flatten();
+                let links = ordered(links.map(|link| text(&[link])).collect());
+                format!("{}{links:?}", text(&[&p["id"], &p["path"]]))
+            })
+            .collect(),
+    );
+    let findings = ordered(
+        list("findings")
+            .iter()
+            .map(|f| {
+                text(&[
+                    &f["id"],
+                    &f["rule"],
+                    &f["path"],
+                    &f["verdict"],
+                    &f["action"],
+                ])
+            })
+            .collect(),
+    );
+    let facts = (plain("roots"), plain("manifests"), projects, findings);
+    digest(&serde_json::to_vec(&facts).expect("serializable shape"))
+}
+
 #[derive(Serialize)]
 pub struct Report {
     schema: u8,
     revision: String,
     scan_id: String,
+    /// The same for two scans that found the same things at the same places.
+    shape: String,
     scanned_at: u64,
     quick: bool,
     roots: Vec<PathBuf>,
@@ -316,10 +365,11 @@ impl Report {
             &serde_json::to_vec(&(moment.as_nanos(), quick, &roots, &revision, &findings))
                 .expect("serializable report"),
         );
-        Self {
+        let mut report = Self {
             schema: 1,
             revision,
             scan_id,
+            shape: String::new(),
             scanned_at,
             quick,
             roots,
@@ -328,11 +378,44 @@ impl Report {
             findings,
             warnings,
             volume: None,
-        }
+        };
+        report.shape = shape(&serde_json::to_value(&report).expect("serializable report"));
+        report
     }
     /// Attached once `scan_id` is settled, so the id never depends on the free space.
     pub fn with_volume(mut self, volume: Option<Volume>) -> Self {
         self.volume = volume;
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn the_shape_follows_ownership_and_ignores_sizes_times_and_order() {
+        let finding = |id: &str, bytes: u64| json!({"id": id, "rule": "r", "path": format!("/w/{id}"), "verdict": "review", "bytes": bytes});
+        let report = |findings: Vec<Value>, links: Value, at: u64| {
+            json!({"scan_id": at, "scanned_at": at, "roots": ["/w"], "manifests": ["/w/a/package.json"],
+                "projects": [{"id": "p", "path": "/w/a", "links": links}], "findings": findings})
+        };
+        let links = json!([{"finding_id": "a", "relation": "directory"}, {"finding_id": "b", "relation": "directory"}]);
+        let first = shape(&report(
+            vec![finding("a", 9), finding("b", 5)],
+            links.clone(),
+            1,
+        ));
+        // The second folder grew past the first: other sizes, another order, the same facts.
+        let turned = json!([{"finding_id": "b", "relation": "directory"}, {"finding_id": "a", "relation": "directory"}]);
+        let grown = shape(&report(vec![finding("b", 50), finding("a", 9)], turned, 2));
+        assert_eq!(first, grown);
+        let fewer = json!([{"finding_id": "a", "relation": "directory"}]);
+        assert_ne!(
+            first,
+            shape(&report(vec![finding("a", 9), finding("b", 5)], fewer, 1))
+        );
+        assert_ne!(first, shape(&report(vec![finding("a", 9)], links, 1)));
     }
 }

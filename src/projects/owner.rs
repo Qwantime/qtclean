@@ -306,9 +306,11 @@ impl Watch<'_> {
                 cautions,
             });
         }
+        // Bound to what the report says about ownership, not to one scan: a refresh that
+        // found the same things at the same places leaves the owner's choice standing.
         let facts = (
-            "owner-v1",
-            &self.snapshot.scan_id,
+            "owner-v2",
+            &self.snapshot.shape,
             path,
             cleanup::metadata_stamp(path)?,
             unlock,
@@ -632,6 +634,45 @@ mod tests {
             parent.decision.locked,
             "a folder that holds protected data is locked"
         );
+    }
+
+    #[test]
+    fn a_choice_survives_a_refresh_that_found_the_same_and_no_other() {
+        let fixture = Fixture::new();
+        let cache = fixture.project.join(".runtime/cache");
+        let token = |scan: &str| {
+            let snapshot = Snapshot::load(&fixture.report, scan).unwrap();
+            fixture
+                .watch(&snapshot, &[])
+                .single(&cache, false)
+                .unwrap()
+                .token
+        };
+        let first = token("scan-1");
+        assert!(first.is_some());
+        let rewrite = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut saved: serde_json::Value =
+                serde_json::from_slice(&fs::read(&fixture.report).unwrap()).unwrap();
+            change(&mut saved);
+            fs::write(&fixture.report, serde_json::to_vec(&saved).unwrap()).unwrap();
+        };
+        // A later scan: another id, other sizes and times, the same things at the same places.
+        rewrite(&|saved| {
+            saved["scan_id"] = json!("scan-2");
+            saved["scanned_at"] = json!(99);
+            saved["findings"][0]["bytes"] = json!(123_456);
+            saved["shape"] = json!("a report cannot vouch for itself");
+        });
+        assert!(Snapshot::load(&fixture.report, "scan-1").is_err());
+        assert_eq!(token("scan-2"), first);
+        // What belongs to what changed: the choice has to be made again.
+        rewrite(&|saved| saved["findings"][0]["verdict"] = json!("protected"));
+        assert_ne!(token("scan-2"), first);
+        rewrite(&|saved| {
+            saved["findings"][0]["verdict"] = json!("review");
+            saved["projects"][0]["links"] = json!([]);
+        });
+        assert_ne!(token("scan-2"), first);
     }
 
     #[test]
