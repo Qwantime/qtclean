@@ -9,13 +9,9 @@ pub mod model;
 mod projects;
 #[cfg(unix)]
 pub use projects::files;
-pub use projects::{owner, retire, scope, tails};
+pub use projects::{owner, retire, scope, tails, vault};
 pub mod scan;
 pub mod timeline;
-// `src/` already holds as many modules as a reader takes in at once, so the vault's files sit
-// beside the other per-project operations.
-#[path = "projects/vault/mod.rs"]
-pub mod vault;
 mod worktrees;
 
 pub fn apply_object(ticket: &model::Ticket) -> std::io::Result<()> {
