@@ -175,6 +175,7 @@ enum NativeContracts {
     try await testFindingReview(
       at: target.deletingLastPathComponent().appendingPathComponent("review-dark.png"))
     try await testGallery(folder: target.deletingLastPathComponent())
+    try testDialogJournals()
     if let id = ProcessInfo.processInfo.environment["QTCLEAN_TEST_REVIEW_ID"],
       let f = store.index.items[id], let p = store.index.owners[id]?.first
     {

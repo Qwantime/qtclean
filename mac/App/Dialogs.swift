@@ -59,12 +59,21 @@ struct SavedDialog: Identifiable {
     return "\(model) · \(seconds) с · токены \(tokens.formatted()) · ≈ $\(cost.formatted(.number.precision(.fractionLength(3))))"
   }
 
-  /// Newest first.
-  static func all(in folder: URL, project: String) -> [SavedDialog] {
+  /// The journals a project can show at once. Older ones stay on disk.
+  static let shown = 100
+
+  /// Newest first. Every journal is read whole, so only the newest files are parsed and
+  /// the caller keeps this off the main actor.
+  static func recent(in folder: URL, project: String) -> [SavedDialog] {
     let home = folder.appendingPathComponent("Dialogs/\(project)", isDirectory: true)
+    let key = URLResourceKey.contentModificationDateKey
     let files = (try? FileManager.default.contentsOfDirectory(
-      at: home, includingPropertiesForKeys: nil)) ?? []
-    return files.filter { $0.pathExtension == "jsonl" }.compactMap(SavedDialog.init)
+      at: home, includingPropertiesForKeys: [key])) ?? []
+    func changed(_ file: URL) -> Date {
+      (try? file.resourceValues(forKeys: [key]).contentModificationDate) ?? .distantPast
+    }
+    return files.filter { $0.pathExtension == "jsonl" }.map { ($0, changed($0)) }
+      .sorted { $0.1 > $1.1 }.prefix(shown).compactMap { SavedDialog($0.0) }
       .sorted { $0.started > $1.started }
   }
 }
@@ -73,12 +82,36 @@ struct SavedDialog: Identifiable {
 struct DialogHistory: View {
   let project: Project
   let folder: URL
-  @State private var dialogs: [SavedDialog] = []
+  /// Unknown until the journals are read.
+  @State private var dialogs: [SavedDialog]?
   @State private var chosen: URL?
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
     SheetFrame(title: "Диалоги · \(project.name)") {
+      if let dialogs {
+        list(dialogs)
+      } else {
+        ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+    } actions: {
+      Spacer()
+      Button("Готово") { dismiss() }.buttonStyle(.quiet).keyboardShortcut(.defaultAction)
+    }
+    .frame(width: 860, height: 560)
+    .task {
+      let folder = folder
+      let project = project.id
+      let read = await Task.detached(priority: .userInitiated) {
+        SavedDialog.recent(in: folder, project: project)
+      }.value
+      dialogs = read
+      chosen = read.first?.id
+    }
+  }
+
+  @ViewBuilder private func list(_ dialogs: [SavedDialog]) -> some View {
+    Group {
       if dialogs.isEmpty {
         EmptyNote(
           title: "Диалогов пока нет",
@@ -115,14 +148,6 @@ struct DialogHistory: View {
           }
         }
       }
-    } actions: {
-      Spacer()
-      Button("Готово") { dismiss() }.buttonStyle(.quiet).keyboardShortcut(.defaultAction)
-    }
-    .frame(width: 860, height: 560)
-    .task {
-      dialogs = SavedDialog.all(in: folder, project: project.id)
-      chosen = dialogs.first?.id
     }
   }
 
