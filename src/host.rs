@@ -3,8 +3,12 @@ use std::{
     io::{self, Read},
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        mpsc,
+    },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 pub struct Reply {
@@ -74,45 +78,84 @@ pub fn command(
     }
     let mut child = proc.spawn()?;
     let mut pipe = child.stdout.take().unwrap();
-    let reader = thread::spawn(move || -> io::Result<Vec<u8>> {
+    let id = child.id();
+    let (done, finished) = mpsc::channel();
+    thread::spawn(move || {
         let mut out = Vec::new();
-        pipe.by_ref().take(cap as u64 + 1).read_to_end(&mut out)?;
-        if out.len() > cap {
-            return Err(io::Error::other("ответ превысил лимит"));
-        }
-        Ok(out)
+        let read = pipe.by_ref().take(cap as u64 + 1).read_to_end(&mut out);
+        // A tool that printed too much fails on its next write instead of blocking.
+        drop(pipe);
+        exited(id);
+        let _ = done.send(match read {
+            Ok(_) if out.len() > cap => Err(io::Error::other("ответ превысил лимит")),
+            Ok(_) => Ok(out),
+            Err(e) => Err(e),
+        });
     });
-    let deadline = Instant::now() + Duration::from_secs(seconds);
-    let mut status = None;
-    loop {
-        if status.is_none() {
-            status = child.try_wait()?;
+    // The reply arrives once the output has closed and the tool has exited. Only this thread
+    // signals and collects the child, so the signal cannot reach a reused process id.
+    let Ok(bytes) = finished.recv_timeout(Duration::from_secs(seconds)) else {
+        #[cfg(unix)]
+        // Only signal the private group created for this invocation.
+        unsafe {
+            libc::kill(-(id as i32), libc::SIGKILL);
         }
-        if status.is_some() && reader.is_finished() {
-            break;
-        }
-        if Instant::now() >= deadline {
-            #[cfg(unix)]
-            // Only signal the private group created for this invocation.
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
-            }
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!("{tool} не ответил за {seconds} с"),
-            ));
-        }
-        thread::sleep(Duration::from_millis(4));
-    }
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!("{tool} не ответил за {seconds} с"),
+        ));
+    };
     Ok(Reply {
         tool: tool.into(),
-        code: status.and_then(|s| s.code()),
-        bytes: reader
-            .join()
-            .map_err(|_| io::Error::other("ошибка чтения"))??,
+        code: child.wait()?.code(),
+        bytes: bytes?,
     })
+}
+
+/// Blocks until the child exits and leaves it for `Child::wait`, which keeps its id reserved.
+/// Without this call, on other systems, a tool that closes its output and lingers is waited
+/// for past the deadline.
+fn exited(id: u32) {
+    #[cfg(unix)]
+    {
+        let mut info = std::mem::MaybeUninit::<libc::siginfo_t>::uninit();
+        let leave = libc::WEXITED | libc::WNOWAIT;
+        while unsafe { libc::waitid(libc::P_PID, id, info.as_mut_ptr(), leave) } == -1
+            && io::Error::last_os_error().kind() == io::ErrorKind::Interrupted
+        {}
+    }
+    #[cfg(not(unix))]
+    let _ = id;
+}
+
+/// Spread `work` over the cores and return the results in the order of `items`.
+pub(crate) fn each<T: Sync, R: Send>(items: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    let threads = thread::available_parallelism().map_or(1, |n| n.get());
+    let next = AtomicUsize::new(0);
+    let mut done: Vec<(usize, R)> = thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads.min(items.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut part = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(item) = items.get(i) else {
+                            return part;
+                        };
+                        part.push((i, work(item)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap())
+            .collect()
+    });
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter().map(|(_, result)| result).collect()
 }
 
 pub fn git(cwd: &Path, args: &[&str]) -> io::Result<Reply> {
@@ -200,6 +243,24 @@ impl Activity {
 #[cfg(test)]
 mod tests {
     use super::unescape;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_is_stopped_at_the_deadline_and_at_the_output_limit() {
+        use super::{command, each};
+        let began = std::time::Instant::now();
+        let late = command("sleep", &["30"], None, 1, 1024).err().unwrap();
+        assert_eq!(late.kind(), std::io::ErrorKind::TimedOut);
+        assert!(began.elapsed() < std::time::Duration::from_secs(10));
+        let loud = command("yes", &[], None, 10, 1024).err().unwrap();
+        assert!(loud.to_string().contains("лимит"));
+        // Several tools at once keep their own replies and the order of the requests.
+        let replies = each(&["a", "b", "c", "d"], |word| {
+            command("printf", &[word], None, 10, 1024).and_then(|reply| reply.output())
+        });
+        let words: Vec<_> = replies.into_iter().map(Result::unwrap).collect();
+        assert_eq!(words, [b"a", b"b", b"c", b"d"]);
+    }
 
     #[test]
     fn lsof_names_with_non_latin_letters_are_decoded() {

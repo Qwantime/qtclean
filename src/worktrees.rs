@@ -1,6 +1,6 @@
 use crate::{
     disk,
-    host::{Activity, git},
+    host::{Activity, each, git},
     model::{Finding, Group, Object, Ticket, Verdict},
 };
 use std::{
@@ -225,41 +225,46 @@ pub fn inspect(
     activity: Option<&Activity>,
     warnings: &mut Vec<String>,
 ) -> Vec<Finding> {
+    // Git answers for all repositories at once. The pass below keeps the order of a sequential
+    // one and drops the answers it would not have asked for.
+    let listed = each(repos, |repo| registered(repo));
     let mut seen = HashSet::new();
+    // `None` holds the place of a linked copy until all of them are classified together.
     let mut hits = Vec::new();
-    for repo in repos {
+    let mut linked = Vec::new();
+    for (repo, records) in repos.iter().zip(&listed) {
         if seen.contains(repo) {
             continue;
         }
         index.register(repo, repo);
-        let records = registered(repo);
         let Ok(records) = records else {
             if disk::real_file(&repo.join(".git")) {
-                hits.push(Finding::new(
+                hits.push(Some(Finding::new(
                     "git-unresolved",
                     "Git · недоступная рабочая копия",
                     Group::Worktrees,
                     Verdict::Protected,
                     Some(repo),
                     vec!["Есть указатель .git, но регистрацию проверить не удалось.".into()],
-                ));
+                )));
             } else {
                 warnings.push(format!("Не удалось прочитать Git в {}", repo.display()));
             }
             continue;
         };
-        for r in &records {
+        for r in records {
             index.register(&r.path, &records[0].path);
             seen.insert(r.path.clone());
         }
-        hits.extend(
-            records
-                .iter()
-                .skip(1)
-                .map(|r| r.finding(&records[0], roots, activity)),
-        );
+        for r in records.iter().skip(1) {
+            hits.push(None);
+            linked.push((r, &records[0]));
+        }
     }
-    hits
+    let mut classified = each(&linked, |(r, main)| r.finding(main, roots, activity)).into_iter();
+    hits.into_iter()
+        .filter_map(|hit| hit.or_else(|| classified.next()))
+        .collect()
 }
 
 pub fn remove(ticket: &Ticket) -> io::Result<()> {
