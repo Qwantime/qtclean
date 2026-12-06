@@ -177,6 +177,20 @@ impl Journal {
         }
     }
 
+    /// The latest word of Claude Code on the subscription's windows, for the app to show.
+    pub(super) fn limits(&self, info: &Value) {
+        let window = |name: &str| {
+            let w = &info["unifiedWindows"][name];
+            json!({"used": w["utilization"], "resets_at": w["resetsAt"]})
+        };
+        let record = json!({"at": now(), "status": info["status"],
+            "five_hour": window("five_hour"), "seven_day": window("seven_day")});
+        let draft = self.folder.join("limits.json.tmp");
+        if fs::write(&draft, record.to_string()).is_ok() {
+            let _ = fs::rename(draft, self.folder.join("limits.json"));
+        }
+    }
+
     pub(super) fn ended(&mut self, note: &str) {
         self.write(json!({"kind":"ended","text":note}));
     }
@@ -285,6 +299,19 @@ mod tests {
                 &json!("high"),
                 &json!("terminal")
             )
+        );
+        journal.limits(&json!({"status":"allowed","unifiedWindows":{
+            "five_hour":{"utilization":0.23,"resetsAt":1796576400},
+            "seven_day":{"utilization":0.34,"resetsAt":1797019200}}}));
+        let limits: Value =
+            serde_json::from_slice(&fs::read(folder.path().join("limits.json")).unwrap()).unwrap();
+        assert_eq!(
+            (
+                &limits["five_hour"]["used"],
+                &limits["seven_day"]["resets_at"],
+                &limits["status"]
+            ),
+            (&json!(0.23), &json!(1797019200), &json!("allowed"))
         );
         // A project id is used as a folder name only when it is a plain word.
         let mut odd = Journal::new(folder.path(), &json!({"project":"../x"}), "claude");

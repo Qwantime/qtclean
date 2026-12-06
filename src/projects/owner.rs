@@ -12,7 +12,6 @@ use crate::{
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, HashSet},
-    ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
 };

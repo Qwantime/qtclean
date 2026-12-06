@@ -139,6 +139,10 @@ enum Message {
         #[serde(default)]
         result: Value,
     },
+    /// How much of the subscription's windows is used. Arrives once a conversation.
+    RateLimitEvent {
+        rate_limit_info: Value,
+    },
     #[serde(other)]
     Other,
 }
@@ -191,6 +195,7 @@ struct Transcript<W: Write> {
     midline: bool,
     said: String,
     steps: Vec<String>,
+    limits: Option<Value>,
 }
 
 impl<W: Write> Transcript<W> {
@@ -200,6 +205,7 @@ impl<W: Write> Transcript<W> {
             midline: false,
             said: String::new(),
             steps: Vec::new(),
+            limits: None,
         }
     }
 
@@ -229,6 +235,14 @@ impl<W: Write> Transcript<W> {
         self.finish()?;
         writeln!(self.out, "{text}")?;
         self.out.flush()
+    }
+
+    /// What was done and said in the turn goes to the journal, however the turn ended.
+    fn record(&self, journal: &mut Journal) {
+        journal.answer(&self.steps, &self.said);
+        if let Some(limits) = &self.limits {
+            journal.limits(limits);
+        }
     }
 
     /// A tool call or a command, shown muted and remembered.
@@ -286,6 +300,7 @@ impl<W: Write> Transcript<W> {
                 let reason = result.as_str().unwrap_or_default();
                 return Ok(Some(Ending::Refused(reason.into())));
             }
+            Message::RateLimitEvent { rate_limit_info } => self.limits = Some(rate_limit_info),
             _ => {}
         }
         Ok(None)
@@ -482,7 +497,7 @@ impl Provider for Claude {
         };
         let mut page = Transcript::new(io::stdout().lock());
         let ending = conversation.turn(&asked, &mut page);
-        journal.answer(&page.steps, &page.said);
+        page.record(journal);
         if let Ending::Answered(spent) = ending {
             self.conversation = Some(conversation);
             journal.spent(&spent, &self.model, &self.effort);

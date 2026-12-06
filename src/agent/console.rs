@@ -202,6 +202,10 @@ pub fn run(
     }
     #[cfg(unix)]
     follow_app(parent);
+    // Before the first line appears: the owner may press Ctrl-C the moment the prompt shows.
+    if agent == Agent::Claude {
+        claude::guard();
+    }
     let info = desk_info(desk)?;
     let brief = &info["brief"];
     println!(
@@ -218,9 +222,6 @@ pub fn run(
         );
     }
     println!("\x1b[38;2;163;182;199mВведите вопрос о проекте и нажмите Return.\x1b[0m");
-    if agent == Agent::Claude {
-        claude::guard();
-    }
     let (mut provider, name) = provider(agent, model, effort);
     let mut journal = Journal::new(report_dir, &info, name);
     while let Some(line) = question()? {
