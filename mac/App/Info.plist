@@ -1,19 +1,39 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>dev.qtclean.app</string>
-<key>CFBundleName</key><string>QtClean</string>
-<key>CFBundleDisplayName</key><string>QtClean</string>
-<key>CFBundleExecutable</key><string>QtClean</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.6.0</string>
-<key>CFBundleVersion</key><string>7</string>
-<key>CFBundleIconFile</key><string>QtClean</string>
-<key>LSMinimumSystemVersion</key><string>14.0</string>
-<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
-<key>NSHighResolutionCapable</key><true/>
-<key>CFBundleURLTypes</key><array><dict>
-<key>CFBundleURLName</key><string>QtClean Inventory</string>
-<key>CFBundleURLSchemes</key><array><string>qtclean</string></array>
-</dict></array>
-</dict></plist>
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>QtClean</string>
+	<key>CFBundleExecutable</key>
+	<string>QtClean</string>
+	<key>CFBundleIconFile</key>
+	<string>QtClean</string>
+	<key>CFBundleIdentifier</key>
+	<string>dev.qtclean.app</string>
+	<key>CFBundleName</key>
+	<string>QtClean</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.7.0</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>QtClean Inventory</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>qtclean</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleVersion</key>
+	<string>8</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.developer-tools</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>
