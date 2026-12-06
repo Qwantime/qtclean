@@ -92,7 +92,7 @@ struct StatusDeck: View {
     return HStack(spacing: Theme.Fathom.three) {
       if detail >= 1 {
         waterline(depths, words: detail >= 2).frame(
-          width: detail >= 3 ? 204 : detail == 2 ? 148 : 64)
+          width: detail >= 3 ? 196 : detail == 2 ? 148 : 64)
         Rectangle().fill(Theme.rim).frame(width: 1, height: 30)
       }
       if chosen {
@@ -121,9 +121,12 @@ struct StatusDeck: View {
       }
       Spacer(minLength: 0)
       if detail >= 5, soundings.spentToday > 0 {
-        Text("агент сегодня ≈ " + UsageLedger.money(soundings.spentToday)).font(Theme.note)
-          .monospacedDigit().foregroundStyle(Theme.mist).lineLimit(1)
+        // The agent's mark stands for the word: the figure has to fit beside the numerals.
+        Label("сегодня " + UsageLedger.money(soundings.spentToday), systemImage: "text.bubble")
+          .font(Theme.note).monospacedDigit().foregroundStyle(Theme.mist).lineLimit(1)
           .help("Расход агента за сегодня по прайс-листу API. Подробности в настройках.")
+          .accessibilityLabel(
+            "Расход агента за сегодня: " + UsageLedger.money(soundings.spentToday))
       }
       HStack(spacing: Theme.Fathom.one) {
         if detail >= 2 { quietButtons }
