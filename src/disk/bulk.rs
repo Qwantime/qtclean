@@ -60,20 +60,22 @@ struct Task {
     head: Option<usize>,
 }
 
-#[derive(Default)]
-struct Queue {
-    tasks: Vec<Task>,
+struct Queue<T> {
+    tasks: Vec<T>,
     workers: usize,
     idle: usize,
     done: bool,
 }
 
+struct Pool<T> {
+    queue: Mutex<Queue<T>>,
+    wake: Condvar,
+    limit: usize,
+}
+
 struct Walk<'a> {
     groups: Vec<Group<'a>>,
     members: Vec<Member>,
-    queue: Mutex<Queue>,
-    wake: Condvar,
-    limit: usize,
 }
 
 /// The attributes of one listed entry, when the kernel sent all of them.
@@ -81,6 +83,7 @@ struct Facts {
     kind: u32,
     node: u64,
     links: u32,
+    /// On disk, in the whole 512-byte blocks that stat reports for the same allocation.
     bytes: u64,
 }
 
@@ -103,9 +106,9 @@ fn parse(entry: &[u8]) -> (Option<&[u8]>, Option<Facts>) {
     let name = (common & libc::ATTR_CMN_NAME != 0).then(|| {
         let reference = at;
         let start = reference.wrapping_add_signed(word(entry, &mut at) as i32 as isize);
-        // The length includes the terminating zero.
-        let length = word(entry, &mut at) as usize;
-        &entry[start..start + length.saturating_sub(1)]
+        // The size includes the terminating zero.
+        let size = word(entry, &mut at) as usize;
+        &entry[start..start + size.saturating_sub(1)]
     });
     let kind = (common & libc::ATTR_CMN_OBJTYPE != 0).then(|| word(entry, &mut at));
     let node = (common & libc::ATTR_CMN_FILEID != 0).then(|| long(entry, &mut at));
@@ -124,11 +127,88 @@ fn parse(entry: &[u8]) -> (Option<&[u8]>, Option<Facts>) {
             kind: kind?,
             node: node?,
             links,
-            // stat reports the same allocation in whole 512-byte blocks.
             bytes: bytes.next_multiple_of(512),
         })
     };
     (name, if failed { None } else { facts() })
+}
+
+/// How the reading of one directory ended.
+enum End {
+    Whole,
+    /// It could not be opened.
+    Closed,
+    /// The listing broke off halfway, after some entries were handed out.
+    Broken,
+}
+
+/// Hands `each` the name of every entry of `dir` and, when the system sent all of them, its
+/// attributes. An entry without attributes has to be asked about by its path, the way walkdir
+/// does it.
+fn list(dir: &Path, buffer: &mut [u8], mut each: impl FnMut(&[u8], Option<Facts>)) -> End {
+    let Ok(open) = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(dir)
+    else {
+        return End::Closed;
+    };
+    let mut request = libc::attrlist {
+        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+        reserved: 0,
+        commonattr: libc::ATTR_CMN_RETURNED_ATTRS
+            | libc::ATTR_CMN_NAME
+            | ATTR_CMN_ERROR
+            | libc::ATTR_CMN_OBJTYPE
+            | libc::ATTR_CMN_FILEID,
+        volattr: 0,
+        dirattr: libc::ATTR_DIR_MOUNTSTATUS | libc::ATTR_DIR_ALLOCSIZE,
+        fileattr: libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE,
+        forkattr: 0,
+    };
+    // walkdir names every entry by its whole path, and a system call takes only so much:
+    // longer names go to lstat, which fails for them as it did there.
+    let room = (libc::PATH_MAX as usize).saturating_sub(dir.as_os_str().len() + 2);
+    let mut started = false;
+    loop {
+        let count = unsafe {
+            libc::getattrlistbulk(
+                open.as_raw_fd(),
+                (&raw mut request).cast(),
+                buffer.as_mut_ptr().cast(),
+                buffer.len(),
+                0,
+            )
+        };
+        if count < 0 && !started {
+            // A directory that may be read but not searched is refused here, while readdir
+            // still names its entries.
+            let Ok(entries) = fs::read_dir(dir) else {
+                return End::Closed;
+            };
+            for entry in entries {
+                match entry {
+                    Ok(e) => each(e.file_name().as_bytes(), None),
+                    Err(_) => return End::Broken,
+                }
+            }
+            return End::Whole;
+        }
+        match count {
+            0 => return End::Whole,
+            ..0 => return End::Broken,
+            _ => started = true,
+        }
+        let mut rest = &buffer[..];
+        for _ in 0..count {
+            let (entry, next) = rest.split_at(word(rest, &mut 0) as usize);
+            rest = next;
+            let (Some(name), facts) = parse(entry) else {
+                return End::Broken;
+            };
+            each(name, facts.filter(|_| name.len() < room));
+        }
+    }
 }
 
 impl Walk<'_> {
@@ -185,111 +265,56 @@ impl Walk<'_> {
         if group.again.load(Relaxed) {
             return found;
         }
-        let Ok(dir) = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY)
-            .open(&task.dir)
-        else {
-            group.count(1);
-            self.fail(task.head);
-            return found;
-        };
-        let mut request = libc::attrlist {
-            bitmapcount: libc::ATTR_BIT_MAP_COUNT,
-            reserved: 0,
-            commonattr: libc::ATTR_CMN_RETURNED_ATTRS
-                | libc::ATTR_CMN_NAME
-                | ATTR_CMN_ERROR
-                | libc::ATTR_CMN_OBJTYPE
-                | libc::ATTR_CMN_FILEID,
-            volattr: 0,
-            dirattr: libc::ATTR_DIR_MOUNTSTATUS | libc::ATTR_DIR_ALLOCSIZE,
-            fileattr: libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE,
-            forkattr: 0,
-        };
         let compare = group.parents.contains(task.dir.as_path());
-        // walkdir names every entry by its whole path, and a system call takes only so much:
-        // longer names go to lstat, which fails for them as it did there.
-        let room = (libc::PATH_MAX as usize).saturating_sub(task.dir.as_os_str().len() + 2);
-        let mut plain = 0u64;
-        let mut started = false;
-        loop {
-            let count = unsafe {
-                libc::getattrlistbulk(
-                    dir.as_raw_fd(),
-                    (&raw mut request).cast(),
-                    buffer.as_mut_ptr().cast(),
-                    buffer.len(),
-                    0,
-                )
+        let (mut plain, mut entries) = (0u64, 0);
+        let end = list(&task.dir, buffer, |name, facts| {
+            entries += 1;
+            let path = || task.dir.join(OsStr::from_bytes(name));
+            let Some(facts) = facts else {
+                return self.stat(task.group, path(), task.head, &mut found);
             };
-            if count < 0 && !started {
-                // A directory that may be read but not searched is refused here, while
-                // readdir still names its entries.
-                self.reread(task, &mut found);
-            } else if count < 0 {
-                group.again.store(true, Relaxed);
+            let head = if compare {
+                self.enter(group, &path(), task.head)
+            } else {
+                task.head
+            };
+            // Everything listed with its attributes is on the device of its directory.
+            let link =
+                (facts.kind == VREG && facts.links > 1).then_some((group.device, facts.node));
+            if link.is_none() && head == task.head {
+                plain = plain.saturating_add(facts.bytes);
+            } else {
+                self.add(head, link, facts.bytes);
             }
-            if count <= 0 {
-                break;
+            if facts.kind == VDIR {
+                found.push(Task {
+                    group: task.group,
+                    dir: path(),
+                    head,
+                });
             }
-            started = true;
-            group.count(count as usize);
-            let mut rest = &buffer[..];
-            for _ in 0..count {
-                let (entry, next) = rest.split_at(word(rest, &mut 0) as usize);
-                rest = next;
-                let (Some(name), facts) = parse(entry) else {
-                    group.again.store(true, Relaxed);
-                    continue;
-                };
-                let path = || task.dir.join(OsStr::from_bytes(name));
-                let Some(facts) = facts.filter(|_| name.len() < room) else {
-                    self.stat(task.group, path(), task.head, &mut found);
-                    continue;
-                };
-                let head = if compare {
-                    self.enter(group, &path(), task.head)
-                } else {
-                    task.head
-                };
-                // Everything listed with its attributes is on the device of its directory.
-                let link =
-                    (facts.kind == VREG && facts.links > 1).then_some((group.device, facts.node));
-                if link.is_none() && head == task.head {
-                    plain = plain.saturating_add(facts.bytes);
-                } else {
-                    self.add(head, link, facts.bytes);
-                }
-                if facts.kind == VDIR {
-                    found.push(Task {
-                        group: task.group,
-                        dir: path(),
-                        head,
-                    });
-                }
+        });
+        match end {
+            End::Whole => group.count(entries),
+            End::Closed => {
+                group.count(1);
+                self.fail(task.head);
             }
+            End::Broken => group.again.store(true, Relaxed),
         }
         self.add(task.head, None, plain);
         found
     }
-    fn reread(&self, task: &Task, found: &mut Vec<Task>) {
-        let group = &self.groups[task.group];
-        let Ok(entries) = fs::read_dir(&task.dir) else {
-            group.count(1);
-            return self.fail(task.head);
-        };
-        for entry in entries {
-            group.count(1);
-            match entry {
-                Ok(e) => self.stat(task.group, e.path(), task.head, found),
-                Err(_) => group.again.store(true, Relaxed),
-            }
-        }
-    }
+}
+
+impl<T: Send> Pool<T> {
     /// Takes directories from the shared stack until every worker has run out of them. The
     /// last one added goes first, so the walk stays close to depth-first and the stack short.
-    fn work<'scope>(&'scope self, scope: &'scope thread::Scope<'scope, '_>) {
+    fn work<'scope>(
+        &'scope self,
+        scope: &'scope thread::Scope<'scope, '_>,
+        list: &'scope (impl Fn(&T, &mut [u8]) -> Vec<T> + Sync),
+    ) {
         let mut buffer = vec![0u8; 64 * 1024];
         let mut queue = self.queue.lock().unwrap();
         while !queue.done {
@@ -306,7 +331,7 @@ impl Walk<'_> {
                 continue;
             };
             drop(queue);
-            let found = self.list(&task, &mut buffer);
+            let found = list(&task, &mut buffer);
             queue = self.queue.lock().unwrap();
             queue.tasks.extend(found);
             // This worker takes one directory next; the others go to idle or new workers.
@@ -316,10 +341,26 @@ impl Walk<'_> {
             }
             for _ in 0..(spare.saturating_sub(queue.idle)).min(self.limit - queue.workers) {
                 queue.workers += 1;
-                scope.spawn(move || self.work(scope));
+                scope.spawn(move || self.work(scope, list));
             }
         }
     }
+}
+
+/// Runs `list` for every directory in `tasks` and for the directories it returns, on all
+/// cores. Workers start only while directories are waiting.
+fn run<T: Send>(tasks: Vec<T>, list: impl Fn(&T, &mut [u8]) -> Vec<T> + Sync) {
+    let pool = Pool {
+        queue: Mutex::new(Queue {
+            tasks,
+            workers: 1,
+            idle: 0,
+            done: false,
+        }),
+        wake: Condvar::new(),
+        limit: thread::available_parallelism().map_or(1, |n| n.get()),
+    };
+    thread::scope(|scope| pool.work(scope, &list));
 }
 
 pub(super) fn measure<'a>(
@@ -360,13 +401,7 @@ pub(super) fn measure<'a>(
             }
         })
         .collect();
-    let walk = Walk {
-        groups,
-        members,
-        queue: Mutex::default(),
-        wake: Condvar::new(),
-        limit: thread::available_parallelism().map_or(1, |n| n.get()),
-    };
+    let walk = Walk { groups, members };
     let mut tasks = Vec::new();
     for (id, (outer, _)) in jobs.iter().enumerate() {
         if !walk.groups[id].again.load(Relaxed) {
@@ -374,12 +409,7 @@ pub(super) fn measure<'a>(
             walk.stat(id, outer.to_path_buf(), None, &mut tasks);
         }
     }
-    *walk.queue.lock().unwrap() = Queue {
-        tasks,
-        workers: 1,
-        ..Queue::default()
-    };
-    thread::scope(|scope| walk.work(scope));
+    run(tasks, |task, buffer| walk.list(task, buffer));
     let mut rest = walk.members.as_slice();
     let mut usage = Vec::with_capacity(rest.len());
     for ((outer, paths), group) in jobs.iter().zip(&walk.groups) {
