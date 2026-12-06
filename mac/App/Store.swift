@@ -149,6 +149,9 @@ final class Store: ObservableObject {
   }
   let soundings: Soundings
   let archive: Archive
+  /// The owner's own large files and copies: a search apart from the inventory.
+  let files: FileHunt
+  private var fileChanges: AnyCancellable?
   private var task: Task<Void, Never>?
   private var cancellable = false
   var canCancel: Bool { busy != nil && cancellable }
@@ -189,11 +192,13 @@ final class Store: ObservableObject {
     notebook = ReviewNotebook(folder: folder, load: load, reply: reviewer)
     soundings = Soundings(ledger: folder.appendingPathComponent("usage.jsonl"), disk: disk)
     archive = Archive(folder: folder, run: runner, stream: streamer)
+    files = FileHunt(run: runner)
     autoRefresh = load ? defaults.object(forKey: "autoRefresh") as? Bool ?? true : true
     refreshMinutes = load ? max(1, defaults.object(forKey: "refreshMinutes") as? Int ?? 1) : 1
     roots = load ? defaults.stringArray(forKey: "roots") ?? [] : []
     rules = load ? defaults.string(forKey: "rules") : nil
     reviewChanges = notebook.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
+    fileChanges = files.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
     terminalChanges = objectWillChange.debounce(for: .milliseconds(75), scheduler: RunLoop.main)
       .sink { [weak self] _ in
         guard let self else { return }

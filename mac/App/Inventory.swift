@@ -41,6 +41,10 @@ struct Inventory: View {
               }
             } else if destination == .archive {
               ArchivePage(archive: store.archive, wide: wide)
+            } else if destination == .large {
+              LargeFilesPage(store: store, hunt: store.files, wide: wide)
+            } else if destination == .copies {
+              CopiesPage(store: store, hunt: store.files, wide: wide)
             } else if let item = selected {
               inspector(item, in: place).id(item.id).transition(.opacity)
             } else {
@@ -53,7 +57,8 @@ struct Inventory: View {
             store: store, soundings: store.soundings, asks: store.terminals.asks,
             // The open terminal shows its own request. The deck speaks for the others.
             onScreen: selected == nil && nav.tab == .links ? place.project?.id : nil,
-            open: { navigate(.project($0)) })
+            open: { navigate(.project($0)) },
+            files: destination == .large ? .large : destination == .copies ? .copies : nil)
         }
       }
       .animation(reduceMotion ? nil : Theme.Motion.ebb, value: selected?.id)

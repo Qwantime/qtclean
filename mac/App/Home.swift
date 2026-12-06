@@ -78,7 +78,29 @@ struct Home: View {
         bytes: logs.bytes
       ) { go(Navigation(route: .all, facet: .agents)) }
     }
+    owned
     if !diskAccess { access }
+  }
+  /// The owner's own files: what the last search found, or what a search would look for.
+  @ViewBuilder private var owned: some View {
+    let large = store.files.large
+    StepRow(
+      icon: "doc.badge.ellipsis", tint: Theme.slate, title: "Крупные файлы",
+      reason: large.map {
+        "\($0.count) " + numberWord($0.count, "файл", "файла", "файлов")
+          + " от \(store.files.least[.large] ?? 50) МБ: видео, архивы, образы дисков"
+      } ?? "Ваши самые большие файлы по видам: видео, архивы, образы дисков.",
+      bytes: large?.total
+    ) { go(Navigation(route: .large)) }
+    let copies = store.files.copies
+    StepRow(
+      icon: "doc.on.doc", tint: Theme.slate, title: "Дубликаты",
+      reason: copies.map {
+        "\($0.groups.count) " + numberWord($0.groups.count, "группа", "группы", "групп")
+          + " одинаковых файлов: одна копия остаётся"
+      } ?? "Одинаковые файлы по содержимому: одна копия остаётся, лишние в Корзину.",
+      bytes: copies?.wasted
+    ) { go(Navigation(route: .copies)) }
   }
   /// The archive: a step while it is not set up, afterwards one quiet line.
   @ViewBuilder private var vault: some View {

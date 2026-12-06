@@ -3,7 +3,7 @@ import Foundation
 enum Destination: Hashable {
   case home
   case project(String)
-  case docker, shared, triage, all, archive
+  case docker, shared, triage, all, archive, large, copies
 }
 /// A fixed page of the sidebar.
 struct Page {
@@ -18,6 +18,8 @@ struct Page {
     Page(destination: .triage, title: "Мой разбор", icon: "tag"),
     Page(destination: .all, title: "Все находки", icon: "list.bullet.rectangle"),
     Page(destination: .archive, title: "Архив", icon: "archivebox"),
+    Page(destination: .large, title: "Крупные файлы", icon: "doc.badge.ellipsis"),
+    Page(destination: .copies, title: "Дубликаты", icon: "doc.on.doc"),
   ]
 }
 enum ProjectTab: String, CaseIterable {

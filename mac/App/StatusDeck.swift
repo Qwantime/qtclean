@@ -9,6 +9,8 @@ struct StatusDeck: View {
   /// The project whose terminal is on screen and shows its own request.
   let onScreen: String?
   let open: (String) -> Void
+  /// On a page of the owner's own files the deck speaks of what is chosen there.
+  var files: FileHunt.Kind? = nil
   @State private var showWarnings = false
   @State private var showHistory = false
   @Environment(\.accessibilityReduceMotion) private var reduce
@@ -55,6 +57,8 @@ struct StatusDeck: View {
       Group {
         if let progress = store.progress {
           running(progress).transition(.opacity)
+        } else if let files {
+          fileFigures(files).transition(.opacity)
         } else {
           figures.transition(.opacity)
         }
@@ -153,6 +157,42 @@ struct StatusDeck: View {
         .buttonStyle(.quiet).disabled(store.busy != nil).help("Очистить с \(AgentClient.name)…")
         .accessibilityLabel("Очистить с \(AgentClient.name)…")
       }
+    }
+  }
+  /// The files chosen on a page of the owner's own files, and the one action for them.
+  private func fileFigures(_ kind: FileHunt.Kind) -> some View {
+    let moves = store.files.moves(kind)
+    let total = kind == .large ? store.files.large?.total : store.files.copies?.wasted
+    return HStack(spacing: Theme.Fathom.three) {
+      ViewThatFits(in: .horizontal) {
+        ForEach([2, 1, 0], id: \.self) { detail in
+          HStack(spacing: Theme.Fathom.three) {
+            if detail >= 1 {
+              waterline(store.depths, words: detail >= 2).frame(width: detail >= 2 ? 196 : 64)
+              Rectangle().fill(Theme.rim).frame(width: 1, height: 30)
+            }
+            figure(caption: moves.isEmpty ? "ничего не выбрано" : "выбрано", rigid: true) {
+              Text("\(moves.count)").font(Theme.sounding(26)).contentTransition(.numericText())
+              if !moves.isEmpty {
+                Text("·").font(Theme.sounding(26)).foregroundStyle(Theme.murk)
+                Sounding(bytes: moves.map(\.bytes).reduce(0, +), size: 26)
+              }
+            }
+            if let total, detail >= 1 {
+              Rectangle().fill(Theme.rim).frame(width: 1, height: 30)
+              figure(caption: kind == .large ? "найдено" : "лишние копии", rigid: true) {
+                Sounding(bytes: total, size: 26, tint: Theme.shell)
+              }
+            }
+            Spacer(minLength: 0)
+          }
+        }
+      }
+      InventoryControl(
+        kind: .confirmation(destructive: false), title: "В Корзину",
+        identifier: "confirm-files", enabled: store.busy == nil && !moves.isEmpty
+      ) { store.recycleFiles(kind) }
+      .fixedSize()
     }
   }
   /// The disk in one line: how much is free, and the waterline under the words.
