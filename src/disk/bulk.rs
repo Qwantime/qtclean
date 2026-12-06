@@ -1,0 +1,399 @@
+//! The macOS walk. `getattrlistbulk` returns a whole directory with its sizes in a few calls,
+//! where walkdir asks about every entry separately, and the directories of all groups go
+//! through one stack that every core takes from. The answer must equal that of
+//! `portable::measure_group`; a group this walk cannot answer exactly is measured again there.
+use std::{
+    collections::{HashMap, HashSet},
+    ffi::OsStr,
+    fs,
+    os::unix::{
+        ffi::OsStrExt,
+        fs::{MetadataExt, OpenOptionsExt},
+        io::AsRawFd,
+    },
+    path::{Path, PathBuf},
+    sync::{
+        Condvar, Mutex,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed},
+    },
+    thread,
+};
+
+/// Absent from libc: `<sys/attr.h>` and `enum vtype` in `<sys/vnode.h>`.
+const ATTR_CMN_ERROR: u32 = 0x2000_0000;
+const VREG: u32 = 1;
+const VDIR: u32 = 2;
+
+struct Member {
+    /// The closest finding around this one in the same walk.
+    outer: Option<usize>,
+    reached: AtomicBool,
+    partial: AtomicBool,
+    bytes: AtomicU64,
+    links: Mutex<HashSet<(u64, u64)>>,
+}
+
+struct Group<'a> {
+    index: HashMap<&'a Path, usize>,
+    /// Only these directories compare their entries with the index.
+    parents: HashSet<&'a Path>,
+    device: u64,
+    cap: usize,
+    entries: AtomicUsize,
+    /// Set when only the order of walkdir gives the answer: past the cap or after a listing
+    /// that broke off halfway.
+    again: AtomicBool,
+}
+impl Group<'_> {
+    /// Counts entries the way walkdir does, a failed directory included.
+    fn count(&self, entries: usize) {
+        if self.entries.fetch_add(entries, Relaxed) + entries > self.cap {
+            self.again.store(true, Relaxed);
+        }
+    }
+}
+
+struct Task {
+    group: usize,
+    dir: PathBuf,
+    /// The innermost finding that contains `dir`.
+    head: Option<usize>,
+}
+
+#[derive(Default)]
+struct Queue {
+    tasks: Vec<Task>,
+    workers: usize,
+    idle: usize,
+    done: bool,
+}
+
+struct Walk<'a> {
+    groups: Vec<Group<'a>>,
+    members: Vec<Member>,
+    queue: Mutex<Queue>,
+    wake: Condvar,
+    limit: usize,
+}
+
+/// The attributes of one listed entry, when the kernel sent all of them.
+struct Facts {
+    kind: u32,
+    node: u64,
+    links: u32,
+    bytes: u64,
+}
+
+fn word(entry: &[u8], at: &mut usize) -> u32 {
+    *at += 4;
+    u32::from_ne_bytes(entry[*at - 4..*at].try_into().unwrap())
+}
+fn long(entry: &[u8], at: &mut usize) -> u64 {
+    *at += 8;
+    u64::from_ne_bytes(entry[*at - 8..*at].try_into().unwrap())
+}
+
+/// The layout from getattrlist(2): the length, the set of attributes that follow, then those
+/// attributes in the order of their bits, each on a 4-byte boundary. The error comes right
+/// after the set, and the name is stored at an offset from its own reference.
+fn parse(entry: &[u8]) -> (Option<&[u8]>, Option<Facts>) {
+    let mut at = 4;
+    let [common, _, dir, file, _] = std::array::from_fn(|_| word(entry, &mut at));
+    let failed = common & ATTR_CMN_ERROR != 0 && word(entry, &mut at) != 0;
+    let name = (common & libc::ATTR_CMN_NAME != 0).then(|| {
+        let reference = at;
+        let start = reference.wrapping_add_signed(word(entry, &mut at) as i32 as isize);
+        // The length includes the terminating zero.
+        let length = word(entry, &mut at) as usize;
+        &entry[start..start + length.saturating_sub(1)]
+    });
+    let kind = (common & libc::ATTR_CMN_OBJTYPE != 0).then(|| word(entry, &mut at));
+    let node = (common & libc::ATTR_CMN_FILEID != 0).then(|| long(entry, &mut at));
+    let mount = (dir & libc::ATTR_DIR_MOUNTSTATUS != 0).then(|| word(entry, &mut at));
+    let folder = (dir & libc::ATTR_DIR_ALLOCSIZE != 0).then(|| long(entry, &mut at));
+    let links = (file & libc::ATTR_FILE_LINKCOUNT != 0).then(|| word(entry, &mut at));
+    let data = (file & libc::ATTR_FILE_ALLOCSIZE != 0).then(|| long(entry, &mut at));
+    let facts = || {
+        // A mount point is listed as the folder underneath it, while lstat describes what is
+        // mounted there.
+        let (links, bytes) = match kind? {
+            VDIR => (1, folder.filter(|_| mount == Some(0))?),
+            _ => (links?, data?),
+        };
+        Some(Facts {
+            kind: kind?,
+            node: node?,
+            links,
+            // stat reports the same allocation in whole 512-byte blocks.
+            bytes: bytes.next_multiple_of(512),
+        })
+    };
+    (name, if failed { None } else { facts() })
+}
+
+impl Walk<'_> {
+    fn enter(&self, group: &Group, path: &Path, head: Option<usize>) -> Option<usize> {
+        let Some(&member) = group.index.get(path) else {
+            return head;
+        };
+        self.members[member].reached.store(true, Relaxed);
+        Some(member)
+    }
+    /// A hard link counts once inside each finding around it.
+    fn add(&self, mut head: Option<usize>, link: Option<(u64, u64)>, bytes: u64) {
+        while let Some(member) = head.map(|i| &self.members[i]) {
+            if link.is_none_or(|key| member.links.lock().unwrap().insert(key)) {
+                member.bytes.fetch_add(bytes, Relaxed);
+            }
+            head = member.outer;
+        }
+    }
+    fn fail(&self, mut head: Option<usize>) {
+        while let Some(member) = head.map(|i| &self.members[i]) {
+            member.partial.store(true, Relaxed);
+            head = member.outer;
+        }
+    }
+    /// One entry the way walkdir measures it: lstat for the size, stat to stay on the device.
+    fn stat(&self, id: usize, path: PathBuf, head: Option<usize>, found: &mut Vec<Task>) {
+        let group = &self.groups[id];
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            return self.fail(head);
+        };
+        let mut below = false;
+        if meta.is_dir() {
+            match fs::metadata(&path) {
+                Ok(real) => below = real.dev() == group.device,
+                Err(_) => return self.fail(head),
+            }
+        }
+        let head = self.enter(group, &path, head);
+        let link = (meta.is_file() && meta.nlink() > 1).then(|| (meta.dev(), meta.ino()));
+        self.add(head, link, meta.blocks().saturating_mul(512));
+        if below {
+            found.push(Task {
+                group: id,
+                dir: path,
+                head,
+            });
+        }
+    }
+    /// Counts one directory and returns the directories inside it.
+    fn list(&self, task: &Task, buffer: &mut [u8]) -> Vec<Task> {
+        let group = &self.groups[task.group];
+        let mut found = Vec::new();
+        if group.again.load(Relaxed) {
+            return found;
+        }
+        let Ok(dir) = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY)
+            .open(&task.dir)
+        else {
+            group.count(1);
+            self.fail(task.head);
+            return found;
+        };
+        let mut request = libc::attrlist {
+            bitmapcount: libc::ATTR_BIT_MAP_COUNT,
+            reserved: 0,
+            commonattr: libc::ATTR_CMN_RETURNED_ATTRS
+                | libc::ATTR_CMN_NAME
+                | ATTR_CMN_ERROR
+                | libc::ATTR_CMN_OBJTYPE
+                | libc::ATTR_CMN_FILEID,
+            volattr: 0,
+            dirattr: libc::ATTR_DIR_MOUNTSTATUS | libc::ATTR_DIR_ALLOCSIZE,
+            fileattr: libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE,
+            forkattr: 0,
+        };
+        let compare = group.parents.contains(task.dir.as_path());
+        // walkdir names every entry by its whole path, and a system call takes only so much:
+        // longer names go to lstat, which fails for them as it did there.
+        let room = (libc::PATH_MAX as usize).saturating_sub(task.dir.as_os_str().len() + 2);
+        let mut plain = 0u64;
+        let mut started = false;
+        loop {
+            let count = unsafe {
+                libc::getattrlistbulk(
+                    dir.as_raw_fd(),
+                    (&raw mut request).cast(),
+                    buffer.as_mut_ptr().cast(),
+                    buffer.len(),
+                    0,
+                )
+            };
+            if count < 0 && !started {
+                // A directory that may be read but not searched is refused here, while
+                // readdir still names its entries.
+                self.reread(task, &mut found);
+            } else if count < 0 {
+                group.again.store(true, Relaxed);
+            }
+            if count <= 0 {
+                break;
+            }
+            started = true;
+            group.count(count as usize);
+            let mut rest = &buffer[..];
+            for _ in 0..count {
+                let (entry, next) = rest.split_at(word(rest, &mut 0) as usize);
+                rest = next;
+                let (Some(name), facts) = parse(entry) else {
+                    group.again.store(true, Relaxed);
+                    continue;
+                };
+                let path = || task.dir.join(OsStr::from_bytes(name));
+                let Some(facts) = facts.filter(|_| name.len() < room) else {
+                    self.stat(task.group, path(), task.head, &mut found);
+                    continue;
+                };
+                let head = if compare {
+                    self.enter(group, &path(), task.head)
+                } else {
+                    task.head
+                };
+                // Everything listed with its attributes is on the device of its directory.
+                let link =
+                    (facts.kind == VREG && facts.links > 1).then_some((group.device, facts.node));
+                if link.is_none() && head == task.head {
+                    plain = plain.saturating_add(facts.bytes);
+                } else {
+                    self.add(head, link, facts.bytes);
+                }
+                if facts.kind == VDIR {
+                    found.push(Task {
+                        group: task.group,
+                        dir: path(),
+                        head,
+                    });
+                }
+            }
+        }
+        self.add(task.head, None, plain);
+        found
+    }
+    fn reread(&self, task: &Task, found: &mut Vec<Task>) {
+        let group = &self.groups[task.group];
+        let Ok(entries) = fs::read_dir(&task.dir) else {
+            group.count(1);
+            return self.fail(task.head);
+        };
+        for entry in entries {
+            group.count(1);
+            match entry {
+                Ok(e) => self.stat(task.group, e.path(), task.head, found),
+                Err(_) => group.again.store(true, Relaxed),
+            }
+        }
+    }
+    /// Takes directories from the shared stack until every worker has run out of them. The
+    /// last one added goes first, so the walk stays close to depth-first and the stack short.
+    fn work<'scope>(&'scope self, scope: &'scope thread::Scope<'scope, '_>) {
+        let mut buffer = vec![0u8; 64 * 1024];
+        let mut queue = self.queue.lock().unwrap();
+        while !queue.done {
+            let Some(task) = queue.tasks.pop() else {
+                if queue.idle + 1 == queue.workers {
+                    // Nobody is listing, so nothing more can arrive.
+                    queue.done = true;
+                    self.wake.notify_all();
+                } else {
+                    queue.idle += 1;
+                    queue = self.wake.wait(queue).unwrap();
+                    queue.idle -= 1;
+                }
+                continue;
+            };
+            drop(queue);
+            let found = self.list(&task, &mut buffer);
+            queue = self.queue.lock().unwrap();
+            queue.tasks.extend(found);
+            // This worker takes one directory next; the others go to idle or new workers.
+            let spare = queue.tasks.len().saturating_sub(1);
+            for _ in 0..spare.min(queue.idle) {
+                self.wake.notify_one();
+            }
+            for _ in 0..(spare.saturating_sub(queue.idle)).min(self.limit - queue.workers) {
+                queue.workers += 1;
+                scope.spawn(move || self.work(scope));
+            }
+        }
+    }
+}
+
+pub(super) fn measure<'a>(
+    jobs: &[(&Path, &[&'a Path])],
+    cap: usize,
+) -> Vec<(&'a Path, (u64, bool))> {
+    let mut members = Vec::new();
+    let groups: Vec<_> = jobs
+        .iter()
+        .map(|(outer, paths)| {
+            // A path listed twice is measured under its last position, as walkdir does.
+            let index: HashMap<_, _> = paths.iter().copied().zip(members.len()..).collect();
+            members.extend(paths.iter().map(|path| {
+                Member {
+                    outer: path
+                        .ancestors()
+                        .skip(1)
+                        .take_while(|a| a.starts_with(outer))
+                        .find_map(|a| index.get(a).copied()),
+                    reached: AtomicBool::new(false),
+                    partial: AtomicBool::new(false),
+                    bytes: AtomicU64::new(0),
+                    links: Mutex::default(),
+                }
+            }));
+            let device = fs::metadata(outer).map(|m| m.dev());
+            Group {
+                index,
+                parents: paths
+                    .iter()
+                    .filter(|p| p != &outer)
+                    .filter_map(|p| p.parent())
+                    .collect(),
+                again: AtomicBool::new(device.is_err()),
+                device: device.unwrap_or_default(),
+                cap,
+                entries: AtomicUsize::new(0),
+            }
+        })
+        .collect();
+    let walk = Walk {
+        groups,
+        members,
+        queue: Mutex::default(),
+        wake: Condvar::new(),
+        limit: thread::available_parallelism().map_or(1, |n| n.get()),
+    };
+    let mut tasks = Vec::new();
+    for (id, (outer, _)) in jobs.iter().enumerate() {
+        if !walk.groups[id].again.load(Relaxed) {
+            walk.groups[id].count(1);
+            walk.stat(id, outer.to_path_buf(), None, &mut tasks);
+        }
+    }
+    *walk.queue.lock().unwrap() = Queue {
+        tasks,
+        workers: 1,
+        ..Queue::default()
+    };
+    thread::scope(|scope| walk.work(scope));
+    let mut rest = walk.members.as_slice();
+    let mut usage = Vec::with_capacity(rest.len());
+    for ((outer, paths), group) in jobs.iter().zip(&walk.groups) {
+        let (own, others) = rest.split_at(paths.len());
+        rest = others;
+        if group.again.load(Relaxed) {
+            usage.extend(super::portable::measure_group(outer, paths, cap));
+            continue;
+        }
+        usage.extend(paths.iter().zip(own).map(|(path, member)| {
+            let seen = member.reached.load(Relaxed);
+            let size = (member.bytes.load(Relaxed), member.partial.load(Relaxed));
+            (*path, if seen { size } else { (0, true) })
+        }));
+    }
+    usage
+}

@@ -9,7 +9,6 @@ use std::{
     collections::{HashMap, HashSet},
     io,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicUsize, Ordering},
     thread,
 };
 
@@ -24,28 +23,14 @@ fn measure_all(rows: Vec<Finding>, roots: &[PathBuf], home: &Path) -> Vec<Findin
         let outer = p.ancestors().filter(|a| paths.contains(a)).last().unwrap();
         jobs.entry(outer).or_default().push(p);
     }
-    let jobs: Vec<_> = jobs.into_iter().collect();
-    let next = AtomicUsize::new(0);
-    let measured: HashMap<_, _> = thread::scope(|scope| {
-        let mut workers = Vec::new();
-        for _ in 0..jobs.len().min(3) {
-            workers.push(scope.spawn(|| {
-                let mut parts = Vec::new();
-                while let Some((outer, members)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    parts.extend(
-                        disk::measure_group(outer, members)
-                            .into_iter()
-                            .map(|(p, usage)| (p.to_owned(), usage)),
-                    );
-                }
-                parts
-            }));
-        }
-        workers
-            .into_iter()
-            .flat_map(|w| w.join().unwrap())
-            .collect()
-    });
+    let groups: Vec<_> = jobs
+        .iter()
+        .map(|(outer, members)| (*outer, members.as_slice()))
+        .collect();
+    let measured: HashMap<_, _> = disk::measure(&groups)
+        .into_iter()
+        .map(|(p, usage)| (p.to_owned(), usage))
+        .collect();
     rows.into_iter()
         .map(|f| {
             match f

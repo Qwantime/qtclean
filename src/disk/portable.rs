@@ -1,33 +1,9 @@
+//! The walkdir walk. Outside macOS it is the only one; on macOS it is the reference that the
+//! bulk walk is tested against and hands a group to when the order of the entries matters.
 #[cfg(unix)]
 use std::collections::HashSet;
-use std::{fs, io, path::Path};
+use std::{fs, path::Path};
 use walkdir::WalkDir;
-
-pub fn physical(path: &Path) -> bool {
-    path.is_absolute() && path.canonicalize().is_ok_and(|p| p == path)
-}
-pub fn preserved(path: &Path) -> bool {
-    path.iter().any(|segment| {
-        segment.to_str().is_some_and(|s| {
-            [
-                "backups",
-                "backup",
-                "recovery",
-                "disaster-recovery",
-                "local-backups",
-                ".migration-private",
-                ".trash",
-                ".trashes",
-                ".git",
-            ]
-            .iter()
-            .any(|v| s.eq_ignore_ascii_case(v))
-        })
-    })
-}
-pub fn real_file(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|m| m.is_file())
-}
 
 #[derive(Default)]
 struct Usage {
@@ -60,8 +36,11 @@ impl Usage {
         }
     }
 }
-/// Traverse overlapping findings once. Each row counts a hard link once within its own boundary.
-pub fn measure_group<'a>(outer: &Path, members: &[&'a Path]) -> Vec<(&'a Path, (u64, bool))> {
+pub(super) fn measure_group<'a>(
+    outer: &Path,
+    members: &[&'a Path],
+    cap: usize,
+) -> Vec<(&'a Path, (u64, bool))> {
     use std::collections::HashMap;
     let index: HashMap<_, _> = members.iter().enumerate().map(|(i, p)| (*p, i)).collect();
     let mut usage: Vec<Option<Usage>> = (0..members.len()).map(|_| None).collect();
@@ -72,7 +51,7 @@ pub fn measure_group<'a>(outer: &Path, members: &[&'a Path]) -> Vec<(&'a Path, (
         .into_iter()
         .enumerate()
     {
-        if count >= 2_000_000 {
+        if count >= cap {
             for u in usage.iter_mut().flatten() {
                 u.observe(None);
             }
@@ -121,44 +100,4 @@ pub fn measure_group<'a>(outer: &Path, members: &[&'a Path]) -> Vec<(&'a Path, (
                 .map(|u| u.map_or((0, true), Usage::finish)),
         )
         .collect()
-}
-
-pub fn small_file(path: &Path, cap: u64) -> io::Result<Vec<u8>> {
-    use std::io::Read;
-    if !real_file(path) {
-        return Err(io::Error::other("ожидался обычный файл"));
-    }
-    let mut data = Vec::new();
-    fs::File::open(path)?.take(cap + 1).read_to_end(&mut data)?;
-    if data.len() as u64 > cap {
-        return Err(io::Error::other("слишком большой файл"));
-    }
-    Ok(data)
-}
-
-#[cfg(all(unix, test))]
-mod tests {
-    use super::*;
-    #[test]
-    fn nested_findings_count_hard_links_once_per_boundary() {
-        use std::os::unix::fs::MetadataExt;
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        let sub = root.join("sub");
-        fs::create_dir(&sub).unwrap();
-        let file = root.join("a");
-        fs::write(&file, vec![1u8; 65536]).unwrap();
-        fs::hard_link(&file, sub.join("b")).unwrap();
-        let usage = measure_group(root, &[root, &sub]);
-        let size = fs::metadata(&file).unwrap().blocks() * 512;
-        let folder = fs::metadata(&sub).unwrap().blocks() * 512;
-        assert_eq!(
-            usage[0].1,
-            (
-                fs::metadata(root).unwrap().blocks() * 512 + folder + size,
-                false
-            )
-        );
-        assert_eq!(usage[1].1, (folder + size, false));
-    }
 }
