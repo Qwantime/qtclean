@@ -422,6 +422,10 @@ struct Inventory: View {
           Button("MCP с локальными путями…") { store.copyMCP(paths: true) }
         }
         Divider()
+        Button(
+          DiskAccess.granted
+            ? "Полный доступ к диску · выдан" : "Выдать полный доступ к диску…"
+        ) { DiskAccess.openSettings() }
         Button("Выбрать папки проектов…") { store.scope() }
         Button("Стандартные папки") { store.defaultScope() }
         Divider()

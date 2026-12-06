@@ -20,9 +20,14 @@ compile "${terminal_flags[@]}" mac/Shared/*.swift mac/App/*.swift -o "$app/MacOS
 compile -application-extension mac/Shared/*.swift mac/Widget/*.swift -o "$widget/MacOS/QtCleanWidget"
 swift scripts/icon.swift "$PWD/build/QtClean.iconset"
 iconutil -c icns build/QtClean.iconset -o "$app/Resources/QtClean.icns"
-codesign --force --sign - "$app/Frameworks/libQtbarTerminalKit.1.dylib"
-codesign --force --sign - --identifier dev.qtclean.terminal-host "$app/MacOS/qtbar-terminal-host"
-codesign --force --sign - --identifier dev.qtclean.engine "$app/MacOS/qtclean-engine"
-codesign --force --sign - --entitlements mac/Widget/QtCleanWidget.entitlements "$app/PlugIns/QtCleanWidget.appex"
-codesign --force --sign - --entitlements mac/App/QtClean.entitlements "$PWD/build/QtClean.app"
+source scripts/signing.sh
+sign() {
+  local said
+  said=$(codesign --force --sign "$sign_identity" "$@" 2>&1) || { echo "$said" >&2; return 1; }
+}
+sign "$app/Frameworks/libQtbarTerminalKit.1.dylib"
+sign --identifier dev.qtclean.terminal-host "$app/MacOS/qtbar-terminal-host"
+sign --identifier dev.qtclean.engine "$app/MacOS/qtclean-engine"
+sign --entitlements mac/Widget/QtCleanWidget.entitlements "$app/PlugIns/QtCleanWidget.appex"
+sign --entitlements mac/App/QtClean.entitlements "$PWD/build/QtClean.app"
 codesign --verify --deep --strict "$PWD/build/QtClean.app"
