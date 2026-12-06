@@ -121,9 +121,13 @@ fn a_project_goes_into_the_vault_and_comes_back_identical() {
     };
     assert_eq!(lab.done(&["status"])["configured"], false);
     let repo = lab.setup();
+    // An empty repository answers with zeros. Should restic fail to answer, its words are in
+    // `problem`, and the failure says them.
+    let status = lab.done(&["status"]);
     assert_eq!(
-        pick(&lab.done(&["status"]), &["snapshots", "stored_bytes"]),
-        json!([0, 0])
+        pick(&status, &["snapshots", "stored_bytes"]),
+        json!([0, 0]),
+        "{status}"
     );
     let again = [
         "setup",
