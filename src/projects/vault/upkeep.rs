@@ -10,9 +10,8 @@ use walkdir::WalkDir;
 pub struct Forgotten {
     snapshot: String,
     short_id: String,
-    /// By how much the repository folder shrank. Unknown for a repository that is not a
-    /// folder on this machine.
-    freed_bytes: Option<u64>,
+    /// By how much the repository folder shrank.
+    freed_bytes: u64,
     duration_seconds: f64,
 }
 #[derive(Serialize)]
@@ -49,15 +48,19 @@ pub fn forget(config: &Path, snapshot: &str) -> io::Result<Forgotten> {
     let restic = Restic::open(config)?;
     // The full id: a prefix could come to match another snapshot.
     let snapshot = Snapshot::find(&restic, snapshot)?;
-    let folder = restic.folder().filter(|folder| folder.is_dir());
-    let before = folder.map(size);
-    restic.each(&["forget", snapshot.id(), "--prune"], &mut |_| {}, None)?;
+    let before = size(restic.folder());
+    restic.each(&["forget", snapshot.id()], &mut |_| {}, None)?;
+    // Two steps, so a failure of the second one says truthfully what has already happened.
+    restic.each(&["prune"], &mut |_| {}, None).map_err(|e| {
+        io::Error::other(format!(
+            "Снимок {} удалён, но место в хранилище не освобождено. {e}",
+            snapshot.short_id()
+        ))
+    })?;
     Ok(Forgotten {
         snapshot: snapshot.id().into(),
         short_id: snapshot.short_id().into(),
-        freed_bytes: before
-            .zip(folder)
-            .map(|(before, folder)| before.saturating_sub(size(folder))),
+        freed_bytes: before.saturating_sub(size(restic.folder())),
         duration_seconds: started.elapsed().as_secs_f64(),
     })
 }

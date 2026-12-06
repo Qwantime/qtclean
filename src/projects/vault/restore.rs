@@ -5,7 +5,7 @@ use super::{
     process::Watch,
     restic::Restic,
     snapshot::{Kind, Snapshot},
-    volume::{Engine, named},
+    volume::{Engine, HelperImage, named},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -43,12 +43,15 @@ pub struct Report {
     created: bool,
     /// The volume held data that was removed first.
     replaced: bool,
-    helper_image: Option<String>,
+    helper_image: Option<HelperImage>,
     duration_seconds: f64,
 }
+/// The last line restic prints for a restore. It leaves out a count that is zero.
 #[derive(Deserialize)]
 struct Done {
+    #[serde(default)]
     files_restored: u64,
+    #[serde(default)]
     bytes_restored: u64,
 }
 
@@ -87,11 +90,19 @@ fn into_folder(
         .to_str()
         .ok_or_else(|| io::Error::other("Путь назначения записан не в UTF-8."))?;
     let args = ["restore", &from, "--target", to, "--verify"];
-    let (ended, done) = restic.follow::<Done>(&args, ("restore", "files"), progress)?;
-    match done {
+    let followed = restic.follow::<Done>(&args, ("restore", "files"), progress);
+    let done = followed.and_then(|(ended, done)| match done {
         Some(done) if ended.code == Some(0) => Ok(done),
         _ => Err(restic.fail(&ended)),
-    }
+    });
+    // What a failed restore has already written stays, and the folder is no longer empty.
+    done.map_err(|failure| match holds_data(target) {
+        Ok(true) => io::Error::other(format!(
+            "{failure} В папке {} осталась часть файлов: удалите её перед повтором.",
+            target.display()
+        )),
+        _ => failure,
+    })
 }
 
 fn into_volume(
@@ -110,30 +121,31 @@ fn into_volume(
         )));
     };
     let docker = Engine::connect()?;
-    report.helper_image = Some(docker.image().0.into());
-    if docker.exists(volume)? {
-        let users = docker.users(volume);
-        if !users.is_empty() {
-            return Err(io::Error::other(format!(
-                "Том {volume} подключён к работающему контейнеру {}. Остановите его и повторите.",
-                users.join(", ")
-            )));
-        }
-        if !docker.is_empty(volume)? {
-            if !replace {
-                return Err(io::Error::other(format!(
-                    "Том {volume} не пуст. Чтобы заменить его содержимое, повторите с --replace."
-                )));
-            }
-            // What the volume holds is gone for good once it is emptied, so the stream is first
-            // read from end to end to prove that the repository can supply all of it.
-            restic.dump(snapshot.id(), stream, None)?;
-            docker.wipe(volume)?;
-            report.replaced = true;
-        }
-    } else {
+    report.helper_image = Some(docker.image());
+    if !docker.exists(volume)? {
         docker.create(volume)?;
         report.created = true;
+    }
+    // The volume is examined as it is now, also when it was created a moment ago: Docker
+    // answers "created" for a volume that something else has just made and filled.
+    let users = docker.users(volume);
+    if !users.is_empty() {
+        return Err(io::Error::other(format!(
+            "Том {volume} подключён к работающему контейнеру {}. Остановите его и повторите.",
+            users.join(", ")
+        )));
+    }
+    if !docker.is_empty(volume)? {
+        if !replace {
+            return Err(io::Error::other(format!(
+                "Том {volume} не пуст. Чтобы заменить его содержимое, повторите с --replace."
+            )));
+        }
+        // What the volume holds is gone for good once it is emptied, so the stream is first
+        // read from end to end to prove that the repository can supply all of it.
+        restic.dump(snapshot.id(), stream, None)?;
+        docker.wipe(volume)?;
+        report.replaced = true;
     }
     let (reader, writer) = io::pipe()?;
     let (dumped, unpacked) = thread::scope(|scope| {

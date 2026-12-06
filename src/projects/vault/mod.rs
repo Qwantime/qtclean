@@ -35,8 +35,8 @@ use std::{
     time::Duration,
 };
 
-/// A status request gives up on a repository that takes longer than this to answer.
-const ANSWER: Duration = Duration::from_secs(60);
+/// A status request gives up on a question the repository takes longer than this to answer.
+const ANSWER: Duration = Duration::from_secs(20);
 
 #[derive(Serialize)]
 pub struct Status {
@@ -76,6 +76,7 @@ pub struct Setup {
 /// What the vault is set up with and what it holds. Answers without a prompt even when restic
 /// is missing or the repository is out of reach: those are states to show, not failures.
 pub fn status(config: &Path) -> io::Result<Status> {
+    let _stop = Watch::start();
     let binary = Restic::binary();
     let settings = Settings::load(config)?;
     let mut status = Status {
@@ -111,7 +112,8 @@ pub fn status(config: &Path) -> io::Result<Status> {
     let (listed, stored, logical) = thread::scope(|scope| {
         let stored = scope.spawn(size("raw-data"));
         let logical = scope.spawn(size("restore-size"));
-        (Snapshot::list(&restic, None), stored.join(), logical.join())
+        let listed = Snapshot::list(&restic, None, ANSWER);
+        (listed, stored.join(), logical.join())
     });
     let listed = match listed {
         Ok(listed) => listed,
@@ -166,27 +168,44 @@ pub fn setup(
     let first = Restic::with(settings.clone(), typed.clone())?;
     let created = !first.exists()?;
     if created {
-        let taken = settings.folder().filter(|folder| {
-            fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some())
-        });
-        if let Some(folder) = taken {
+        let folder = settings.folder();
+        if fs::read_dir(folder).is_ok_and(|mut entries| entries.next().is_some()) {
             return Err(io::Error::other(format!(
                 "Папка {} не пуста и не хранилище restic. Выберите новую или пустую папку.",
                 folder.display()
             )));
         }
+        // A password kept for this path belongs to a repository that is not there now, most
+        // likely on a disk that is not connected. A new repository would take its place in
+        // the keychain, and that password may exist nowhere else.
+        if typed.is_some() && keychain::holds(repo)? {
+            return Err(io::Error::other(format!(
+                "В связке ключей уже есть пароль хранилища {repo}, а самого хранилища там нет. \
+                 Проверьте, подключён ли диск. Если прежнее хранилище удалено навсегда, удалите \
+                 его пароль в программе «Связка ключей» и повторите."
+            )));
+        }
         first.each(&["init"], &mut |_| {}, None)?;
     }
-    if let Some(typed) = &typed {
-        keychain::store(repo, typed)?;
-        // The same question again, asked the way every later command will ask it.
-        if !Restic::with(settings.clone(), None)?.exists()? {
-            return Err(io::Error::other(
-                "Хранилище не открылось паролем из связки ключей.",
-            ));
+    let remember = || {
+        if let Some(typed) = &typed {
+            keychain::store(repo, typed)?;
+            // The same question again, asked the way every later command will ask it.
+            if !Restic::with(settings.clone(), None)?.exists()? {
+                return Err(io::Error::other(
+                    "Хранилище не открылось паролем из связки ключей.",
+                ));
+            }
         }
-    }
-    settings.save(config)?;
+        settings.save(config)
+    };
+    // The owner must not be left guessing which password the new repository took.
+    remember().map_err(|failure| match (created, &typed) {
+        (true, Some(_)) => io::Error::other(format!(
+            "{failure} Хранилище уже создано с введённым паролем: повторите настройку с ним же."
+        )),
+        _ => failure,
+    })?;
     Ok(Setup {
         repo: settings.repo,
         password,

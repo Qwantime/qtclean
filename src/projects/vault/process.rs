@@ -78,12 +78,17 @@ pub(super) struct Ended {
     pub errors: String,
 }
 
-/// Signal that asked this process to stop during a long run, 0 when none did.
+/// Signal that asked this process to stop while a `Watch` lived, 0 when none did.
 static STOP: AtomicI32 = AtomicI32::new(0);
 
-/// While it lives, a request to stop the process first ends the running tool, so the caller can
-/// remove what it started. Dropping it passes the request on. Declare it before anything that
-/// needs cleaning up.
+fn stopped() -> Option<io::Error> {
+    (STOP.load(Ordering::Relaxed) != 0)
+        .then(|| io::Error::new(io::ErrorKind::Interrupted, "Операция прервана."))
+}
+
+/// While it lives, a request to stop the process ends the running tool and fails the operation
+/// with `Interrupted` instead of ending the process at once. The caller then removes what it
+/// started, and the owner is told what was left half done.
 pub(super) struct Watch {
     #[cfg(unix)]
     previous: [(libc::c_int, libc::sighandler_t); 3],
@@ -114,16 +119,13 @@ impl Watch {
 impl Drop for Watch {
     fn drop(&mut self) {
         #[cfg(unix)]
-        // SAFETY: restores the dispositions that were in place and re-sends a caught signal.
+        // SAFETY: restores the dispositions that were in place.
         unsafe {
             for (signal, handler) in self.previous {
                 libc::signal(signal, handler);
             }
-            let caught = STOP.swap(0, Ordering::Relaxed);
-            if caught != 0 {
-                libc::raise(caught);
-            }
         }
+        STOP.store(0, Ordering::Relaxed);
     }
 }
 
@@ -142,23 +144,19 @@ impl Running {
             let _ = self.0.kill();
         }
     }
-    fn wait(&mut self, name: &str, limit: Option<Duration>) -> io::Result<Option<i32>> {
+    fn wait(&mut self, name: &str, limit: Option<Duration>, heed: bool) -> io::Result<Option<i32>> {
         let started = Instant::now();
         loop {
             if let Some(status) = self.0.try_wait()? {
                 return Ok(status.code());
             }
-            // A run with a time limit is short: it ends by itself or by the limit.
-            if limit.is_none() && STOP.load(Ordering::Relaxed) != 0 {
+            if let Some(asked_to_stop) = stopped().filter(|_| heed) {
                 self.signal(false);
                 let asked = Instant::now();
                 while self.0.try_wait()?.is_none() && asked.elapsed() < GRACE {
                     thread::sleep(Duration::from_millis(20));
                 }
-                return Err(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "Операция прервана.",
-                ));
+                return Err(asked_to_stop);
             }
             if let Some(limit) = limit.filter(|limit| started.elapsed() >= *limit) {
                 return Err(io::Error::new(
@@ -188,13 +186,30 @@ fn tail(mut pipe: impl Read) -> String {
     String::from_utf8_lossy(&kept).into_owned()
 }
 
-/// Runs the tool to its end. Without a limit the run lasts as long as the tool works and ends
-/// early only when the process is asked to stop.
+/// Runs the tool to its end. Without a limit the run lasts as long as the tool works. A
+/// request to stop the process ends any run early and keeps a new one from starting.
 pub(super) fn run(
+    command: Command,
+    feed: Feed,
+    sink: Sink,
+    limit: Option<Duration>,
+) -> io::Result<Ended> {
+    match stopped() {
+        Some(asked_to_stop) => Err(asked_to_stop),
+        None => start(command, feed, sink, limit, true),
+    }
+}
+/// Runs a tool that removes what an operation started. It runs after a request to stop too:
+/// only the limit ends it.
+pub(super) fn tidy(command: Command, limit: Duration) -> io::Result<Ended> {
+    start(command, Feed::Nothing, Sink::Nowhere, Some(limit), false)
+}
+fn start(
     mut command: Command,
     feed: Feed,
     sink: Sink,
     limit: Option<Duration>,
+    heed: bool,
 ) -> io::Result<Ended> {
     let name = Path::new(command.get_program())
         .file_name()
@@ -241,7 +256,7 @@ pub(super) fn run(
                 }
             });
         }
-        let code = child.wait(&name, limit);
+        let code = child.wait(&name, limit, heed);
         // Whatever is left of the group must let go of the pipes before the readers can end.
         child.signal(true);
         code
@@ -256,6 +271,10 @@ pub(super) fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// A request to stop is one flag for the whole process, so tests that run tools take turns.
+    static TURN: Mutex<()> = Mutex::new(());
 
     #[test]
     fn a_tool_is_found_only_where_it_is_installed() {
@@ -270,6 +289,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn output_arrives_line_by_line_and_stderr_is_kept() {
+        let _turn = TURN.lock();
         let mut command = tool("/bin/sh");
         command.args([
             "-c",
@@ -286,6 +306,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_limit_ends_a_tool_and_the_helpers_it_started() {
+        let _turn = TURN.lock();
         let mut command = tool("/bin/sh");
         command.args(["-c", "sleep 30 & sleep 30"]);
         let started = Instant::now();
@@ -296,5 +317,31 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         // The background sleep holds the pipes: the run returns only because the group died.
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_request_to_stop_ends_a_run_and_spares_the_cleanup() {
+        let _turn = TURN.lock();
+        let shell = |script: &str| {
+            let mut command = tool("/bin/sh");
+            command.args(["-c", script]);
+            command
+        };
+        let started = Instant::now();
+        let ended = thread::scope(|scope| {
+            let long = scope.spawn(|| run(shell("sleep 30"), Feed::Nothing, Sink::Nowhere, None));
+            thread::sleep(Duration::from_millis(200));
+            STOP.store(libc::SIGTERM, Ordering::Relaxed);
+            long.join().unwrap()
+        });
+        assert_eq!(ended.err().unwrap().kind(), io::ErrorKind::Interrupted);
+        // Nothing new starts, but what removes leftovers still runs.
+        let refused = run(shell("exit 0"), Feed::Nothing, Sink::Nowhere, None);
+        assert_eq!(refused.err().unwrap().kind(), io::ErrorKind::Interrupted);
+        let tidied = tidy(shell("exit 7"), Duration::from_secs(5)).unwrap();
+        STOP.store(0, Ordering::Relaxed);
+        assert_eq!(tidied.code, Some(7));
+        assert!(started.elapsed() < GRACE);
     }
 }

@@ -111,7 +111,12 @@ impl Lab {
 }
 impl Drop for Lab {
     fn drop(&mut self) {
-        while self.keychain_items() {
+        // A test leaves a few items at most. The bound keeps a keychain that refuses to
+        // delete from holding the test forever.
+        for _ in 0..8 {
+            if !self.keychain_items() {
+                break;
+            }
             let mut delete = Command::new(SECURITY);
             let _ = delete
                 .args(["delete-generic-password", "-s", &self.service])

@@ -7,10 +7,6 @@ use std::{
     str::FromStr,
 };
 
-/// Backends restic reaches over the network. Anything else is a folder on this machine.
-const REMOTE: [&str; 8] = [
-    "sftp:", "s3:", "b2:", "azure:", "gs:", "swift:", "rest:", "rclone:",
-];
 /// The keychain tool reads its command from one line of limited length.
 const LONGEST: usize = 1024;
 
@@ -66,39 +62,34 @@ pub(super) struct Settings {
     pub compression: Compression,
 }
 impl Settings {
-    /// Refuses a repository string that restic or the keychain tool would read differently
-    /// from how it is written.
+    /// The repository is a folder, named by its full path. A network address is refused: the
+    /// tools run without the environment that holds cloud keys and the ssh agent, an ssh
+    /// prompt would hang a status request, and an address may carry a password of its own.
+    /// Also refused is a path that restic or the keychain tool would read differently from
+    /// how it is written.
     pub(super) fn new(
         repo: &str,
         password: Password,
         compression: Compression,
     ) -> io::Result<Self> {
         let unsafe_letter = |c: char| c.is_control() || c == '"' || c == '\\';
-        if repo.is_empty() || repo != repo.trim() || repo.len() > LONGEST {
-            return Err(io::Error::other(
-                "Укажите адрес хранилища: полный путь к папке или адрес restic.",
-            ));
+        if repo != repo.trim() || repo.len() > LONGEST || !Path::new(repo).is_absolute() {
+            return Err(io::Error::other(format!(
+                "Хранилище — это папка на этом компьютере или подключённом диске. Укажите \
+                 полный путь к ней, а не «{repo}»."
+            )));
         }
         if repo.chars().any(unsafe_letter) {
             return Err(io::Error::other(
-                "Адрес хранилища не должен содержать кавычек \", обратной косой черты и \
+                "Путь к хранилищу не должен содержать кавычек \", обратной косой черты и \
                  управляющих символов.",
             ));
         }
-        let settings = Self {
+        Ok(Self {
             repo: repo.into(),
             password,
             compression,
-        };
-        if settings
-            .folder()
-            .is_some_and(|folder| !folder.is_absolute())
-        {
-            return Err(io::Error::other(format!(
-                "Укажите полный путь к папке хранилища, а не «{repo}»."
-            )));
-        }
-        Ok(settings)
+        })
     }
     fn file(config: &Path) -> PathBuf {
         config.join("vault.json")
@@ -122,14 +113,8 @@ impl Settings {
             let _ = fs::remove_file(&draft);
         })
     }
-    /// The repository folder, when the repository is on this machine.
-    pub(super) fn folder(&self) -> Option<&Path> {
-        if REMOTE.iter().any(|scheme| self.repo.starts_with(scheme)) {
-            return None;
-        }
-        Some(Path::new(
-            self.repo.strip_prefix("local:").unwrap_or(&self.repo),
-        ))
+    pub(super) fn folder(&self) -> &Path {
+        Path::new(&self.repo)
     }
 }
 
@@ -142,24 +127,25 @@ mod tests {
     }
 
     #[test]
-    fn a_repository_is_a_full_path_or_a_restic_address() {
-        assert_eq!(
-            new("/Users/a/Backups/мой архив").unwrap().folder(),
-            Some(Path::new("/Users/a/Backups/мой архив"))
-        );
-        assert_eq!(new("local:/b").unwrap().folder(), Some(Path::new("/b")));
-        assert_eq!(new("sftp:host:/srv/restic").unwrap().folder(), None);
-        for refused in [
+    fn a_repository_is_a_folder_named_by_its_full_path() {
+        let folder = "/Volumes/Backup disk/мой архив";
+        assert_eq!(new(folder).unwrap().folder(), Path::new(folder));
+        for elsewhere in [
             "",
             "~/Backups/x",
             "Backups/x",
-            "local:x",
             " /b",
-            "/a\"b",
-            "/a\\b",
-            "/a\nb",
+            "sftp:host:/srv/restic",
+            "rest:https://user:secret@host/",
+            "s3:s3.amazonaws.com/bucket",
+            "local:/b",
         ] {
-            assert!(new(refused).is_err(), "{refused:?}");
+            let reason = new(elsewhere).err().unwrap().to_string();
+            assert!(reason.contains("Укажите полный путь"), "{elsewhere:?}");
+        }
+        for misread in ["/a\"b", "/a\\b", "/a\nb"] {
+            let reason = new(misread).err().unwrap().to_string();
+            assert!(reason.contains("не должен содержать"), "{misread:?}");
         }
         assert!(new(&format!("/{}", "a".repeat(LONGEST))).is_err());
     }

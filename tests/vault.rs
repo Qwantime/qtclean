@@ -96,10 +96,21 @@ fn round_trip(lab: &Lab) {
     assert_eq!(checked["snapshot"]["bytes"], status["logical_bytes"]);
     assert_eq!(lab.done(&["verify"])["checked"], "structure");
 
+    // Forgetting one snapshot leaves the other with everything it needs.
+    let second = lab.done(&backup);
+    let second = second["snapshots"][0]["id"].as_str().unwrap();
     let unknown = lab.refused(&["forget", "--snapshot", "0123456789abcdef"], "");
     assert!(unknown.contains("не найден"), "{unknown}");
-    let forgotten = lab.done(&["forget", "--snapshot", id]);
-    assert!(forgotten["freed_bytes"].as_u64() > Some(0), "{forgotten}");
+    assert!(lab.done(&["forget", "--snapshot", id])["freed_bytes"].is_u64());
+    assert_eq!(pick(&lab.done(&["snapshots"])[0], &["id"]), json!([second]));
+    let whole = lab.done(&["verify", "--snapshot", second, "--full"]);
+    assert_eq!(whole["snapshot"]["bytes"], checked["snapshot"]["bytes"]);
+    let again = lab.path("restored again");
+    lab.done(&["restore", "--snapshot", second, "--target", text(&again)]);
+    assert_eq!(tree(&again), before);
+    // With the last snapshot gone the data goes too.
+    let forgotten = lab.done(&["forget", "--snapshot", second]);
+    assert!(forgotten["freed_bytes"].as_u64() > saved["stored_bytes"].as_u64());
     assert_eq!(lab.done(&["snapshots"]), json!([]));
 }
 
@@ -176,6 +187,42 @@ fn the_same_round_trip_with_a_password_from_the_keychain() {
     assert!(open.contains("Пароль к хранилищу не подошёл"), "{open}");
     assert_eq!(lab.done(&["status"])["password"], "keychain");
     round_trip(&lab);
+
+    // The repository is away, as on a disk that is not connected, and its password is still
+    // kept. A new repository in its place would overwrite that password, so none is created,
+    // and the repository opens as before once it is back.
+    let away = lab.path("disk not connected");
+    fs::rename(&repo, &away).unwrap();
+    let orphan = lab.refused(&setup, "another-password-1\n");
+    assert!(orphan.contains("Проверьте, подключён ли диск"), "{orphan}");
+    assert!(!repo.exists());
+    fs::rename(&away, &repo).unwrap();
+    assert_eq!(lab.done(&["status"])["reachable"], true);
+}
+
+#[test]
+fn an_empty_folder_and_empty_files_come_back_too() {
+    let Some((lab, _)) = Lab::with_restic() else {
+        return;
+    };
+    lab.setup();
+    // restic leaves zero counts out of what it reports, and that is still a success.
+    for (name, entries) in [("bare", 2), ("nothing", 0)] {
+        let (source, out) = (lab.path(name), lab.path(&format!("{name} restored")));
+        fs::create_dir_all(source.join("sub")).unwrap();
+        fs::write(source.join("zero"), "").unwrap();
+        if entries == 0 {
+            fs::remove_dir(source.join("sub")).unwrap();
+            fs::remove_file(source.join("zero")).unwrap();
+        }
+        let saved = lab.done(&["backup", "--project", text(&source)]);
+        let id = saved["snapshots"][0]["id"].as_str().unwrap();
+        assert_eq!(pick(&saved, &["files", "bytes"]), json!([entries / 2, 0]));
+        let restored = lab.done(&["restore", "--snapshot", id, "--target", text(&out)]);
+        let counted = pick(&restored, &["entries", "bytes", "verified"]);
+        assert_eq!(counted, json!([entries, 0, true]));
+        assert_eq!(tree(&out), tree(&source));
+    }
 }
 
 #[test]
@@ -190,6 +237,7 @@ fn a_refusal_changes_nothing() {
     // A repository is not created by a relative path or inside a folder that holds files.
     for (place, reason) in [
         ("Backups/relative", "полный путь"),
+        ("sftp:host:/srv/restic", "полный путь"),
         (text(&source), "не пуста"),
     ] {
         let refusal = lab.refused(&["setup", "--repo", place, "--password", "none"], "");

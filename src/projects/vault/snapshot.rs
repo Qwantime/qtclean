@@ -1,11 +1,11 @@
 //! A snapshot as restic lists it, and the tags by which the vault knows what it holds.
 
-use super::restic::Restic;
+use super::{process::Watch, restic::Restic};
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path, time::Duration};
 
-/// A listing never takes a lock, so it works beside a running backup. The limit keeps a
-/// status request from hanging on a repository that stopped answering.
+/// A listing never takes a lock, so it works beside a running backup. The limit keeps it from
+/// hanging on a repository that stopped answering.
 const LISTING: Duration = Duration::from_secs(60);
 
 /// A tag `key:value`. restic separates tags with commas, so a value keeps its own escaped.
@@ -19,15 +19,16 @@ pub enum Kind {
     Project,
     Volume,
 }
-/// The figures restic records when it saves a snapshot.
+/// The figures restic records when it saves a snapshot. A count that restic leaves out is
+/// zero.
 #[derive(Clone, Copy, Deserialize)]
 pub(super) struct Summary {
-    #[serde(rename = "total_files_processed")]
+    #[serde(rename = "total_files_processed", default)]
     pub files: u64,
-    #[serde(rename = "total_bytes_processed")]
+    #[serde(rename = "total_bytes_processed", default)]
     pub bytes: u64,
     /// New data after deduplication, before compression.
-    #[serde(rename = "data_added")]
+    #[serde(rename = "data_added", default)]
     pub added: u64,
     /// What the repository grew by.
     #[serde(rename = "data_added_packed", default)]
@@ -80,13 +81,17 @@ impl Snapshot {
         }
     }
     /// Every snapshot of the repository, oldest first, or only those of one project folder.
-    pub(super) fn list(restic: &Restic, project: Option<&str>) -> io::Result<Vec<Self>> {
+    pub(super) fn list(
+        restic: &Restic,
+        project: Option<&str>,
+        limit: Duration,
+    ) -> io::Result<Vec<Self>> {
         let filter = project.map(|name| tag("project", name));
         let mut args = vec!["--no-lock", "snapshots"];
         if let Some(filter) = &filter {
             args.extend(["--tag", filter]);
         }
-        restic.json(&args, Some(LISTING))
+        restic.json(&args, Some(limit))
     }
     pub(super) fn id(&self) -> &str {
         &self.id
@@ -150,8 +155,9 @@ impl Snapshot {
 
 /// The list for the owner.
 pub fn snapshots(config: &Path, project: Option<&str>) -> io::Result<Vec<Row>> {
+    let _stop = Watch::start();
     let restic = Restic::open(config)?;
-    let listed = Snapshot::list(&restic, project)?;
+    let listed = Snapshot::list(&restic, project, LISTING)?;
     Ok(listed.into_iter().map(Snapshot::row).collect())
 }
 

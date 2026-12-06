@@ -9,6 +9,7 @@ use std::{
 };
 
 const TOOL: &str = "/usr/bin/security";
+const LIMIT: Option<Duration> = Some(Duration::from_secs(30));
 const SHORTEST: usize = 12;
 const LONGEST: usize = 256;
 
@@ -61,18 +62,25 @@ pub(super) fn store(repo: &str, password: &str) -> io::Result<()> {
     );
     let mut command = tool(TOOL);
     command.arg("-i");
-    let limit = Some(Duration::from_secs(30));
-    let ended = run(
-        command,
-        Feed::Text(line.as_bytes()),
-        Sink::Lines(&mut |_| {}),
-        limit,
-    )?;
+    let ended = run(command, Feed::Text(line.as_bytes()), Sink::Nowhere, LIMIT)?;
     if ended.code == Some(0) {
         Ok(())
     } else {
         // The tool's own words are left out: they may quote the command.
         Err(io::Error::other("Связка ключей не приняла пароль."))
+    }
+}
+
+/// Whether the keychain already has a password for this repository. The password itself is
+/// not read.
+pub(super) fn holds(repo: &str) -> io::Result<bool> {
+    let mut command = tool(TOOL);
+    command.args(["find-generic-password", "-s", &service(), "-a", repo]);
+    match run(command, Feed::Nothing, Sink::Nowhere, LIMIT)?.code {
+        Some(0) => Ok(true),
+        // The tool's code for "no such item".
+        Some(44) => Ok(false),
+        _ => Err(io::Error::other("Связка ключей не ответила.")),
     }
 }
 

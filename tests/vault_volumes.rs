@@ -13,8 +13,13 @@ use std::{
     process::{Command, Output},
 };
 
+/// The same engine the vault talks to: it does not follow these two variables either.
 fn docker(args: &[&str]) -> Option<Output> {
-    let out = Command::new("docker").args(args).output().ok()?;
+    let mut command = Command::new("docker");
+    command
+        .env_remove("DOCKER_HOST")
+        .env_remove("DOCKER_CONTEXT");
+    let out = command.args(args).output().ok()?;
     out.status.success().then_some(out)
 }
 struct Volumes([String; 2]);
@@ -102,7 +107,8 @@ fn a_docker_volume_goes_into_the_vault_and_comes_back_identical() {
     );
     let saved = lab.done(&["backup", "--project", text(&source), "--volume", &volume]);
     eprintln!("образ-помощник: {}", saved["helper_image"]);
-    assert!(saved["helper_image"]["image"].is_string());
+    let image = saved["helper_image"]["image"].as_str().unwrap();
+    assert_eq!(filled["helper_image"], saved["helper_image"]);
     let new = &saved["snapshots"][1];
     assert_eq!(pick(new, &["kind", "volume"]), json!(["volume", volume]));
     let listed = lab.done(&["snapshots", "--project", "shop"]);
@@ -134,6 +140,27 @@ fn a_docker_volume_goes_into_the_vault_and_comes_back_identical() {
         full.contains("не пуст") && full.contains("--replace"),
         "{full}"
     );
+    // What the volume held before goes away with the replacement.
+    let mount = format!("{copy}:/v");
+    let mut stray = vec![
+        "run",
+        "--rm",
+        "--pull",
+        "never",
+        "--network",
+        "none",
+        "--user",
+        "0:0",
+    ];
+    stray.extend([
+        "--volume",
+        &mount,
+        "--entrypoint",
+        "touch",
+        image,
+        "/v/stray",
+    ]);
+    assert!(docker(&stray).is_some());
     let replaced = lab.done(&[&into_copy[..], &["--replace"]].concat());
     assert_eq!(
         pick(&replaced, &["created", "replaced"]),

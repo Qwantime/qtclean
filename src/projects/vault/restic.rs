@@ -110,8 +110,8 @@ impl Restic {
         })?;
         Self::with(settings, None)
     }
-    /// The repository folder, when the repository is on this machine.
-    pub(super) fn folder(&self) -> Option<&Path> {
+    /// The folder that holds the repository.
+    pub(super) fn folder(&self) -> &Path {
         self.settings.folder()
     }
 

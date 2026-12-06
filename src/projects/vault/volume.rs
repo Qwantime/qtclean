@@ -1,8 +1,9 @@
 //! Docker volumes travel as tar streams. A short-lived helper container without a network
 //! reads or writes the volume, and no container outlives the operation that started it.
 
-use super::process::{Ended, Feed, Sink, run, tool};
+use super::process::{Ended, Feed, Sink, run, tidy, tool};
 use crate::docker::Containers;
+use serde::Serialize;
 use std::{
     io::{self, PipeReader},
     sync::atomic::{AtomicU32, Ordering},
@@ -12,8 +13,8 @@ use std::{
 /// Pulled only when no local image can serve.
 const FALLBACK: &str = "alpine:3";
 /// A question to the engine or a helper that only looks.
-const SHORT: Option<Duration> = Some(Duration::from_secs(60));
-const PULL: Option<Duration> = Some(Duration::from_secs(600));
+const SHORT: Duration = Duration::from_secs(60);
+const PULL: Duration = Duration::from_secs(600);
 /// How many local images are tried before the fallback is pulled.
 const TRIED: usize = 4;
 
@@ -31,7 +32,9 @@ impl Helper {
 }
 impl Drop for Helper {
     fn drop(&mut self) {
-        let _ = docker(&["rm", "--force", "--volumes", &self.name], SHORT);
+        let mut remove = tool("docker");
+        remove.args(["rm", "--force", "--volumes", &self.name]);
+        let _ = tidy(remove, SHORT);
     }
 }
 
@@ -82,13 +85,8 @@ pub(super) fn named(volume: &str) -> io::Result<()> {
 /// Local images with busybox tools, best first: the base images themselves, then images
 /// built on them.
 fn candidates(listing: &str) -> Vec<&str> {
-    let rank = |image: &&str| {
-        let name = image.rsplit('/').next().unwrap_or(image);
-        match name.split_once(':') {
-            Some(("alpine" | "busybox", _)) => 0,
-            _ => 1,
-        }
-    };
+    // Only Docker's own images carry these bare names.
+    let built_on = |image: &&str| !matches!(image.split_once(':'), Some(("alpine" | "busybox", _)));
     let mut images: Vec<&str> = listing
         .lines()
         .filter(|image| !image.contains("<none>"))
@@ -96,15 +94,21 @@ fn candidates(listing: &str) -> Vec<&str> {
         .collect();
     images.sort_unstable();
     images.dedup();
-    images.sort_by_key(rank);
+    images.sort_by_key(built_on);
     images.truncate(TRIED);
     images
 }
 
+/// The image the helper containers of one operation ran from.
+#[derive(Clone, Serialize)]
+pub(super) struct HelperImage {
+    image: String,
+    /// No local image could serve, so this one was downloaded during the operation.
+    pulled: bool,
+}
 /// The local Docker engine with the helper image chosen for this operation.
 pub(super) struct Engine {
-    image: String,
-    pulled: bool,
+    helper: HelperImage,
     containers: serde_json::Value,
 }
 impl Engine {
@@ -124,32 +128,42 @@ impl Engine {
         };
         let listing = checked(
             &["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"],
-            SHORT,
+            Some(SHORT),
             "Docker не показал локальные образы.",
         )?;
         let mut engine = Self {
-            image: FALLBACK.into(),
-            pulled: false,
+            helper: HelperImage {
+                image: FALLBACK.into(),
+                pulled: false,
+            },
             containers,
         };
-        for image in candidates(&listing) {
-            engine.image = image.into();
-            let probe = engine.helper("tar", &[], &["-cf", "/dev/null", "/etc/hostname"]);
-            if docker(&probe.args(), SHORT).is_ok_and(|(ended, _)| ended.code == Some(0)) {
-                return Ok(engine);
-            }
+        let local = candidates(&listing);
+        if local.into_iter().any(|image| engine.serves(image)) {
+            return Ok(engine);
         }
-        engine.image = FALLBACK.into();
         checked(
             &["pull", "--quiet", FALLBACK],
-            PULL,
+            Some(PULL),
             "Для чтения томов нужен образ с tar, а локального нет. Загрузить alpine:3 не удалось.",
         )?;
-        engine.pulled = true;
-        Ok(engine)
+        engine.helper.pulled = true;
+        if engine.serves(FALLBACK) {
+            Ok(engine)
+        } else {
+            Err(io::Error::other(
+                "Образ alpine:3 загружен, но контейнер из него не запускается.",
+            ))
+        }
     }
-    pub(super) fn image(&self) -> (&str, bool) {
-        (&self.image, self.pulled)
+    /// Takes the image as the helper if a container from it starts and has `tar`.
+    fn serves(&mut self, image: &str) -> bool {
+        self.helper.image = image.into();
+        let probe = self.helper("tar", &[], &["-cf", "/dev/null", "/etc/hostname"]);
+        docker(&probe.args(), Some(SHORT)).is_ok_and(|(ended, _)| ended.code == Some(0))
+    }
+    pub(super) fn image(&self) -> HelperImage {
+        self.helper.clone()
     }
     fn helper(&self, entry: &str, options: &[&str], args: &[&str]) -> Helper {
         static NEXT: AtomicU32 = AtomicU32::new(0);
@@ -158,6 +172,9 @@ impl Engine {
         let mut line: Vec<String> = [
             "run",
             "--rm",
+            // The tools do not handle signals themselves: as the first process of a container
+            // they would ignore a request to stop.
+            "--init",
             "--name",
             &name,
             "--label",
@@ -179,21 +196,24 @@ impl Engine {
         .map(String::from)
         .into();
         line.extend(options.iter().map(|option| option.to_string()));
-        line.push(self.image.clone());
+        line.push(self.helper.image.clone());
         line.extend(args.iter().map(|arg| arg.to_string()));
         Helper { name, line }
     }
 
+    /// Whether the volume exists. Only Docker's own "no such volume" counts as no: the answer
+    /// decides whether data may be written, so any other failure is an error.
     pub(super) fn exists(&self, volume: &str) -> io::Result<bool> {
-        Ok(docker(&["volume", "inspect", volume], SHORT)?.0.code == Some(0))
+        let (ended, _) = docker(&["volume", "inspect", volume], Some(SHORT))?;
+        match ended.code {
+            Some(0) => Ok(true),
+            _ if ended.errors.to_lowercase().contains("no such volume") => Ok(false),
+            _ => Err(refused("Docker не ответил, есть ли такой том.", &ended)),
+        }
     }
     pub(super) fn create(&self, volume: &str) -> io::Result<()> {
-        checked(
-            &["volume", "create", volume],
-            SHORT,
-            "Docker не создал том.",
-        )
-        .map(drop)
+        let args = ["volume", "create", volume];
+        checked(&args, Some(SHORT), "Docker не создал том.").map(drop)
     }
     /// Running containers that have the volume mounted.
     pub(super) fn users(&self, volume: &str) -> Vec<String> {
@@ -221,7 +241,7 @@ impl Engine {
     pub(super) fn is_empty(&self, volume: &str) -> io::Result<bool> {
         let mount = format!("{volume}:/v:ro");
         let helper = self.helper("ls", &["--volume", &mount], &["-A", "/v"]);
-        let listed = checked(&helper.args(), SHORT, "Не удалось заглянуть в том.")?;
+        let listed = checked(&helper.args(), Some(SHORT), "Не удалось заглянуть в том.")?;
         Ok(listed.trim().is_empty())
     }
     /// Removes everything inside the volume and keeps the volume itself with its labels.
@@ -230,14 +250,19 @@ impl Engine {
         let args = ["/v", "-mindepth", "1", "-delete"];
         let helper = self.helper("find", &["--volume", &mount], &args);
         // A volume with millions of files takes as long as it takes.
-        checked(&helper.args(), None, "Не удалось очистить том.").map(drop)
+        let what = "Не удалось очистить том: часть его содержимого уже могла быть удалена.";
+        checked(&helper.args(), None, what).map(drop)
     }
     /// The command that writes the volume to stdout as a tar stream. The volume is mounted
     /// read-only. The container lives no longer than the returned helper.
-    pub(super) fn pack(&self, volume: &str) -> Helper {
+    pub(super) fn pack(&self, volume: &str) -> io::Result<Helper> {
+        // Docker would create a missing volume and hand over an empty one.
+        if !self.exists(volume)? {
+            return Err(io::Error::other(format!("Том Docker {volume} не найден.")));
+        }
         let mount = format!("{volume}:/v:ro");
         let args = ["--numeric-owner", "-cf", "-", "-C", "/v", "."];
-        self.helper("tar", &["--volume", &mount], &args)
+        Ok(self.helper("tar", &["--volume", &mount], &args))
     }
     /// Unpacks a tar stream into the volume.
     pub(super) fn unpack(&self, volume: &str, stream: PipeReader) -> io::Result<()> {
@@ -246,7 +271,7 @@ impl Engine {
         let helper = self.helper("tar", &["--interactive", "--volume", &mount], &args);
         let mut command = tool("docker");
         command.args(helper.args());
-        let ended = run(command, Feed::Pipe(stream), Sink::Lines(&mut |_| {}), None)?;
+        let ended = run(command, Feed::Pipe(stream), Sink::Nowhere, None)?;
         if ended.code == Some(0) {
             Ok(())
         } else {
@@ -281,9 +306,9 @@ mod tests {
             candidates(listing),
             [
                 "alpine:3.20",
-                "registry.local/busybox:1.36",
                 "nginx:alpine",
-                "postgres:16-alpine"
+                "postgres:16-alpine",
+                "python:3.12-alpine"
             ]
         );
         assert!(candidates("mysql:8.0\nwordpress:php8.3-apache\n").is_empty());
@@ -291,9 +316,12 @@ mod tests {
 
     #[test]
     fn a_helper_is_isolated_and_reads_the_volume_only() {
-        let engine = Engine {
+        let helper = HelperImage {
             image: "alpine:3.20".into(),
             pulled: false,
+        };
+        let engine = Engine {
+            helper,
             containers: serde_json::json!([
                 {"Names": ["/db"], "State": "running",
                  "Mounts": [{"Type": "volume", "Name": "pg"}]},
@@ -306,14 +334,19 @@ mod tests {
         assert_eq!(engine.users("pg"), ["db"]);
         assert!(engine.users("other").is_empty());
         // The helpers are never started, so there is no container for a drop to remove.
-        let (helper, next) = (engine.pack("pg"), engine.pack("pg"));
+        let mount = ["--volume", "pg:/v:ro"];
+        let helper = engine.helper("tar", &mount, &["-cf", "-"]);
+        let next = engine.helper("tar", &mount, &["-cf", "-"]);
         let line = helper.args().join(" ");
-        assert!(line.starts_with("run --rm --name qtclean-vault-"), "{line}");
+        assert!(
+            line.starts_with("run --rm --init --name qtclean-vault-"),
+            "{line}"
+        );
         for part in [
             "--pull never",
             "--network none",
             "--log-driver none",
-            "--user 0:0 --entrypoint tar --volume pg:/v:ro alpine:3.20 --numeric-owner -cf - -C /v .",
+            "--user 0:0 --entrypoint tar --volume pg:/v:ro alpine:3.20 -cf -",
         ] {
             assert!(line.contains(part), "{part}: {line}");
         }

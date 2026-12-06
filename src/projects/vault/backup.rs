@@ -5,7 +5,7 @@ use super::{
     process::Watch,
     restic::Restic,
     snapshot::{Kind, Summary, tag},
-    volume::{Engine, named},
+    volume::{Engine, HelperImage, named},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -51,12 +51,6 @@ struct Saved {
     added_bytes: u64,
     stored_bytes: u64,
     duration_seconds: f64,
-}
-#[derive(Serialize)]
-struct HelperImage {
-    image: String,
-    /// The image was downloaded because no local image had `tar`.
-    pulled: bool,
 }
 /// The last line restic prints for a backup.
 #[derive(Deserialize)]
@@ -119,9 +113,10 @@ impl Run<'_> {
     /// failure: an archive must not look whole when it is not.
     fn snapshot(&mut self, args: &[&str], kind: Kind, volume: Option<&str>) -> io::Result<()> {
         let item = volume.map_or("project".into(), |name| format!("volume:{name}"));
-        let (ended, done) = self
+        let followed = self
             .restic
-            .follow::<Done>(args, ("backup", &item), self.progress)?;
+            .follow::<Done>(args, ("backup", &item), self.progress);
+        let (ended, done) = followed.map_err(|stopped| self.kept(stopped))?;
         let Some(done) = done.filter(|_| matches!(ended.code, Some(0 | 3))) else {
             return Err(self.kept(self.restic.fail(&ended)));
         };
@@ -190,9 +185,7 @@ pub fn backup(
         excludes.push(pattern(&root, exclude)?);
     }
     // A repository inside the project would otherwise be saved into itself.
-    let own = restic
-        .folder()
-        .and_then(|folder| folder.canonicalize().ok());
+    let own = restic.folder().canonicalize().ok();
     if let Some(own) = own.filter(|own| own.starts_with(&root)) {
         excludes.push(pattern(&root, &own)?);
     }
@@ -233,7 +226,7 @@ pub fn backup(
     run.snapshot(&args, Kind::Project, None)?;
     for volume in &volumes {
         let Some(docker) = &engine else { break };
-        let helper = docker.pack(volume);
+        let helper = docker.pack(volume).map_err(|e| run.kept(e))?;
         let file = format!("/docker-volumes/{volume}.tar");
         let mut tags = tags.clone();
         tags.splice(1..1, ["docker-volume".to_owned(), tag("volume", volume)]);
@@ -254,13 +247,7 @@ pub fn backup(
         added_bytes: sum(|s| s.added_bytes),
         stored_bytes: sum(|s| s.stored_bytes),
         snapshots: saved,
-        helper_image: engine.map(|docker| {
-            let (image, pulled) = docker.image();
-            HelperImage {
-                image: image.into(),
-                pulled,
-            }
-        }),
+        helper_image: engine.map(|docker| docker.image()),
         warnings,
         duration_seconds: started.elapsed().as_secs_f64(),
         root,
