@@ -379,6 +379,7 @@ pub fn preview(home: &Path, paths: &[PathBuf]) -> io::Result<Vec<Preview>> {
 
 /// A list of copies may be hours old. The file that stays must still be there, be another
 /// file, and hold the same content now.
+#[cfg(any(target_os = "macos", test))]
 fn still_a_copy(path: &Path, kept: &Path) -> io::Result<()> {
     let gone = || io::Error::other("Остающаяся копия изменилась или исчезла. Обновите список.");
     if !disk::physical(kept) || !disk::real_file(kept) || kept == path {

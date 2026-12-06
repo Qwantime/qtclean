@@ -21,6 +21,7 @@ pub struct Changes {
 }
 
 impl Changes {
+    #[cfg(any(target_os = "macos", test))]
     fn settled(mut self) -> Self {
         for list in [&mut self.shallow, &mut self.deep] {
             list.sort();
