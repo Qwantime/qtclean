@@ -2,7 +2,7 @@
 use crate::{
     cleanup::metadata_stamp,
     disk,
-    model::{Finding, Ticket, Verdict, digest, now},
+    model::{Finding, Group, Ticket, Verdict, digest, now},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -41,7 +41,9 @@ pub(crate) struct Row {
     pub(crate) rule: String,
     pub(crate) path: Option<PathBuf>,
     pub(crate) action: Option<Ticket>,
-    verdict: Verdict,
+    pub(crate) verdict: Verdict,
+    pub(crate) group: Option<Group>,
+    pub(crate) bytes: Option<u64>,
 }
 impl Snapshot {
     pub(super) fn sources(&self) -> io::Result<(Vec<PathBuf>, Vec<PathBuf>)> {
@@ -55,7 +57,9 @@ impl Snapshot {
             .iter()
             .filter(|r| r.action.is_some() && self.contains(p, &r.id))
     }
-    pub(super) fn check_bounds(&self, p: &Project, home: &Path) -> io::Result<()> {
+    /// The root is a physical folder of its own: inside a scanned root, at least two levels
+    /// under the home folder, not under a preserved name and without another project in it.
+    pub(super) fn check_structure(&self, p: &Project, home: &Path) -> io::Result<()> {
         let root = &p.path;
         if !disk::physical(root)
             || disk::preserved(root)
@@ -72,6 +76,12 @@ impl Snapshot {
                 "Корень вне доступной области или содержит другой проект.",
             ));
         }
+        Ok(())
+    }
+    /// The structure, and no data that a plain move to the Trash would put at risk.
+    pub(super) fn check_bounds(&self, p: &Project, home: &Path) -> io::Result<()> {
+        self.check_structure(p, home)?;
+        let root = &p.path;
         for row in self.findings.iter().filter(|f| self.contains(p, &f.id)) {
             if matches!(
                 row.rule.as_str(),
@@ -121,6 +131,39 @@ impl Snapshot {
     }
     pub(crate) fn contains(&self, p: &Project, id: &str) -> bool {
         p.links.iter().any(|l| l.finding_id == id)
+    }
+    /// Findings linked to the project, each with the relation of its link.
+    pub(super) fn linked<'a>(&'a self, p: &'a Project) -> impl Iterator<Item = (&'a Row, &'a str)> {
+        let row = |l: &'a Link| Some((self.row(&l.finding_id)?, l.relation.as_str()));
+        p.links.iter().filter_map(row)
+    }
+    /// Another project is linked to the finding too.
+    pub(super) fn shared(&self, row: &Row) -> bool {
+        self.owners(&row.id).len() > 1
+    }
+    /// The size the inventory measured for a finding.
+    pub(super) fn measured(&self, id: &str) -> Option<u64> {
+        self.row(id)?.bytes
+    }
+    pub(super) fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+    /// A project folder outside `root` whose manifest names a path inside it.
+    pub(super) fn dependant(&self, root: &Path) -> io::Result<Option<&Path>> {
+        let folders = self.manifests.iter();
+        let folders: BTreeSet<_> = folders
+            .chain(self.projects.iter().map(|p| &p.path))
+            .collect();
+        for dir in folders {
+            if !dir.is_dir() || dir.starts_with(root) {
+                continue;
+            }
+            let targets = crate::projects::libraries::targets(dir)?;
+            if targets.iter().any(|path| path.starts_with(root)) {
+                return Ok(Some(dir));
+            }
+        }
+        Ok(None)
     }
     fn located(&self) -> impl Iterator<Item = (&Row, &Path)> {
         self.findings

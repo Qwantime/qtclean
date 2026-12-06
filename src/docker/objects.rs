@@ -131,7 +131,8 @@ impl References {
         row
     }
 }
-fn key(rule: &str, id: &str) -> String {
+/// The id of the inventory row of one engine object.
+pub(super) fn key(rule: &str, id: &str) -> String {
     digest(format!("{rule}:{id}").as_bytes())
 }
 fn compose<'a>(v: &'a Value, name: &str) -> &'a str {

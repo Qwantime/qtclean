@@ -1,3 +1,4 @@
+pub(crate) mod compose;
 mod objects;
 mod summary;
 use crate::{
@@ -218,22 +219,35 @@ pub(crate) enum Containers {
     Stopped,
     Listed(Value),
 }
+/// The local engine, or why there is none to ask.
+enum Reached {
+    Absent,
+    Stopped,
+    Engine(Engine),
+}
+fn reach() -> io::Result<Reached> {
+    if !std::env::home_dir().is_some_and(|h| h.join(".docker").is_dir())
+        && !Path::new("/var/run/docker.sock").exists()
+    {
+        return Ok(Reached::Absent);
+    }
+    match Engine::connect() {
+        Ok(engine) => Ok(Reached::Engine(engine)),
+        Err(e) if e.kind() == io::ErrorKind::NotConnected => Ok(Reached::Stopped),
+        // Docker settings without a client: there is no local engine to ask.
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Reached::Absent),
+        Err(e) => Err(e),
+    }
+}
 impl Containers {
     pub(crate) fn observe() -> io::Result<Self> {
-        if !std::env::home_dir().is_some_and(|h| h.join(".docker").is_dir())
-            && !Path::new("/var/run/docker.sock").exists()
-        {
-            return Ok(Self::Absent);
-        }
-        match Engine::connect() {
-            Ok(engine) => Ok(Self::Listed(
-                engine.request("GET", "/containers/json?all=1")?,
-            )),
-            Err(e) if e.kind() == io::ErrorKind::NotConnected => Ok(Self::Stopped),
-            // Docker settings without a client: there is no local engine to ask.
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::Absent),
-            Err(e) => Err(e),
-        }
+        Ok(match reach()? {
+            Reached::Absent => Self::Absent,
+            Reached::Stopped => Self::Stopped,
+            Reached::Engine(engine) => {
+                Self::Listed(engine.request("GET", "/containers/json?all=1")?)
+            }
+        })
     }
     fn holder(&self, paths: &[&Path], reach: Reach) -> io::Result<Option<Holder>> {
         match self {

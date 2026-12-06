@@ -173,7 +173,7 @@ pub fn run(
             let activity = Activity::observe().ok();
             trace.stage("activity");
             hits.extend(worktrees::inspect(
-                &mut index,
+                &mut |checkout, primary| index.register(checkout, primary),
                 &repos,
                 &roots,
                 activity.as_ref(),

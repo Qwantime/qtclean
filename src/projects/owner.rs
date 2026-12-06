@@ -463,6 +463,42 @@ pub fn tails(report: &Path, scan: &str, project: &str, home: &Path) -> io::Resul
     Ok(Tails { identifiers, hits })
 }
 
+/// An object outside the project folder that may leave together with the whole project.
+pub(super) struct Parting {
+    pub path: PathBuf,
+    pub bytes: Option<u64>,
+    /// Present when the engine lets the object go as it stands now.
+    pub token: Option<String>,
+    /// Why it stays, when it does.
+    pub reason: Option<String>,
+}
+/// Leftovers named after the project, decided as `tails` decides them, and the named
+/// protected objects, decided with their lock lifted. One observation serves both lists.
+pub(super) fn parting(
+    snapshot: &Snapshot,
+    project: &Path,
+    home: &Path,
+    unlocked: &[PathBuf],
+) -> io::Result<(Vec<Parting>, Vec<Parting>)> {
+    let watch = observe(snapshot, home)?;
+    let part = |path: &Path, bytes, unlock| {
+        let decision = Decision::or_refused(watch.single(path, unlock));
+        Parting {
+            path: path.into(),
+            bytes,
+            token: decision.token,
+            reason: decision.reason,
+        }
+    };
+    let identifiers = super::tails::identifiers(project);
+    let hits = super::tails::search(home, &identifiers);
+    let outside = hits.iter().filter(|hit| !hit.path.starts_with(project));
+    let leftovers = outside.map(|hit| part(&hit.path, Some(hit.bytes), false));
+    let leftovers = leftovers.collect();
+    let unlocked = unlocked.iter().map(|path| part(path, None, true));
+    Ok((leftovers, unlocked.collect()))
+}
+
 /// Children of an inventoried folder with sizes and the owner's option for each.
 pub fn contents(report: &Path, scan: &str, dir: &Path, home: &Path) -> io::Result<Listing> {
     let snapshot = Snapshot::load(report, scan)?;

@@ -6,6 +6,7 @@ pub mod retire;
 pub mod scope;
 pub mod tails;
 pub mod vault;
+pub mod whole;
 use crate::{
     disk,
     host::command,

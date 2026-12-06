@@ -116,8 +116,14 @@ impl Outcome {
         }
     }
 }
+impl Outcome {
+    /// The receipts of what moved, for an operation that keeps one list of all its moves.
+    pub(crate) fn into_moved(self) -> Vec<Transfer> {
+        self.moved
+    }
+}
 #[derive(Serialize)]
-struct Transfer {
+pub(crate) struct Transfer {
     source: PathBuf,
     trash: Option<PathBuf>,
 }

@@ -20,6 +20,16 @@ enum Commands {
         #[arg(long)]
         confirm: String,
     },
+    /// Plan the removal of a whole project with its Docker objects, linked checkouts,
+    /// leftovers and session logs, after a snapshot into the archive.
+    WholePlan(Whole),
+    /// Take the snapshot, prove it and carry out the confirmed plan. Progress goes to stderr.
+    WholeRemove {
+        #[command(flatten)]
+        whole: Whole,
+        #[arg(long)]
+        confirm: String,
+    },
     RemoveProjectDocker {
         #[command(flatten)]
         scope: ProjectScope,
@@ -257,6 +267,24 @@ struct Config {
     config: PathBuf,
 }
 #[derive(Args)]
+struct Whole {
+    #[command(flatten)]
+    scope: ProjectScope,
+    #[command(flatten)]
+    dir: Config,
+}
+impl Whole {
+    fn request<'a>(&'a self, home: &'a std::path::Path) -> qtclean::whole::Request<'a> {
+        qtclean::whole::Request {
+            report: &self.scope.report,
+            scan: &self.scope.scan,
+            project: &self.scope.project,
+            config: &self.dir.config,
+            home,
+        }
+    }
+}
+#[derive(Args)]
 #[group(required = true, multiple = false)]
 struct Place {
     /// A new or empty folder.
@@ -420,6 +448,12 @@ fn run() -> io::Result<()> {
         )?),
         Commands::RecycleProject { scope: s, confirm } => print(&qtclean::retire::apply(
             &s.report, &s.scan, &s.project, &home, &confirm,
+        )?),
+        Commands::WholePlan(whole) => print(&qtclean::whole::plan(&whole.request(&home))?),
+        Commands::WholeRemove { whole, confirm } => print(&qtclean::whole::remove(
+            &whole.request(&home),
+            &confirm,
+            &mut io::stderr(),
         )?),
         Commands::RemoveProjectDocker {
             scope: s,

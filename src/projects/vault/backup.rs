@@ -40,6 +40,13 @@ pub struct Report {
     warnings: Vec<String>,
     duration_seconds: f64,
 }
+impl Report {
+    /// Full ids of the snapshots taken: the project folder first, then one per volume.
+    pub fn ids(&self) -> Vec<&str> {
+        let ids = self.snapshots.iter().map(|saved| saved.id.as_str());
+        ids.collect()
+    }
+}
 #[derive(Serialize)]
 struct Saved {
     kind: Kind,

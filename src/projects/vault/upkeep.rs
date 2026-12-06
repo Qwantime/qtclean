@@ -16,7 +16,8 @@ pub struct Forgotten {
 }
 #[derive(Serialize)]
 pub struct Verified {
-    /// `structure`, or `data` when every stored block was read and its hash compared.
+    /// `structure`, or `data` when every stored block was read and its hash compared, or
+    /// `snapshot` when every block of this one snapshot was.
     checked: &'static str,
     errors: u64,
     snapshot: Option<Listed>,
@@ -65,13 +66,8 @@ pub fn forget(config: &Path, snapshot: &str) -> io::Result<Forgotten> {
     })
 }
 
-/// Checks the repository structure, and with `full` reads all stored data. For a snapshot it
-/// also confirms that restic lists it and can walk every folder in it.
-pub fn verify(config: &Path, snapshot: Option<&str>, full: bool) -> io::Result<Verified> {
-    let started = Instant::now();
-    let _stop = Watch::start();
-    let restic = Restic::open(config)?;
-    let snapshot = snapshot.map(|id| Snapshot::find(&restic, id)).transpose()?;
+/// Checks the repository structure, with `full` also all stored data, and counts the errors.
+fn check(restic: &Restic, full: bool) -> io::Result<u64> {
     let mut args = vec!["check"];
     if full {
         args.push("--read-data");
@@ -84,33 +80,72 @@ pub fn verify(config: &Path, snapshot: Option<&str>, full: bool) -> io::Result<V
         }
     };
     restic.each(&args, &mut each, None)?;
-    let listed = match snapshot {
-        Some(snapshot) => {
-            let (mut files, mut bytes) = (0, 0);
-            let mut each = |line: &[u8]| {
-                let node = serde_json::from_slice::<Value>(line).unwrap_or_default();
-                if node["message_type"] == "node" && node["type"] == "file" {
-                    files += 1;
-                    bytes += node["size"].as_u64().unwrap_or(0);
-                }
-            };
-            restic.each(&["--no-lock", "ls", snapshot.id()], &mut each, None)?;
-            Some(Listed {
-                id: snapshot.id().into(),
-                short_id: snapshot.short_id().into(),
-                time: snapshot.time().into(),
-                files,
-                bytes,
-            })
+    Ok(errors)
+}
+/// Walks every folder of a snapshot and counts what it holds.
+fn walk(restic: &Restic, snapshot: &Snapshot) -> io::Result<Listed> {
+    let (mut files, mut bytes) = (0, 0);
+    let mut each = |line: &[u8]| {
+        let node = serde_json::from_slice::<Value>(line).unwrap_or_default();
+        if node["message_type"] == "node" && node["type"] == "file" {
+            files += 1;
+            bytes += node["size"].as_u64().unwrap_or(0);
         }
-        None => None,
     };
+    restic.each(&["--no-lock", "ls", snapshot.id()], &mut each, None)?;
+    Ok(Listed {
+        id: snapshot.id().into(),
+        short_id: snapshot.short_id().into(),
+        time: snapshot.time().into(),
+        files,
+        bytes,
+    })
+}
+
+/// Checks the repository structure, and with `full` reads all stored data. For a snapshot it
+/// also confirms that restic lists it and can walk every folder in it.
+pub fn verify(config: &Path, snapshot: Option<&str>, full: bool) -> io::Result<Verified> {
+    let started = Instant::now();
+    let _stop = Watch::start();
+    let restic = Restic::open(config)?;
+    let snapshot = snapshot.map(|id| Snapshot::find(&restic, id)).transpose()?;
+    let errors = check(&restic, full)?;
+    let listed = snapshot.map(|snapshot| walk(&restic, &snapshot));
     Ok(Verified {
         checked: if full { "data" } else { "structure" },
         errors,
-        snapshot: listed,
+        snapshot: listed.transpose()?,
         duration_seconds: started.elapsed().as_secs_f64(),
     })
+}
+
+/// Proves that these snapshots can be given back, before what they were taken of is removed.
+/// The repository structure is checked once. Then restic walks every folder of each snapshot
+/// and reads all of its data back, comparing every block with its hash; nothing is kept of
+/// what was read. Reading the whole repository instead would take as long as it is large.
+pub fn prove(config: &Path, snapshots: &[&str]) -> io::Result<Vec<Verified>> {
+    let _stop = Watch::start();
+    let restic = Restic::open(config)?;
+    let find = |id: &&str| Snapshot::find(&restic, id);
+    let found = snapshots.iter().map(find).collect::<io::Result<Vec<_>>>()?;
+    let errors = check(&restic, false)?;
+    if errors > 0 {
+        return Err(io::Error::other(format!(
+            "Проверка хранилища нашла ошибки: {errors}. Снимкам в нём нельзя доверять."
+        )));
+    }
+    let proven = found.iter().map(|snapshot| {
+        let started = Instant::now();
+        let listed = walk(&restic, snapshot)?;
+        restic.dump(snapshot.id(), "/", None)?;
+        Ok(Verified {
+            checked: "snapshot",
+            errors,
+            snapshot: Some(listed),
+            duration_seconds: started.elapsed().as_secs_f64(),
+        })
+    });
+    proven.collect()
 }
 
 #[cfg(test)]

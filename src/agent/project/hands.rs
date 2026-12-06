@@ -29,12 +29,12 @@ struct Answer {
 impl Desk {
     /// `read` keeps the agent to inspection, `ask` routes every change to the owner and
     /// `full` is the owner's standing permission. The app answers in both of the latter.
-    fn reads_only(&self) -> io::Result<bool> {
+    pub(super) fn reads_only(&self) -> io::Result<bool> {
         let desk: Value = serde_json::from_slice(&disk::small_file(&self.selection, 1024 * 1024)?)?;
         Ok(desk["access"] == "read")
     }
     /// Shows one request to the owner and waits for the answer.
-    fn ask(&self, mut request: Value) -> io::Result<bool> {
+    pub(super) fn ask(&self, mut request: Value) -> io::Result<bool> {
         if self.reads_only()? {
             return Ok(false);
         }

@@ -1,6 +1,7 @@
 //! A built-in terminal can inspect just its bound project and the current owner selection.
 pub(super) mod brief;
 mod hands;
+mod retire;
 mod scout;
 use super::{Snapshot, array, field, invalid, tool};
 use crate::disk;
@@ -99,6 +100,12 @@ impl Desk {
                 "Move files or folders to the Finder Trash through QtClean's checks, with receipts. Recoverable, so prefer it to rm. Pass everything that belongs to one decision in one call: the owner confirms the call once. Protected data needs unlock=true, set only when the owner decided to remove it.",
                 json!({"paths":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":30,"description":"Absolute paths"},"reason":{"type":"string","maxLength":300},"unlock":{"type":"boolean"}}),
                 &["paths", "reason"],
+            ),
+            tool(
+                "retire",
+                "Remove the whole project with everything that belongs to it. Without arguments it returns the engine's plan and what blocks it; with apply=true the owner confirms that plan once, the engine snapshots the folder and the Docker volumes into the archive, removes the rest and returns the receipt.",
+                json!({"apply":{"type":"boolean"},"reason":{"type":"string","maxLength":300}}),
+                &[],
             ),
             tool(
                 "approve",
@@ -282,6 +289,7 @@ impl Desk {
                 &self.project,
             )?)?,
             "trash" => self.trash(args, scan, folder)?,
+            "retire" => self.retire(args, scan, folder)?,
             "propose_review" => {
                 let whole = &row(id)?["id"];
                 snap.propose(&json!({"scan_id":scan,"notes":[{"id":whole,"project_id":self.project,"text":args["text"]}]}),folder)?

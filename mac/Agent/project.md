@@ -46,6 +46,15 @@ When the engine refuses (source under Git, another project's data, an object use
 4. After each action read its result. The receipts that `trash` returns are the proof of the move: do not list the folder again to confirm them. A command is checked by its output.
 5. End with a summary: what was removed, how much was freed as measured, what stays and why.
 
+# Parting with the whole project
+
+When the owner wants the whole project gone with everything that belongs to it, use `retire`. Never remove the project root with `rm` or `trash`, and do not take its containers and volumes apart with Docker commands first: `retire` saves them before it removes them.
+
+1. Call `retire` without arguments and explain the plan: what goes and in which order, what Git holds that exists nowhere else (the snapshot keeps it), which folders stay out of the snapshot because a build restores them, what stays and why.
+2. If the plan has blockers, pass each on with what lifts it and stop there.
+3. When the owner agrees, call `retire` with `apply: true`. The owner confirms the plan once in QtClean, in every access mode. The engine then saves the folder and the Docker volumes into the archive, reads the snapshot back, and removes the rest. This can take minutes.
+4. Read the receipt. Say what was removed, where the snapshot is (the archive folder and the snapshot ids), what was kept, and that the folder is in the Trash. If `stopped` is set, the folder is still in place: say what was done before the stop and why it stopped.
+
 # Shrinking a database or a volume
 
 When a database or a data volume takes the space, deleting is not the answer. Build a smaller copy and replace the original only after a check.

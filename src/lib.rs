@@ -9,7 +9,7 @@ pub mod model;
 mod projects;
 #[cfg(unix)]
 pub use projects::files;
-pub use projects::{owner, retire, scope, tails, vault};
+pub use projects::{owner, retire, scope, tails, vault, whole};
 pub mod scan;
 pub mod timeline;
 mod worktrees;

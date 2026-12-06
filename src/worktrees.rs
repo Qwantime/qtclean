@@ -54,16 +54,19 @@ impl Checkout {
         )
         .with_origin(&main.path, "worktree");
         if verdict == Verdict::Review && !disk::preserved(&self.path) {
-            finding.with_ticket(Ticket::new(
-                Object::Worktree {
-                    main: main.path.clone(),
-                    path: self.path.clone(),
-                },
-                (&self.head, &self.branch, &main.head),
-            ))
+            finding.with_ticket(self.ticket(main))
         } else {
             finding
         }
+    }
+    fn ticket(&self, main: &Self) -> Ticket {
+        Ticket::new(
+            Object::Worktree {
+                main: main.path.clone(),
+                path: self.path.clone(),
+            },
+            (&self.head, &self.branch, &main.head),
+        )
     }
     fn classify(
         &self,
@@ -218,8 +221,40 @@ fn registered(repo: &Path) -> io::Result<Vec<Checkout>> {
     })
 }
 
+/// A linked checkout and the ticket that removes it, when it is clean, merged and idle.
+pub(crate) struct Linked {
+    pub path: PathBuf,
+    pub ticket: Option<Ticket>,
+    /// What Git and the open files say about the checkout.
+    pub facts: Vec<String>,
+}
+/// The linked checkouts of the repository whose primary checkout is `main`. A folder that is
+/// not a primary checkout has none of its own.
+pub(crate) fn linked(
+    main: &Path,
+    roots: &[PathBuf],
+    activity: &Activity,
+) -> io::Result<Vec<Linked>> {
+    let records = registered(main)?;
+    let primary = &records[0];
+    if primary.path != main {
+        return Ok(vec![]);
+    }
+    let linked = records.iter().skip(1).map(|checkout| {
+        let (verdict, facts) = checkout.classify(primary, roots, Some(activity));
+        let removable = verdict == Verdict::Review && !disk::preserved(&checkout.path);
+        Linked {
+            path: checkout.path.clone(),
+            ticket: removable.then(|| checkout.ticket(primary)),
+            facts,
+        }
+    });
+    Ok(linked.collect())
+}
+
+/// `register` learns every checkout with the primary one of its repository.
 pub fn inspect(
-    index: &mut crate::projects::Index,
+    register: &mut dyn FnMut(&Path, &Path),
     repos: &[PathBuf],
     roots: &[PathBuf],
     activity: Option<&Activity>,
@@ -236,7 +271,7 @@ pub fn inspect(
         if seen.contains(repo) {
             continue;
         }
-        index.register(repo, repo);
+        register(repo, repo);
         let Ok(records) = records else {
             if disk::real_file(&repo.join(".git")) {
                 hits.push(Some(Finding::new(
@@ -253,7 +288,7 @@ pub fn inspect(
             continue;
         };
         for r in records {
-            index.register(&r.path, &records[0].path);
+            register(&r.path, &records[0].path);
             seen.insert(r.path.clone());
         }
         for r in records.iter().skip(1) {

@@ -15,11 +15,11 @@ mod snapshot;
 mod upkeep;
 mod volume;
 
-pub use backup::{Backup, backup};
+pub use backup::{Backup, Report as BackupReport, backup};
 pub use restore::{Destination, restore};
 pub use settings::{Compression, Password};
 pub use snapshot::snapshots;
-pub use upkeep::{forget, verify};
+pub use upkeep::{Verified, forget, prove, verify};
 
 use process::Watch;
 use restic::Restic;
@@ -71,6 +71,46 @@ pub struct Setup {
     compression: Compression,
     /// The repository did not exist and was created.
     created: bool,
+}
+
+/// Whether the vault can take a snapshot now, for an operation that will rely on one.
+#[derive(Clone, Default, Serialize)]
+pub struct Readiness {
+    pub configured: bool,
+    /// The repository opened with the password the vault keeps.
+    pub reachable: bool,
+    pub repo: Option<String>,
+    /// restic's own id of the repository: another one at the same path has another id.
+    pub id: Option<String>,
+    pub problem: Option<String>,
+}
+/// Opens the repository and asks nothing more, so the answer comes at once whatever the
+/// repository holds. A vault that cannot be used is a state to show, not a failure.
+pub fn readiness(config: &Path) -> Readiness {
+    let _stop = Watch::start();
+    let mut state = Readiness::default();
+    let opened = Settings::load(config).and_then(|settings| {
+        let Some(settings) = settings else {
+            return Ok(None);
+        };
+        state.configured = true;
+        state.repo = Some(settings.repo.clone());
+        let restic = Restic::with(settings, None)?;
+        let repository: Value = restic.json(&["--no-lock", "cat", "config"], Some(ANSWER))?;
+        Ok(repository["id"].as_str().map(str::to_owned))
+    });
+    match opened {
+        Ok(Some(id)) => {
+            state.reachable = true;
+            state.id = Some(id);
+        }
+        Ok(None) if state.configured => {
+            state.problem = Some("restic не назвал идентификатор хранилища.".into());
+        }
+        Ok(None) => state.problem = Some("Хранилище архива не настроено.".into()),
+        Err(e) => state.problem = Some(e.to_string()),
+    }
+    state
 }
 
 /// What the vault is set up with and what it holds. Answers without a prompt even when restic

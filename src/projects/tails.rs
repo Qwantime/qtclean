@@ -140,7 +140,7 @@ pub struct Hit {
     pub path: PathBuf,
     zone: &'static str,
     kind: &'static str,
-    bytes: u64,
+    pub bytes: u64,
     partial: bool,
     modified: Option<u64>,
     /// The project name found in the entry name.
