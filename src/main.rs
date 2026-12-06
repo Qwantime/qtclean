@@ -107,9 +107,27 @@ enum Commands {
         /// Model id or alias. Each provider has its own default.
         #[arg(long)]
         model: Option<String>,
-        /// Reasoning effort. Each provider defaults to medium.
+        /// Reasoning effort. Each provider has its own default.
         #[arg(long)]
         effort: Option<String>,
+    },
+    /// Ask the project agent one question without a terminal. The answer is printed as it
+    /// arrives; the exit code tells whether the agent finished it.
+    ProjectAsk {
+        #[arg(long)]
+        desk: PathBuf,
+        #[arg(long)]
+        guide: PathBuf,
+        #[arg(long)]
+        report_dir: PathBuf,
+        #[arg(long, value_name = "claude|codex", default_value = "claude")]
+        agent: qtclean::agent::console::Agent,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long)]
+        effort: Option<String>,
+        #[arg(long)]
+        question: String,
     },
     /// Inspect known development artifacts and print a JSON report.
     Scan {
@@ -308,6 +326,28 @@ fn run() -> io::Result<()> {
             model,
             effort,
         } => qtclean::agent::console::run(&desk, &guide, &report_dir, parent, agent, model, effort),
+        Commands::ProjectAsk {
+            desk,
+            guide,
+            report_dir,
+            agent,
+            model,
+            effort,
+            question,
+        } => {
+            let done = qtclean::agent::console::ask(
+                &desk,
+                &guide,
+                &report_dir,
+                agent,
+                (model, effort),
+                &question,
+            )?;
+            if !done {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         Commands::Scan {
             root,
             rules,

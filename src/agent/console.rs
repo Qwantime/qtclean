@@ -69,8 +69,14 @@ impl Launch {
 }
 
 trait Provider {
-    /// Answers one question in the terminal. An error says what the owner can fix.
-    fn answer(&mut self, launch: &Launch, question: &str, journal: &mut Journal) -> io::Result<()>;
+    /// Answers one question in the terminal and tells whether the agent finished its answer.
+    /// An error says what the owner can fix.
+    fn answer(
+        &mut self,
+        launch: &Launch,
+        question: &str,
+        journal: &mut Journal,
+    ) -> io::Result<bool>;
 }
 
 fn printable(c: char) -> bool {
@@ -131,6 +137,43 @@ fn question() -> io::Result<Option<String>> {
     Ok((io::stdin().lock().read_line(&mut line)? > 0).then_some(line))
 }
 
+fn desk_info(desk: &Path) -> io::Result<Value> {
+    Ok(serde_json::from_slice(&crate::disk::small_file(
+        desk,
+        1024 * 1024,
+    )?)?)
+}
+
+fn provider(
+    agent: Agent,
+    model: Option<String>,
+    effort: Option<String>,
+) -> (Box<dyn Provider>, &'static str) {
+    match agent {
+        Agent::Claude => (Box::new(claude::Claude::new(model, effort)), "claude"),
+        Agent::Codex => (Box::new(codex::Codex::new(model, effort)), "codex"),
+    }
+}
+
+/// One question without a terminal, for scripts, measurements and tests. The answer goes
+/// to stdout as it arrives; the dialog and its usage are journaled as in the terminal.
+/// Requests for the owner still wait for an answer next to the desk.
+pub fn ask(
+    desk: &Path,
+    guide: &Path,
+    report_dir: &Path,
+    agent: Agent,
+    tuning: (Option<String>, Option<String>),
+    question: &str,
+) -> io::Result<bool> {
+    let info = desk_info(desk)?;
+    let (mut provider, name) = provider(agent, tuning.0, tuning.1);
+    let mut journal = Journal::new(report_dir, &info, name);
+    journal.question(question);
+    let launch = Launch::prepare(desk, guide, report_dir, &info)?;
+    provider.answer(&launch, question, &mut journal)
+}
+
 pub fn run(
     desk: &Path,
     guide: &Path,
@@ -146,13 +189,7 @@ pub fn run(
     }
     #[cfg(unix)]
     follow_app(parent);
-    let read = || -> io::Result<Value> {
-        Ok(serde_json::from_slice(&crate::disk::small_file(
-            desk,
-            1024 * 1024,
-        )?)?)
-    };
-    let info = read()?;
+    let info = desk_info(desk)?;
     let brief = &info["brief"];
     println!(
         "\x1b[1;38;2;148;210;231m{}\x1b[0m    Связи · {}    Сессии · {}",
@@ -168,20 +205,17 @@ pub fn run(
         );
     }
     println!("\x1b[38;2;163;182;199mВведите вопрос о проекте и нажмите Return.\x1b[0m");
-    let (mut provider, name): (Box<dyn Provider>, _) = match agent {
-        Agent::Claude => {
-            claude::guard();
-            (Box::new(claude::Claude::new(model, effort)), "claude")
-        }
-        Agent::Codex => (Box::new(codex::Codex::new(model, effort)), "codex"),
-    };
+    if agent == Agent::Claude {
+        claude::guard();
+    }
+    let (mut provider, name) = provider(agent, model, effort);
     let mut journal = Journal::new(report_dir, &info, name);
     while let Some(line) = question()? {
         let q = line.trim();
         if q.is_empty() {
             continue;
         }
-        let info = read()?;
+        let info = desk_info(desk)?;
         fs::write(desk.with_extension("started"), b"1")?;
         journal.question(q);
         let result = Launch::prepare(desk, guide, report_dir, &info)

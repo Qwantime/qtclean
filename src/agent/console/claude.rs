@@ -466,7 +466,12 @@ impl Claude {
 }
 
 impl Provider for Claude {
-    fn answer(&mut self, launch: &Launch, question: &str, journal: &mut Journal) -> io::Result<()> {
+    fn answer(
+        &mut self,
+        launch: &Launch,
+        question: &str,
+        journal: &mut Journal,
+    ) -> io::Result<bool> {
         let _watch = Watch::start();
         let (mut conversation, asked) = match self.conversation.take() {
             Some(open) => (open, question.to_owned()),
@@ -481,7 +486,8 @@ impl Provider for Claude {
         if let Ending::Answered(spent) = ending {
             self.conversation = Some(conversation);
             journal.spent(&spent, &self.model, &self.effort);
-            return page.line(&format!("{MUTED}{}{RESET}", spent.line()));
+            page.line(&format!("{MUTED}{}{RESET}", spent.line()))?;
+            return Ok(true);
         }
         let status = conversation.close();
         let note = match ending {
@@ -502,7 +508,8 @@ impl Provider for Claude {
             ),
         };
         journal.ended(&note);
-        page.line(&note)
+        page.line(&note)?;
+        Ok(false)
     }
 }
 

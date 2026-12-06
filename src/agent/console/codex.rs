@@ -153,13 +153,13 @@ impl Codex {
 
 impl Provider for Codex {
     // The TUI owns the screen: only the question is known here.
-    fn answer(&mut self, launch: &Launch, question: &str, _: &mut Journal) -> io::Result<()> {
+    fn answer(&mut self, launch: &Launch, question: &str, _: &mut Journal) -> io::Result<bool> {
         let status = self.command(launch)?.arg("--").arg(question).status()?;
         if status.success() {
             println!("Диалог завершён. Введите вопрос для нового диалога.");
         } else {
             println!("Codex завершился ({status}). Введите вопрос для повтора.");
         }
-        Ok(())
+        Ok(status.success())
     }
 }
