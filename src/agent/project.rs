@@ -42,9 +42,9 @@ impl Desk {
             ),
             tool(
                 "inspect",
-                "Evidence, path and verified neighbours of one link. id: the short id from the brief.",
-                json!({"id":id}),
-                &["id"],
+                "Evidence, path, owners and verified neighbours of links, by the short ids from the brief. Pass every id you need in one call.",
+                json!({"ids":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":12},"id":id}),
+                &[],
             ),
             tool(
                 "contents",
@@ -177,16 +177,26 @@ impl Desk {
                     "session_count":array(p,"sessions").len(),"sessions":array(p,"sessions").iter().skip(offset).take(30).map(|s|json!({"id":s["id"],"cwd":s["cwd"],"updated_at":s["updated_at"]})).collect::<Vec<_>>()})
             }
             "inspect" => {
-                let f = row(id)?;
-                let neighbours: Vec<_> = array(f, "related")
+                let described = |f: &Value| {
+                    let neighbours: Vec<_> = array(f, "related")
                     .iter()
                     .filter_map(Value::as_str)
                     .filter_map(|n| row(n).ok())
                     .map(|n| json!({"id":brief::short(field(n,"id")),"title":n["title"],"rule":n["rule"]}))
                     .collect();
-                // The owners are looked up by the whole id: the agent may have typed a part.
-                json!({"title":f["title"],"rule":f["rule"],"path":f["path"],"bytes":f["bytes"],"verdict":f["verdict"],
+                    // The owners are looked up by the whole id: the agent may have typed a part.
+                    json!({"id":brief::short(field(f,"id")),"title":f["title"],"rule":f["rule"],"path":f["path"],"bytes":f["bytes"],"verdict":f["verdict"],
                     "evidence":f["evidence"],"assessment":f["assessment"],"related":neighbours,"owners":owner_names(report,field(f,"id"))})
+                };
+                // Several links cost one turn instead of one each. An id that names no link
+                // of this project is answered in its place and does not fail the rest.
+                match args["ids"].as_array() {
+                    Some(ids) if !ids.is_empty() => json!({"items": ids.iter().take(12).map(|id| {
+                        let id = id.as_str().unwrap_or_default();
+                        row(id).map_or_else(|e| json!({"id": id, "error": e.to_string()}), described)
+                    }).collect::<Vec<_>>()}),
+                    _ => described(row(id)?),
+                }
             }
             "selection" | "prepare_cleanup" => {
                 let mut live: Value =

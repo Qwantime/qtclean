@@ -201,6 +201,13 @@ fn the_agent_reads_the_project_without_shell_commands() {
     // else uses this".
     assert_eq!(one["owners"], json!([desk.project]));
     assert!(desk.call("inspect", json!({"id": "zzzzzzzz"})).is_err());
+    // Several links in one call. An unknown id is answered in its place.
+    let both = desk
+        .call("inspect", json!({"ids": [short, "zzzzzzzz"]}))
+        .unwrap();
+    assert_eq!(both["items"][0]["id"], json!(short));
+    assert_eq!(both["items"][0]["owners"], json!([desk.project]));
+    assert!(both["items"][1]["error"].is_string());
 }
 
 #[test]

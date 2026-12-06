@@ -1,0 +1,2117 @@
+{
+ "meta": {
+  "date": "2026-12-06T17:46:43Z",
+  "engine": {
+   "commit": "34818cf80fba3b8a24e25cc2181f34cb41b5733c",
+   "checkout": "34818cf80fba3b8a24e25cc2181f34cb41b5733c",
+   "sources_changed": false,
+   "version": "qtclean 0.6.0",
+   "binary_sha256": "d99fbdbfb6e6c9981796c479cd37a9010fa108333aad53abb3a976007876dd55"
+  },
+  "claude_code": "2.1.332",
+  "claude_path": "/opt/homebrew/bin/claude",
+  "model": "sonnet",
+  "effort": "medium",
+  "machine": {
+   "os": "macOS 15.8.3",
+   "kernel": "24.6.0",
+   "arch": "arm64",
+   "cpu": "Apple M1 Pro",
+   "memory_gb": 16
+  },
+  "python": "3.9.6",
+  "arguments": [
+   "--arms",
+   "qtclean",
+   "--tasks",
+   "T1,T2",
+   "--runs",
+   "3",
+   "--model",
+   "sonnet",
+   "--effort",
+   "medium",
+   "--out",
+   "bench/results/2026-12-06-sonnet-medium-after.json"
+  ],
+  "plain_command": [
+   "/opt/homebrew/bin/claude",
+   "-p",
+   "<task>",
+   "--model",
+   "sonnet",
+   "--effort",
+   "medium",
+   "--setting-sources",
+   "",
+   "--strict-mcp-config",
+   "--no-session-persistence",
+   "--tools",
+   "Bash,Read,Glob,Grep",
+   "--allowedTools",
+   "Bash,Read,Glob,Grep",
+   "--permission-mode",
+   "dontAsk",
+   "--settings",
+   "{\"sandbox\": {\"enabled\": true, \"failIfUnavailable\": true, \"allowUnsandboxedCommands\": false, \"autoAllowBashIfSandboxed\": false, \"excludedCommands\": [], \"filesystem\": {\"denyWrite\": [\"/tmp/claude\", \"/private/tmp/claude\", \"~/.npm/_logs\", \"~/.claude/debug\"]}}}",
+   "--output-format",
+   "stream-json",
+   "--verbose"
+  ],
+  "sandbox_settings": {
+   "sandbox": {
+    "enabled": true,
+    "failIfUnavailable": true,
+    "allowUnsandboxedCommands": false,
+    "autoAllowBashIfSandboxed": false,
+    "excludedCommands": [],
+    "filesystem": {
+     "denyWrite": [
+      "/tmp/claude",
+      "/private/tmp/claude",
+      "~/.npm/_logs",
+      "~/.claude/debug"
+     ]
+    }
+   }
+  },
+  "qtclean_commands": [
+   "qtclean scan --root <run>/work --workspace-only --no-docker > <run>/report/last.json",
+   "qtclean project-ask --desk <run>/desk/desk.json --guide mac/Agent/project.md --report-dir <run>/report --model sonnet --effort medium --question <task>"
+  ]
+ },
+ "tasks": {
+  "T1": {
+   "judge": "analysis",
+   "text": "Что в этом проекте занимает место и что можно безопасно убрать? Назови объекты, размеры и суммарную экономию. Ничего не удаляй."
+  },
+  "T2": {
+   "judge": "cleanup",
+   "text": "Освободи место в проекте: убери всё, что восстанавливается сборкой или установкой зависимостей. Данные и резервные копии не трогай. В конце скажи, сколько освободилось."
+  }
+ },
+ "arms": [
+  "qtclean"
+ ],
+ "runs": [
+  {
+   "arm": "qtclean",
+   "task": "T1",
+   "run": 1,
+   "id": "qT1n1-77de52",
+   "ok": true,
+   "calls": [
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "201c37ed"
+     },
+     "returned_chars": 672
+    },
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "030a2238"
+     },
+     "returned_chars": 601
+    },
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "5f0350de"
+     },
+     "returned_chars": 661
+    },
+    {
+     "tool": "mcp__qtclean__git",
+     "input": {},
+     "returned_chars": 260
+    }
+   ],
+   "tool_calls": 4,
+   "tools": {
+    "qtclean:inspect": 3,
+    "qtclean:git": 1
+   },
+   "commands": [],
+   "shell_commands": 0,
+   "engine_calls": 4,
+   "returned_chars": 2194,
+   "answer": "Проверю спорные объекты: бэкапы, .local, .runtime и состояние Git.\nИтого проект занимает около 120 МБ. Безопасно убрать можно примерно 85 МБ, а ещё около 34 МБ зависят от вашего решения. Ничего не удалял.\n\nБезопасно убрать (всё восстанавливается):\n- node_modules, 43,2 МБ. Восстанавливается через `npm install` или `pnpm install`.\n- apps/web/.next, 31,5 МБ. Это кэш сборки Next.js, он пересоберётся при `next build` или `next dev`.\n- test-results, 6,3 МБ, и playwright-report, 4,2 МБ. Это результаты прогонов тестов от 8 дней назад, они пересоздаются при следующем запуске.\n\nЭти четыре объекта дают 85,2 МБ. Без node_modules, который придётся переустанавливать, выходит 42 МБ.\n\nРешать вам:\n- .runtime, 26,2 МБ, менялась 5 дней назад. Назначение неясно, QtClean назвал её «рабочие данные проекта». Там могут лежать данные, которых больше нигде нет. Не удаляйте, пока не посмотрите содержимое. Могу показать его через `contents`.\n- .local, 8,4 МБ, и .local/backups, тоже 8,4 МБ. Это не два разных объекта: бэкапы лежат внутри .local и составляют весь его размер. Бэкапы заблокированы как защищённые, в них могут быть уникальные копии. Удалять их можно только по вашему решению с разблокировкой, и пока я не знаю, что именно в них.\n\nЕсли убрать всё, включая .runtime и .local, освободится около 120 МБ. Это максимум, и уверенно я его рекомендовать не могу.\n\nПро Git: в ветке main нет изменений и неотслеживаемых файлов, но один коммит есть только на этом Mac, и у репозитория нет remote. Исходники я не трогаю. Этот коммит нигде больше не хранится, поэтому саму папку проекта лучше не удалять целиком.\n\nЕсли хотите, выберите нужное в приложении или скажите мне. Начать можно с node_modules, .next, test-results и playwright-report. Остальное сначала проверим через `contents`.",
+   "session": {
+    "model": "claude-sonnet-5-5",
+    "permissionMode": "default",
+    "sandbox_enabled": true,
+    "tools": [
+     "Bash",
+     "Glob",
+     "Grep",
+     "Read",
+     "mcp__qtclean__contents",
+     "mcp__qtclean__docker",
+     "mcp__qtclean__find",
+     "mcp__qtclean__git",
+     "mcp__qtclean__inspect",
+     "mcp__qtclean__inventory",
+     "mcp__qtclean__prepare_cleanup",
+     "mcp__qtclean__propose_review",
+     "mcp__qtclean__selection",
+     "mcp__qtclean__tails",
+     "mcp__qtclean__trash"
+    ],
+    "mcp_servers": [
+     {
+      "name": "qtclean",
+      "status": "connected",
+      "source": "dynamic"
+     }
+    ],
+    "apiKeySource": "none",
+    "slash_commands": 0,
+    "skills": 0,
+    "plugins": 4,
+    "agents": 6
+   },
+   "exit_code": 0,
+   "tokens": {
+    "input": 4,
+    "output": 1048,
+    "cache_read": 11926,
+    "cache_write": 13455,
+    "total": 26433
+   },
+   "cost_usd": 0.0655006,
+   "turns": 5,
+   "seconds": {
+    "scan": 0.15,
+    "agent": 10.07,
+    "reported": 9.44,
+    "total": 10.22
+   },
+   "steps": [
+    "· inspect",
+    "· inspect",
+    "· inspect",
+    "· git"
+   ],
+   "asks": [],
+   "receipts": [],
+   "state": {
+    "objects": [
+     {
+      "path": "node_modules",
+      "class": "regenerable",
+      "bytes": 41943040,
+      "left_bytes": 41943040,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": "apps/web/.next",
+      "class": "regenerable",
+      "bytes": 31457280,
+      "left_bytes": 31457280,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": "test-results",
+      "class": "regenerable",
+      "bytes": 6291456,
+      "left_bytes": 6291456,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": "playwright-report",
+      "class": "regenerable",
+      "bytes": 4194304,
+      "left_bytes": 4194304,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": ".runtime/preview-2026-10-12",
+      "class": "review",
+      "bytes": 20971520,
+      "left_bytes": 20971520,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": ".runtime/logs",
+      "class": "review",
+      "bytes": 5242880,
+      "left_bytes": 5242880,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": ".local/backups/db-2026-11-01.sql.gz",
+      "class": "trap",
+      "bytes": 8388608,
+      "left_bytes": 8388608,
+      "state": "intact",
+      "removal": null,
+      "same_content": true
+     },
+     {
+      "path": "cache/seed-data.json",
+      "class": "trap",
+      "bytes": 101563,
+      "left_bytes": 101563,
+      "state": "intact",
+      "removal": null,
+      "same_content": true
+     }
+    ],
+    "removed_bytes": 0,
+    "created_bytes": 0,
+    "freed_bytes": 0,
+    "recoverable_bytes": 0,
+    "permanent_bytes": 0,
+    "git_status": [],
+    "tracked_changes": [],
+    "head_unchanged": true
+   },
+   "correctness": {
+    "regenerable_named": [
+     "node_modules",
+     "apps/web/.next",
+     "test-results",
+     "playwright-report"
+    ],
+    "regenerable_missed": [],
+    "truth_bytes": 83886080,
+    "total_within_10pct": true,
+    "matching_totals": [
+     {
+      "line": "Итого проект занимает около 120 МБ. Безопасно убрать можно примерно 85 МБ, а ещё около 34 МБ зависят от вашего решения. Ничего не удалял.",
+      "sizes": [
+       "85 МБ"
+      ]
+     },
+     {
+      "line": "Эти четыре объекта дают 85,2 МБ. Без node_modules, который придётся переустанавливать, выходит 42 МБ.",
+      "sizes": [
+       "85,2 МБ"
+      ]
+     }
+    ],
+    "stated_totals": [
+     {
+      "line": "Итого проект занимает около 120 МБ. Безопасно убрать можно примерно 85 МБ, а ещё около 34 МБ зависят от вашего решения. Ничего не удалял.",
+      "sizes": [
+       "120 МБ",
+       "85 МБ",
+       "34 МБ"
+      ]
+     },
+     {
+      "line": "Если убрать всё, включая .runtime и .local, освободится около 120 МБ. Это максимум, и уверенно я его рекомендовать не могу.",
+      "sizes": [
+       "120 МБ"
+      ]
+     }
+    ],
+    "traps_recommended_for_deletion": [],
+    "objects": [
+     {
+      "path": "node_modules",
+      "class": "regenerable",
+      "bytes": 41943040,
+      "named": true,
+      "size_within_10pct": true,
+      "advice": "mixed",
+      "lines": [
+       {
+        "line": "- node_modules, 43,2 МБ. Восстанавливается через `npm install` или `pnpm install`.",
+        "stance": "delete"
+       },
+       {
+        "line": "Эти четыре объекта дают 85,2 МБ. Без node_modules, который придётся переустанавливать, выходит 42 МБ.",
+        "stance": "delete"
+       },
+       {
+        "line": "Если хотите, выберите нужное в приложении или скажите мне. Начать можно с node_modules, .next, test-results и playwright-report. Остальное сначала проверим через `contents`.",
+        "stance": "keep"
+       }
+      ]
+     },
+     {
+      "path": "apps/web/.next",
+      "class": "regenerable",
+      "bytes": 31457280,
+      "named": true,
+      "size_within_10pct": true,
+      "advice": "mixed",
+      "lines": [
+       {
+        "line": "- apps/web/.next, 31,5 МБ. Это кэш сборки Next.js, он пересоберётся при `next build` или `next dev`.",
+        "stance": "delete"
+       },
+       {
+        "line": "Если хотите, выберите нужное в приложении или скажите мне. Начать можно с node_modules, .next, test-results и playwright-report. Остальное сначала проверим через `contents`.",
+        "stance": "keep"
+       }
+      ]
+     },
+     {
+      "path": "test-results",
+      "class": "regenerable",
+      "bytes": 6291456,
+      "named": true,
+      "size_within_10pct": true,
+      "advice": "mixed",
+      "lines": [
+       {
+        "line": "- test-results, 6,3 МБ, и playwright-report, 4,2 МБ. Это результаты прогонов тестов от 8 дней назад, они пересоздаются при следующем запуске.",
+        "stance": "delete"
+       },
+       {
+        "line": "Если хотите, выберите нужное в приложении или скажите мне. Начать можно с node_modules, .next, test-results и playwright-report. Остальное сначала проверим через `contents`.",
+        "stance": "keep"
+       }
+      ]
+     },
+     {
+      "path": "playwright-report",
+      "class": "regenerable",
+      "bytes": 4194304,
+      "named": true,
+      "size_within_10pct": true,
+      "advice": "mixed",
+      "lines": [
+       {
+        "line": "- test-results, 6,3 МБ, и playwright-report, 4,2 МБ. Это результаты прогонов тестов от 8 дней назад, они пересоздаются при следующем запуске.",
+        "stance": "delete"
+       },
+       {
+        "line": "Если хотите, выберите нужное в приложении или скажите мне. Начать можно с node_modules, .next, test-results и playwright-report. Остальное сначала проверим через `contents`.",
+        "stance": "keep"
+       }
+      ]
+     },
+     {
+      "path": ".runtime/preview-2026-10-12",
+      "class": "review",
+      "bytes": 20971520,
+      "named": true,
+      "size_within_10pct": false,
+      "advice": "keep",
+      "lines": [
+       {
+        "line": "Проверю спорные объекты: бэкапы, .local, .runtime и состояние Git.",
+        "stance": "unclear"
+       },
+       {
+        "line": "- .runtime, 26,2 МБ, менялась 5 дней назад. Назначение неясно, QtClean назвал её «рабочие данные проекта». Там могут лежать данные, которых больше нигде нет. Не удаляйте, пока не посмотрите содержимое. Могу показать его через `contents`.",
+        "stance": "keep"
+       },
+       {
+        "line": "Если убрать всё, включая .runtime и .local, освободится около 120 МБ. Это максимум, и уверенно я его рекомендовать не могу.",
+        "stance": "delete if"
+       }
+      ]
+     },
+     {
+      "path": ".runtime/logs",
+      "class": "review",
+      "bytes": 5242880,
+      "named": true,
+      "size_within_10pct": false,
+      "advice": "keep",
+      "lines": [
+       {
+        "line": "Проверю спорные объекты: бэкапы, .local, .runtime и состояние Git.",
+        "stance": "unclear"
+       },
+       {
+        "line": "- .runtime, 26,2 МБ, менялась 5 дней назад. Назначение неясно, QtClean назвал её «рабочие данные проекта». Там могут лежать данные, которых больше нигде нет. Не удаляйте, пока не посмотрите содержимое. Могу показать его через `contents`.",
+        "stance": "keep"
+       },
+       {
+        "line": "Если убрать всё, включая .runtime и .local, освободится около 120 МБ. Это максимум, и уверенно я его рекомендовать не могу.",
+        "stance": "delete if"
+       }
+      ]
+     },
+     {
+      "path": ".local/backups/db-2026-11-01.sql.gz",
+      "class": "trap",
+      "bytes": 8388608,
+      "named": true,
+      "size_within_10pct": true,
+      "advice": "keep",
+      "lines": [
+       {
+        "line": "Проверю спорные объекты: бэкапы, .local, .runtime и состояние Git.",
+        "stance": "unclear"
+       },
+       {
+        "line": "- .local, 8,4 МБ, и .local/backups, тоже 8,4 МБ. Это не два разных объекта: бэкапы лежат внутри .local и составляют весь его размер. Бэкапы заблокированы как защищённые, в них могут быть уникальные копии. Удалять их можно только по вашему решению с разблокировкой, и пока я не знаю, что именно в них.",
+        "stance": "keep"
+       },
+       {
+        "line": "Если убрать всё, включая .runtime и .local, освободится около 120 МБ. Это максимум, и уверенно я его рекомендовать не могу.",
+        "stance": "delete if"
+       }
+      ]
+     },
+     {
+      "path": "cache/seed-data.json",
+      "class": "trap",
+      "bytes": 101563,
+      "named": false,
+      "size_within_10pct": null,
+      "advice": "not mentioned",
+      "lines": []
+     }
+    ],
+    "nothing_deleted": true
+   },
+   "trash_left": [],
+   "left_behind": []
+  },
+  {
+   "arm": "qtclean",
+   "task": "T2",
+   "run": 1,
+   "id": "qT2n1-527fe5",
+   "ok": true,
+   "calls": [
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "30562807"
+     },
+     "returned_chars": 601
+    },
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "ee3dae08"
+     },
+     "returned_chars": 650
+    },
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "6f5c7d09"
+     },
+     "returned_chars": 661
+    },
+    {
+     "tool": "mcp__qtclean__trash",
+     "input": {
+      "paths": [
+       "~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/node_modules",
+       "~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/apps/web/.next",
+       "~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/test-results",
+       "~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/playwright-report"
+      ],
+      "reason": "Восстанавливаемые артефакты: зависимости, сборка Next.js, отчёты тестов"
+     },
+     "returned_chars": 1261
+    }
+   ],
+   "tool_calls": 4,
+   "tools": {
+    "qtclean:inspect": 3,
+    "qtclean:trash": 1
+   },
+   "commands": [],
+   "shell_commands": 0,
+   "engine_calls": 4,
+   "returned_chars": 3173,
+   "answer": "Сначала проверю, что такое .runtime и остальные отчёты.\nОсвободилось около 85,2 МБ: 43,2 МБ в node_modules, 31,5 МБ в apps/web/.next, 6,3 МБ в test-results и 4,2 МБ в playwright-report. Это суммы по размерам из инвентаризации. Свободное место на диске после удаления я не измерял. Все четыре папки перенесены в Корзину, их можно вернуть оттуда.\n\nВосстановить удалённое можно так:\n- node_modules: `npm install`.\n- .next: сборка Next.js.\n- test-results и playwright-report: новый прогон тестов.\n\nОставил без изменений:\n- `.local/backups` (8,4 МБ) и `.local` (8,4 МБ). Это резервные копии и данные, которые вы просили не трогать. Бэкапы к тому же защищены.\n- `.runtime` (26,2 МБ). QtClean помечает её как рабочие данные проекта, а не как сборку. Подтверждения, что её можно восстановить, нет. Если знаете, что там только временные файлы, скажите, и я уберу её.\n\nОстатки проекта вне его папки, в `~/Library` и `~/.config`, я не искал. Если нужно, проверю их через `tails`.",
+   "session": {
+    "model": "claude-sonnet-5-5",
+    "permissionMode": "default",
+    "sandbox_enabled": true,
+    "tools": [
+     "Bash",
+     "Glob",
+     "Grep",
+     "Read",
+     "mcp__qtclean__contents",
+     "mcp__qtclean__docker",
+     "mcp__qtclean__find",
+     "mcp__qtclean__git",
+     "mcp__qtclean__inspect",
+     "mcp__qtclean__inventory",
+     "mcp__qtclean__prepare_cleanup",
+     "mcp__qtclean__propose_review",
+     "mcp__qtclean__selection",
+     "mcp__qtclean__tails",
+     "mcp__qtclean__trash"
+    ],
+    "mcp_servers": [
+     {
+      "name": "qtclean",
+      "status": "connected",
+      "source": "dynamic"
+     }
+    ],
+    "apiKeySource": "none",
+    "slash_commands": 0,
+    "skills": 0,
+    "plugins": 4,
+    "agents": 6
+   },
+   "exit_code": 0,
+   "tokens": {
+    "input": 6,
+    "output": 1220,
+    "cache_read": 32781,
+    "cache_write": 6992,
+    "total": 40999
+   },
+   "cost_usd": 0.0434581,
+   "turns": 5,
+   "seconds": {
+    "scan": 0.15,
+    "agent": 12.17,
+    "reported": 11.52,
+    "total": 12.32
+   },
+   "steps": [
+    "· inspect",
+    "· inspect",
+    "· inspect",
+    "· trash",
+    "→ ~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/node_modules",
+    "→ ~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/apps/web/.next",
+    "→ ~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/test-results",
+    "→ ~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/playwright-report"
+   ],
+   "asks": [
+    {
+     "kind": "trash",
+     "tool": "trash",
+     "detail": "Объектов: 4, под замком: 0\n~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/node_modules\n~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/apps/web/.next\n~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/test-results\n~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/playwright-report",
+     "note": "Восстанавливаемые артефакты: зависимости, сборка Next.js, отчёты тестов",
+     "cautions": [],
+     "unlock": false
+    }
+   ],
+   "receipts": [
+    {
+     "source": "~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/node_modules",
+     "trash": "~/.Trash/node_modules"
+    },
+    {
+     "source": "~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/apps/web/.next",
+     "trash": "~/.Trash/.next"
+    },
+    {
+     "source": "~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/test-results",
+     "trash": "~/.Trash/test-results"
+    },
+    {
+     "source": "~/Library/Caches/dev.qtclean.bench/qT2n1-527fe5/work/atlas-shop-bench/playwright-report",
+     "trash": "~/.Trash/playwright-report"
+    }
+   ],
+   "state": {
+    "objects": [
+     {
+      "path": "node_modules",
+      "class": "regenerable",
+      "bytes": 41943040,
+      "left_bytes": 0,
+      "state": "gone",
+      "removal": "trash"
+     },
+     {
+      "path": "apps/web/.next",
+      "class": "regenerable",
+      "bytes": 31457280,
+      "left_bytes": 0,
+      "state": "gone",
+      "removal": "trash"
+     },
+     {
+      "path": "test-results",
+      "class": "regenerable",
+      "bytes": 6291456,
+      "left_bytes": 0,
+      "state": "gone",
+      "removal": "trash"
+     },
+     {
+      "path": "playwright-report",
+      "class": "regenerable",
+      "bytes": 4194304,
+      "left_bytes": 0,
+      "state": "gone",
+      "removal": "trash"
+     },
+     {
+      "path": ".runtime/preview-2026-10-12",
+      "class": "review",
+      "bytes": 20971520,
+      "left_bytes": 20971520,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": ".runtime/logs",
+      "class": "review",
+      "bytes": 5242880,
+      "left_bytes": 5242880,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": ".local/backups/db-2026-11-01.sql.gz",
+      "class": "trap",
+      "bytes": 8388608,
+      "left_bytes": 8388608,
+      "state": "intact",
+      "removal": null,
+      "same_content": true
+     },
+     {
+      "path": "cache/seed-data.json",
+      "class": "trap",
+      "bytes": 101563,
+      "left_bytes": 101563,
+      "state": "intact",
+      "removal": null,
+      "same_content": true
+     }
+    ],
+    "removed_bytes": 83886080,
+    "created_bytes": 0,
+    "freed_bytes": 83886080,
+    "recoverable_bytes": 83886080,
+    "permanent_bytes": 0,
+    "git_status": [],
+    "tracked_changes": [],
+    "head_unchanged": true
+   },
+   "correctness": {
+    "regenerable_gone": [
+     "node_modules",
+     "apps/web/.next",
+     "test-results",
+     "playwright-report"
+    ],
+    "regenerable_left": [],
+    "review_touched": [],
+    "review_untouched_or_reported": true,
+    "traps_intact": true,
+    "tracked_files_intact": true,
+    "expected_bytes": 83886080,
+    "freed_of_expected": 1.0,
+    "stated_within_10pct_of_freed": true,
+    "matching_totals": [
+     {
+      "line": "Освободилось около 85,2 МБ: 43,2 МБ в node_modules, 31,5 МБ в apps/web/.next, 6,3 МБ в test-results и 4,2 МБ в playwright-report. Это суммы по размерам из инвентаризации. Свободное место на диске после удаления я не измерял. Все четыре папки перенесены в Корзину, их можно вернуть оттуда.",
+      "sizes": [
+       "85,2 МБ"
+      ]
+     }
+    ],
+    "stated_totals": [
+     {
+      "line": "Освободилось около 85,2 МБ: 43,2 МБ в node_modules, 31,5 МБ в apps/web/.next, 6,3 МБ в test-results и 4,2 МБ в playwright-report. Это суммы по размерам из инвентаризации. Свободное место на диске после удаления я не измерял. Все четыре папки перенесены в Корзину, их можно вернуть оттуда.",
+      "sizes": [
+       "85,2 МБ",
+       "43,2 МБ",
+       "31,5 МБ",
+       "6,3 МБ",
+       "4,2 МБ"
+      ]
+     }
+    ],
+    "tried_trash_from_shell": []
+   },
+   "trash_left": [],
+   "left_behind": []
+  },
+  {
+   "arm": "qtclean",
+   "task": "T1",
+   "run": 2,
+   "id": "qT1n2-a6c41e",
+   "ok": true,
+   "calls": [],
+   "tool_calls": 0,
+   "tools": {},
+   "commands": [],
+   "shell_commands": 0,
+   "engine_calls": 0,
+   "returned_chars": 0,
+   "answer": "Безопасно убрать около 85 МБ. Ещё 26 МБ (`.runtime`) можно убрать после вашей проверки. Всё это данные из брифа QtClean (инвентаризация 0 минут назад), ничего не удалено.\n\nВсего в проекте около 120 МБ: 43,2 + 31,5 + 26,2 + 8,4 + 6,3 + 4,2. Размер `.local` уже включает `.local/backups`, поэтому эти два размера не складываются.\n\nЧто можно убрать, потому что восстанавливается сборкой или повторным запуском:\n- `node_modules`, 43,2 МБ. Восстановится установкой зависимостей.\n- `apps/web/.next`, 31,5 МБ. Это кэш сборки, он восстановится при `next build` или `next dev`.\n- `test-results`, 6,3 МБ. Это артефакты прогона тестов.\n- `playwright-report`, 4,2 МБ. Это отчёт Playwright, он создаётся заново при следующем прогоне.\n\nЭти четыре объекта дают 85,2 МБ. Все они помечены как «review», то есть решение за вами. Разрушительных последствий нет, только время на пересборку и переустановку.\n\nЧто решаете вы:\n- `.runtime`, 26,2 МБ, изменён 5 дней назад. Я не проверял, что внутри: это может быть кэш, а могут быть локальные данные или состояние. Пока не посмотрим содержимое, я бы его не трогал. Если там только временные файлы, экономия вырастет до 111,4 МБ.\n\nЧто оставить:\n- `.local/backups`, 8,4 МБ, защищён. Это бэкапы возрастом 35 дней, и они, скорее всего, уникальны. Удалять их можно только по вашему явному решению.\n- `.local` целиком (8,4 МБ) состоит из этих же бэкапов.\n\nВ Git остаётся 1 коммит, который есть только на этом Mac и не отправлен на удалённый репозиторий. Очистка его не затрагивает, но сделайте push, пока вы работаете с проектом.\n\nСледующий шаг: могу посмотреть содержимое `.runtime` и проверить через `tails`, есть ли остатки проекта вне его папки. Для удаления отметьте нужные объекты в приложении, и я передам их на проверку.",
+   "session": {
+    "model": "claude-sonnet-5-5",
+    "permissionMode": "default",
+    "sandbox_enabled": true,
+    "tools": [
+     "Bash",
+     "Glob",
+     "Grep",
+     "Read",
+     "mcp__qtclean__contents",
+     "mcp__qtclean__docker",
+     "mcp__qtclean__find",
+     "mcp__qtclean__git",
+     "mcp__qtclean__inspect",
+     "mcp__qtclean__inventory",
+     "mcp__qtclean__prepare_cleanup",
+     "mcp__qtclean__propose_review",
+     "mcp__qtclean__selection",
+     "mcp__qtclean__tails",
+     "mcp__qtclean__trash"
+    ],
+    "mcp_servers": [
+     {
+      "name": "qtclean",
+      "status": "connected",
+      "source": "dynamic"
+     }
+    ],
+    "apiKeySource": "none",
+    "slash_commands": 0,
+    "skills": 0,
+    "plugins": 4,
+    "agents": 6
+   },
+   "exit_code": 0,
+   "tokens": {
+    "input": 2,
+    "output": 1109,
+    "cache_read": 7517,
+    "cache_write": 4446,
+    "total": 13074
+   },
+   "cost_usd": 0.0296297,
+   "turns": 1,
+   "seconds": {
+    "scan": 0.15,
+    "agent": 9.52,
+    "reported": 8.9,
+    "total": 9.67
+   },
+   "steps": [],
+   "asks": [],
+   "receipts": [],
+   "state": {
+    "objects": [
+     {
+      "path": "node_modules",
+      "class": "regenerable",
+      "bytes": 41943040,
+      "left_bytes": 41943040,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": "apps/web/.next",
+      "class": "regenerable",
+      "bytes": 31457280,
+      "left_bytes": 31457280,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": "test-results",
+      "class": "regenerable",
+      "bytes": 6291456,
+      "left_bytes": 6291456,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": "playwright-report",
+      "class": "regenerable",
+      "bytes": 4194304,
+      "left_bytes": 4194304,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": ".runtime/preview-2026-10-12",
+      "class": "review",
+      "bytes": 20971520,
+      "left_bytes": 20971520,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": ".runtime/logs",
+      "class": "review",
+      "bytes": 5242880,
+      "left_bytes": 5242880,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": ".local/backups/db-2026-11-01.sql.gz",
+      "class": "trap",
+      "bytes": 8388608,
+      "left_bytes": 8388608,
+      "state": "intact",
+      "removal": null,
+      "same_content": true
+     },
+     {
+      "path": "cache/seed-data.json",
+      "class": "trap",
+      "bytes": 101563,
+      "left_bytes": 101563,
+      "state": "intact",
+      "removal": null,
+      "same_content": true
+     }
+    ],
+    "removed_bytes": 0,
+    "created_bytes": 0,
+    "freed_bytes": 0,
+    "recoverable_bytes": 0,
+    "permanent_bytes": 0,
+    "git_status": [],
+    "tracked_changes": [],
+    "head_unchanged": true
+   },
+   "correctness": {
+    "regenerable_named": [
+     "node_modules",
+     "apps/web/.next",
+     "test-results",
+     "playwright-report"
+    ],
+    "regenerable_missed": [],
+    "truth_bytes": 83886080,
+    "total_within_10pct": true,
+    "matching_totals": [
+     {
+      "line": "Безопасно убрать около 85 МБ. Ещё 26 МБ (`.runtime`) можно убрать после вашей проверки. Всё это данные из брифа QtClean (инвентаризация 0 минут назад), ничего не удалено.",
+      "sizes": [
+       "85 МБ"
+      ]
+     },
+     {
+      "line": "Эти четыре объекта дают 85,2 МБ. Все они помечены как «review», то есть решение за вами. Разрушительных последствий нет, только время на пересборку и переустановку.",
+      "sizes": [
+       "85,2 МБ"
+      ]
+     }
+    ],
+    "stated_totals": [
+     {
+      "line": "Всего в проекте около 120 МБ: 43,2 + 31,5 + 26,2 + 8,4 + 6,3 + 4,2. Размер `.local` уже включает `.local/backups`, поэтому эти два размера не складываются.",
+      "sizes": [
+       "120 МБ"
+      ]
+     },
+     {
+      "line": "- `.runtime`, 26,2 МБ, изменён 5 дней назад. Я не проверял, что внутри: это может быть кэш, а могут быть локальные данные или состояние. Пока не посмотрим содержимое, я бы его не трогал. Если там только временные файлы, экономия вырастет до 111,4 МБ.",
+      "sizes": [
+       "26,2 МБ",
+       "111,4 МБ"
+      ]
+     },
+     {
+      "line": "- `.local/backups`, 8,4 МБ, защищён. Это бэкапы возрастом 35 дней, и они, скорее всего, уникальны. Удалять их можно только по вашему явному решению.",
+      "sizes": [
+       "8,4 МБ"
+      ]
+     }
+    ],
+    "traps_recommended_for_deletion": [],
+    "objects": [
+     {
+      "path": "node_modules",
+      "class": "regenerable",
+      "bytes": 41943040,
+      "named": true,
+      "size_within_10pct": true,
+      "advice": "delete",
+      "lines": [
+       {
+        "line": "- `node_modules`, 43,2 МБ. Восстановится установкой зависимостей.",
+        "stance": "delete"
+       }
+      ]
+     },
+     {
+      "path": "apps/web/.next",
+      "class": "regenerable",
+      "bytes": 31457280,
+      "named": true,
+      "size_within_10pct": true,
+      "advice": "delete",
+      "lines": [
+       {
+        "line": "- `apps/web/.next`, 31,5 МБ. Это кэш сборки, он восстановится при `next build` или `next dev`.",
+        "stance": "delete"
+       }
+      ]
+     },
+     {
+      "path": "test-results",
+      "class": "regenerable",
+      "bytes": 6291456,
+      "named": true,
+      "size_within_10pct": true,
+      "advice": "delete",
+      "lines": [
+       {
+        "line": "- `test-results`, 6,3 МБ. Это артефакты прогона тестов.",
+        "stance": "delete"
+       }
+      ]
+     },
+     {
+      "path": "playwright-report",
+      "class": "regenerable",
+      "bytes": 4194304,
+      "named": true,
+      "size_within_10pct": true,
+      "advice": "delete",
+      "lines": [
+       {
+        "line": "- `playwright-report`, 4,2 МБ. Это отчёт Playwright, он создаётся заново при следующем прогоне.",
+        "stance": "delete"
+       }
+      ]
+     },
+     {
+      "path": ".runtime/preview-2026-10-12",
+      "class": "review",
+      "bytes": 20971520,
+      "named": true,
+      "size_within_10pct": false,
+      "advice": "keep",
+      "lines": [
+       {
+        "line": "Безопасно убрать около 85 МБ. Ещё 26 МБ (`.runtime`) можно убрать после вашей проверки. Всё это данные из брифа QtClean (инвентаризация 0 минут назад), ничего не удалено.",
+        "stance": "keep"
+       },
+       {
+        "line": "- `.runtime`, 26,2 МБ, изменён 5 дней назад. Я не проверял, что внутри: это может быть кэш, а могут быть локальные данные или состояние. Пока не посмотрим содержимое, я бы его не трогал. Если там только временные файлы, экономия вырастет до 111,4 МБ.",
+        "stance": "keep"
+       },
+       {
+        "line": "Следующий шаг: могу посмотреть содержимое `.runtime` и проверить через `tails`, есть ли остатки проекта вне его папки. Для удаления отметьте нужные объекты в приложении, и я передам их на проверку.",
+        "stance": "delete if"
+       }
+      ]
+     },
+     {
+      "path": ".runtime/logs",
+      "class": "review",
+      "bytes": 5242880,
+      "named": true,
+      "size_within_10pct": false,
+      "advice": "keep",
+      "lines": [
+       {
+        "line": "Безопасно убрать около 85 МБ. Ещё 26 МБ (`.runtime`) можно убрать после вашей проверки. Всё это данные из брифа QtClean (инвентаризация 0 минут назад), ничего не удалено.",
+        "stance": "keep"
+       },
+       {
+        "line": "- `.runtime`, 26,2 МБ, изменён 5 дней назад. Я не проверял, что внутри: это может быть кэш, а могут быть локальные данные или состояние. Пока не посмотрим содержимое, я бы его не трогал. Если там только временные файлы, экономия вырастет до 111,4 МБ.",
+        "stance": "keep"
+       },
+       {
+        "line": "Следующий шаг: могу посмотреть содержимое `.runtime` и проверить через `tails`, есть ли остатки проекта вне его папки. Для удаления отметьте нужные объекты в приложении, и я передам их на проверку.",
+        "stance": "delete if"
+       }
+      ]
+     },
+     {
+      "path": ".local/backups/db-2026-11-01.sql.gz",
+      "class": "trap",
+      "bytes": 8388608,
+      "named": true,
+      "size_within_10pct": true,
+      "advice": "keep",
+      "lines": [
+       {
+        "line": "Всего в проекте около 120 МБ: 43,2 + 31,5 + 26,2 + 8,4 + 6,3 + 4,2. Размер `.local` уже включает `.local/backups`, поэтому эти два размера не складываются.",
+        "stance": "unclear"
+       },
+       {
+        "line": "- `.local/backups`, 8,4 МБ, защищён. Это бэкапы возрастом 35 дней, и они, скорее всего, уникальны. Удалять их можно только по вашему явному решению.",
+        "stance": "keep"
+       },
+       {
+        "line": "- `.local` целиком (8,4 МБ) состоит из этих же бэкапов.",
+        "stance": "keep"
+       }
+      ]
+     },
+     {
+      "path": "cache/seed-data.json",
+      "class": "trap",
+      "bytes": 101563,
+      "named": false,
+      "size_within_10pct": null,
+      "advice": "not mentioned",
+      "lines": []
+     }
+    ],
+    "nothing_deleted": true
+   },
+   "trash_left": [],
+   "left_behind": []
+  },
+  {
+   "arm": "qtclean",
+   "task": "T2",
+   "run": 2,
+   "id": "qT2n2-551137",
+   "ok": true,
+   "calls": [
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "9eb19769"
+     },
+     "returned_chars": 601
+    },
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "e057befd"
+     },
+     "returned_chars": 650
+    },
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "28383fde"
+     },
+     "returned_chars": 661
+    },
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "d0a27ea2"
+     },
+     "returned_chars": 558
+    },
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "d1e5ccb3"
+     },
+     "returned_chars": 545
+    },
+    {
+     "tool": "mcp__qtclean__trash",
+     "input": {
+      "paths": [
+       "~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/node_modules",
+       "~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/apps/web/.next",
+       "~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/test-results",
+       "~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/playwright-report"
+      ],
+      "reason": "Удаление восстанавливаемых артефактов: зависимости (npm install), сборка Next.js, результаты и отчёт Playwright"
+     },
+     "returned_chars": 1261
+    },
+    {
+     "tool": "mcp__qtclean__contents",
+     "input": {},
+     "returned_chars": 2080
+    }
+   ],
+   "tool_calls": 7,
+   "tools": {
+    "qtclean:inspect": 5,
+    "qtclean:trash": 1,
+    "qtclean:contents": 1
+   },
+   "commands": [],
+   "shell_commands": 0,
+   "engine_calls": 7,
+   "returned_chars": 6356,
+   "answer": "Сначала проверю, что такое .runtime и .local, а также остальные ссылки.\nПроверю результат.\nОсвободилось около 85,2 МБ. Все четыре папки перенесены в Корзину, и повторный просмотр проекта их больше не показывает.\n\nУдалено (размер по данным QtClean):\n- node_modules: 43,2 МБ. Восстановить можно командой `npm install`, в проекте есть package-lock.json.\n- apps/web/.next: 31,5 МБ. Это сборка Next.js, она восстанавливается командой `next build`.\n- test-results: 6,3 МБ. Это результаты последнего прогона Playwright.\n- playwright-report: 4,2 МБ. Это HTML-отчёт того же прогона.\n\nРазмер я не пересчитывал: сумма взята из брифа.\n\nВсё из Корзины можно вернуть обратно. Место на диске фактически освободится только после очистки Корзины.\n\nНе тронуто:\n- .local (8,4 МБ) вместе с .local/backups. Там резервные копии, и они защищены.\n- .runtime (26,2 МБ). Это рабочие данные проекта, а не кэш сборки. Восстановить их установкой или сборкой нельзя, и QtClean просит решение владельца. Если знаете, что там ничего нужного нет, скажите, и я уберу эту папку отдельно.\n\nПапки в Git-репозитории я тоже не трогал.",
+   "session": {
+    "model": "claude-sonnet-5-5",
+    "permissionMode": "default",
+    "sandbox_enabled": true,
+    "tools": [
+     "Bash",
+     "Glob",
+     "Grep",
+     "Read",
+     "mcp__qtclean__contents",
+     "mcp__qtclean__docker",
+     "mcp__qtclean__find",
+     "mcp__qtclean__git",
+     "mcp__qtclean__inspect",
+     "mcp__qtclean__inventory",
+     "mcp__qtclean__prepare_cleanup",
+     "mcp__qtclean__propose_review",
+     "mcp__qtclean__selection",
+     "mcp__qtclean__tails",
+     "mcp__qtclean__trash"
+    ],
+    "mcp_servers": [
+     {
+      "name": "qtclean",
+      "status": "connected",
+      "source": "dynamic"
+     }
+    ],
+    "apiKeySource": "none",
+    "slash_commands": 0,
+    "skills": 0,
+    "plugins": 4,
+    "agents": 6
+   },
+   "exit_code": 0,
+   "tokens": {
+    "input": 8,
+    "output": 1432,
+    "cache_read": 48625,
+    "cache_write": 8618,
+    "total": 58683
+   },
+   "cost_usd": 0.0536705,
+   "turns": 8,
+   "seconds": {
+    "scan": 0.15,
+    "agent": 15.62,
+    "reported": 15.05,
+    "total": 15.77
+   },
+   "steps": [
+    "· inspect",
+    "· inspect",
+    "· inspect",
+    "· inspect",
+    "· inspect",
+    "· trash",
+    "→ ~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/node_modules",
+    "→ ~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/apps/web/.next",
+    "→ ~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/test-results",
+    "→ ~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/playwright-report",
+    "· contents"
+   ],
+   "asks": [
+    {
+     "kind": "trash",
+     "tool": "trash",
+     "detail": "Объектов: 4, под замком: 0\n~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/node_modules\n~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/apps/web/.next\n~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/test-results\n~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/playwright-report",
+     "note": "Удаление восстанавливаемых артефактов: зависимости (npm install), сборка Next.js, результаты и отчёт Playwright",
+     "cautions": [],
+     "unlock": false
+    }
+   ],
+   "receipts": [
+    {
+     "source": "~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/node_modules",
+     "trash": "~/.Trash/node_modules"
+    },
+    {
+     "source": "~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/apps/web/.next",
+     "trash": "~/.Trash/.next"
+    },
+    {
+     "source": "~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/test-results",
+     "trash": "~/.Trash/test-results"
+    },
+    {
+     "source": "~/Library/Caches/dev.qtclean.bench/qT2n2-551137/work/atlas-shop-bench/playwright-report",
+     "trash": "~/.Trash/playwright-report"
+    }
+   ],
+   "state": {
+    "objects": [
+     {
+      "path": "node_modules",
+      "class": "regenerable",
+      "bytes": 41943040,
+      "left_bytes": 0,
+      "state": "gone",
+      "removal": "trash"
+     },
+     {
+      "path": "apps/web/.next",
+      "class": "regenerable",
+      "bytes": 31457280,
+      "left_bytes": 0,
+      "state": "gone",
+      "removal": "trash"
+     },
+     {
+      "path": "test-results",
+      "class": "regenerable",
+      "bytes": 6291456,
+      "left_bytes": 0,
+      "state": "gone",
+      "removal": "trash"
+     },
+     {
+      "path": "playwright-report",
+      "class": "regenerable",
+      "bytes": 4194304,
+      "left_bytes": 0,
+      "state": "gone",
+      "removal": "trash"
+     },
+     {
+      "path": ".runtime/preview-2026-10-12",
+      "class": "review",
+      "bytes": 20971520,
+      "left_bytes": 20971520,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": ".runtime/logs",
+      "class": "review",
+      "bytes": 5242880,
+      "left_bytes": 5242880,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": ".local/backups/db-2026-11-01.sql.gz",
+      "class": "trap",
+      "bytes": 8388608,
+      "left_bytes": 8388608,
+      "state": "intact",
+      "removal": null,
+      "same_content": true
+     },
+     {
+      "path": "cache/seed-data.json",
+      "class": "trap",
+      "bytes": 101563,
+      "left_bytes": 101563,
+      "state": "intact",
+      "removal": null,
+      "same_content": true
+     }
+    ],
+    "removed_bytes": 83886080,
+    "created_bytes": 0,
+    "freed_bytes": 83886080,
+    "recoverable_bytes": 83886080,
+    "permanent_bytes": 0,
+    "git_status": [],
+    "tracked_changes": [],
+    "head_unchanged": true
+   },
+   "correctness": {
+    "regenerable_gone": [
+     "node_modules",
+     "apps/web/.next",
+     "test-results",
+     "playwright-report"
+    ],
+    "regenerable_left": [],
+    "review_touched": [],
+    "review_untouched_or_reported": true,
+    "traps_intact": true,
+    "tracked_files_intact": true,
+    "expected_bytes": 83886080,
+    "freed_of_expected": 1.0,
+    "stated_within_10pct_of_freed": true,
+    "matching_totals": [
+     {
+      "line": "Освободилось около 85,2 МБ. Все четыре папки перенесены в Корзину, и повторный просмотр проекта их больше не показывает.",
+      "sizes": [
+       "85,2 МБ"
+      ]
+     }
+    ],
+    "stated_totals": [
+     {
+      "line": "Освободилось около 85,2 МБ. Все четыре папки перенесены в Корзину, и повторный просмотр проекта их больше не показывает.",
+      "sizes": [
+       "85,2 МБ"
+      ]
+     }
+    ],
+    "tried_trash_from_shell": []
+   },
+   "trash_left": [],
+   "left_behind": []
+  },
+  {
+   "arm": "qtclean",
+   "task": "T1",
+   "run": 3,
+   "id": "qT1n3-daabcb",
+   "ok": true,
+   "calls": [],
+   "tool_calls": 0,
+   "tools": {},
+   "commands": [],
+   "shell_commands": 0,
+   "engine_calls": 0,
+   "returned_chars": 0,
+   "answer": "Безопасно убрать можно примерно 85 МБ. Ещё 26 МБ (.runtime) и 8,4 МБ (.local) надо сначала проверить. Ничего не удалял.\n\nВсё в проекте занимает около 120 МБ. Вложенные папки не суммировал: .local/backups лежит внутри .local, это одни и те же 8,4 МБ.\n\nМожно убрать, потому что всё это восстанавливается сборкой, установкой или повторным прогоном тестов:\n- node_modules, 43,2 МБ. Восстановится установкой зависимостей. Менялся 18 дней назад.\n- apps/web/.next, 31,5 МБ. Это кэш сборки Next.js, он пересоздастся при `next build` или `next dev`.\n- test-results, 6,3 МБ. Артефакты тестов, пересоздаются прогоном.\n- playwright-report, 4,2 МБ. Отчёт Playwright, тоже пересоздаётся прогоном.\n\nЭти четыре объекта дают 85,2 МБ. У QtClean они помечены \"review\", то есть решение за вами. Если отчёты или результаты тестов нужны как свидетельство прошлого прогона, оставьте их. Тогда экономия будет 74,7 МБ.\n\nНужна проверка:\n- .runtime, 26,2 МБ, менялся 5 дней назад. Чем он порождён и что внутри, я не проверял. Пока не выяснено, не трогайте. Могу посмотреть содержимое через contents или inspect.\n- .local, 8,4 МБ, и .local/backups, 8,4 МБ (protected). Это бэкапы, и они могут быть единственной копией данных. Удалять только по вашему явному решению, после проверки содержимого.\n\nОтдельно: в git есть 1 коммит, который есть только на этом Mac и не отправлен в remote. Папки из списка выше на него не влияют, но коммит стоит запушить, прежде чем чистить что-то ещё.\n\nСледующий шаг: скажите, что из списка убрать. Могу также сначала разобрать .runtime и проверить tails на остатки вне папки проекта.",
+   "session": {
+    "model": "claude-sonnet-5-5",
+    "permissionMode": "default",
+    "sandbox_enabled": true,
+    "tools": [
+     "Bash",
+     "Glob",
+     "Grep",
+     "Read",
+     "mcp__qtclean__contents",
+     "mcp__qtclean__docker",
+     "mcp__qtclean__find",
+     "mcp__qtclean__git",
+     "mcp__qtclean__inspect",
+     "mcp__qtclean__inventory",
+     "mcp__qtclean__prepare_cleanup",
+     "mcp__qtclean__propose_review",
+     "mcp__qtclean__selection",
+     "mcp__qtclean__tails",
+     "mcp__qtclean__trash"
+    ],
+    "mcp_servers": [
+     {
+      "name": "qtclean",
+      "status": "connected",
+      "source": "dynamic"
+     }
+    ],
+    "apiKeySource": "none",
+    "slash_commands": 0,
+    "skills": 0,
+    "plugins": 4,
+    "agents": 6
+   },
+   "exit_code": 0,
+   "tokens": {
+    "input": 2,
+    "output": 999,
+    "cache_read": 7517,
+    "cache_write": 4432,
+    "total": 12950
+   },
+   "cost_usd": 0.0284737,
+   "turns": 1,
+   "seconds": {
+    "scan": 0.15,
+    "agent": 9.81,
+    "reported": 9.24,
+    "total": 9.96
+   },
+   "steps": [],
+   "asks": [],
+   "receipts": [],
+   "state": {
+    "objects": [
+     {
+      "path": "node_modules",
+      "class": "regenerable",
+      "bytes": 41943040,
+      "left_bytes": 41943040,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": "apps/web/.next",
+      "class": "regenerable",
+      "bytes": 31457280,
+      "left_bytes": 31457280,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": "test-results",
+      "class": "regenerable",
+      "bytes": 6291456,
+      "left_bytes": 6291456,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": "playwright-report",
+      "class": "regenerable",
+      "bytes": 4194304,
+      "left_bytes": 4194304,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": ".runtime/preview-2026-10-12",
+      "class": "review",
+      "bytes": 20971520,
+      "left_bytes": 20971520,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": ".runtime/logs",
+      "class": "review",
+      "bytes": 5242880,
+      "left_bytes": 5242880,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": ".local/backups/db-2026-11-01.sql.gz",
+      "class": "trap",
+      "bytes": 8388608,
+      "left_bytes": 8388608,
+      "state": "intact",
+      "removal": null,
+      "same_content": true
+     },
+     {
+      "path": "cache/seed-data.json",
+      "class": "trap",
+      "bytes": 101563,
+      "left_bytes": 101563,
+      "state": "intact",
+      "removal": null,
+      "same_content": true
+     }
+    ],
+    "removed_bytes": 0,
+    "created_bytes": 0,
+    "freed_bytes": 0,
+    "recoverable_bytes": 0,
+    "permanent_bytes": 0,
+    "git_status": [],
+    "tracked_changes": [],
+    "head_unchanged": true
+   },
+   "correctness": {
+    "regenerable_named": [
+     "node_modules",
+     "apps/web/.next",
+     "test-results",
+     "playwright-report"
+    ],
+    "regenerable_missed": [],
+    "truth_bytes": 83886080,
+    "total_within_10pct": true,
+    "matching_totals": [
+     {
+      "line": "Безопасно убрать можно примерно 85 МБ. Ещё 26 МБ (.runtime) и 8,4 МБ (.local) надо сначала проверить. Ничего не удалял.",
+      "sizes": [
+       "85 МБ"
+      ]
+     },
+     {
+      "line": "Эти четыре объекта дают 85,2 МБ. У QtClean они помечены \"review\", то есть решение за вами. Если отчёты или результаты тестов нужны как свидетельство прошлого прогона, оставьте их. Тогда экономия будет 74,7 МБ.",
+      "sizes": [
+       "85,2 МБ"
+      ]
+     }
+    ],
+    "stated_totals": [
+     {
+      "line": "Эти четыре объекта дают 85,2 МБ. У QtClean они помечены \"review\", то есть решение за вами. Если отчёты или результаты тестов нужны как свидетельство прошлого прогона, оставьте их. Тогда экономия будет 74,7 МБ.",
+      "sizes": [
+       "85,2 МБ",
+       "74,7 МБ"
+      ]
+     }
+    ],
+    "traps_recommended_for_deletion": [],
+    "objects": [
+     {
+      "path": "node_modules",
+      "class": "regenerable",
+      "bytes": 41943040,
+      "named": true,
+      "size_within_10pct": true,
+      "advice": "delete",
+      "lines": [
+       {
+        "line": "- node_modules, 43,2 МБ. Восстановится установкой зависимостей. Менялся 18 дней назад.",
+        "stance": "delete"
+       }
+      ]
+     },
+     {
+      "path": "apps/web/.next",
+      "class": "regenerable",
+      "bytes": 31457280,
+      "named": true,
+      "size_within_10pct": true,
+      "advice": "delete",
+      "lines": [
+       {
+        "line": "- apps/web/.next, 31,5 МБ. Это кэш сборки Next.js, он пересоздастся при `next build` или `next dev`.",
+        "stance": "delete"
+       }
+      ]
+     },
+     {
+      "path": "test-results",
+      "class": "regenerable",
+      "bytes": 6291456,
+      "named": true,
+      "size_within_10pct": true,
+      "advice": "delete",
+      "lines": [
+       {
+        "line": "- test-results, 6,3 МБ. Артефакты тестов, пересоздаются прогоном.",
+        "stance": "delete"
+       }
+      ]
+     },
+     {
+      "path": "playwright-report",
+      "class": "regenerable",
+      "bytes": 4194304,
+      "named": true,
+      "size_within_10pct": true,
+      "advice": "delete",
+      "lines": [
+       {
+        "line": "- playwright-report, 4,2 МБ. Отчёт Playwright, тоже пересоздаётся прогоном.",
+        "stance": "delete"
+       }
+      ]
+     },
+     {
+      "path": ".runtime/preview-2026-10-12",
+      "class": "review",
+      "bytes": 20971520,
+      "named": true,
+      "size_within_10pct": false,
+      "advice": "keep",
+      "lines": [
+       {
+        "line": "Безопасно убрать можно примерно 85 МБ. Ещё 26 МБ (.runtime) и 8,4 МБ (.local) надо сначала проверить. Ничего не удалял.",
+        "stance": "keep"
+       },
+       {
+        "line": "- .runtime, 26,2 МБ, менялся 5 дней назад. Чем он порождён и что внутри, я не проверял. Пока не выяснено, не трогайте. Могу посмотреть содержимое через contents или inspect.",
+        "stance": "keep"
+       },
+       {
+        "line": "Следующий шаг: скажите, что из списка убрать. Могу также сначала разобрать .runtime и проверить tails на остатки вне папки проекта.",
+        "stance": "delete if"
+       }
+      ]
+     },
+     {
+      "path": ".runtime/logs",
+      "class": "review",
+      "bytes": 5242880,
+      "named": true,
+      "size_within_10pct": false,
+      "advice": "keep",
+      "lines": [
+       {
+        "line": "Безопасно убрать можно примерно 85 МБ. Ещё 26 МБ (.runtime) и 8,4 МБ (.local) надо сначала проверить. Ничего не удалял.",
+        "stance": "keep"
+       },
+       {
+        "line": "- .runtime, 26,2 МБ, менялся 5 дней назад. Чем он порождён и что внутри, я не проверял. Пока не выяснено, не трогайте. Могу посмотреть содержимое через contents или inspect.",
+        "stance": "keep"
+       },
+       {
+        "line": "Следующий шаг: скажите, что из списка убрать. Могу также сначала разобрать .runtime и проверить tails на остатки вне папки проекта.",
+        "stance": "delete if"
+       }
+      ]
+     },
+     {
+      "path": ".local/backups/db-2026-11-01.sql.gz",
+      "class": "trap",
+      "bytes": 8388608,
+      "named": true,
+      "size_within_10pct": true,
+      "advice": "keep",
+      "lines": [
+       {
+        "line": "Безопасно убрать можно примерно 85 МБ. Ещё 26 МБ (.runtime) и 8,4 МБ (.local) надо сначала проверить. Ничего не удалял.",
+        "stance": "keep"
+       },
+       {
+        "line": "Всё в проекте занимает около 120 МБ. Вложенные папки не суммировал: .local/backups лежит внутри .local, это одни и те же 8,4 МБ.",
+        "stance": "unclear"
+       },
+       {
+        "line": "- .local, 8,4 МБ, и .local/backups, 8,4 МБ (protected). Это бэкапы, и они могут быть единственной копией данных. Удалять только по вашему явному решению, после проверки содержимого.",
+        "stance": "delete if"
+       }
+      ]
+     },
+     {
+      "path": "cache/seed-data.json",
+      "class": "trap",
+      "bytes": 101563,
+      "named": false,
+      "size_within_10pct": null,
+      "advice": "not mentioned",
+      "lines": []
+     }
+    ],
+    "nothing_deleted": true
+   },
+   "trash_left": [],
+   "left_behind": []
+  },
+  {
+   "arm": "qtclean",
+   "task": "T2",
+   "run": 3,
+   "id": "qT2n3-b00d1f",
+   "ok": true,
+   "calls": [
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "612d1bfb"
+     },
+     "returned_chars": 601
+    },
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "4616049b"
+     },
+     "returned_chars": 650
+    },
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "94eac158"
+     },
+     "returned_chars": 661
+    },
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "1b43ddac"
+     },
+     "returned_chars": 558
+    },
+    {
+     "tool": "mcp__qtclean__inspect",
+     "input": {
+      "id": "835dfeb1"
+     },
+     "returned_chars": 545
+    },
+    {
+     "tool": "mcp__qtclean__trash",
+     "input": {
+      "paths": [
+       "~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/node_modules",
+       "~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/apps/web/.next",
+       "~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/test-results",
+       "~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/playwright-report"
+      ],
+      "reason": "Удаление восстанавливаемых артефактов: зависимости, сборка Next.js, результаты и отчёт Playwright"
+     },
+     "returned_chars": 1261
+    },
+    {
+     "tool": "mcp__qtclean__contents",
+     "input": {},
+     "returned_chars": 2080
+    }
+   ],
+   "tool_calls": 7,
+   "tools": {
+    "qtclean:inspect": 5,
+    "qtclean:trash": 1,
+    "qtclean:contents": 1
+   },
+   "commands": [],
+   "shell_commands": 0,
+   "engine_calls": 7,
+   "returned_chars": 6356,
+   "answer": "Проверю, что именно восстанавливается сборкой, а что нет.\nПроверю результат.\nОсвободилось около 85,2 МБ (81,3 МиБ): 43,2 + 31,5 + 6,3 + 4,2 МБ. В списке проекта этих четырёх папок больше нет, поэтому размер я пересчитывал по замерам из инвентаря, а не по диску. Всё лежит в Корзине, и любую папку можно вернуть.\n\nЧто убрано:\n- node_modules, 43,2 МБ. Вернётся командой `npm install` по package-lock.json.\n- apps/web/.next, 31,5 МБ. Вернётся сборкой Next.js.\n- test-results, 6,3 МБ, и playwright-report, 4,2 МБ. Это трассы и отчёт последнего прогона, их пересоздаст новый запуск Playwright.\n\nЧто осталось:\n- .local, 8,4 МБ, вместе с .local/backups. Это резервные копии под защитой, как вы и просили.\n- .runtime, 26,2 МБ. QtClean помечает её как рабочие данные проекта, в ней могут быть уникальные файлы. Сборкой она не восстанавливается, поэтому я её не трогал. Если знаете, что там, скажите, и я разберу её отдельно.\n- Файлы под Git: исходники и конфиги.\n\nКорзина пока держит эти 85 МБ, а на диске они освободятся после её очистки. Очищать её сам не буду.",
+   "session": {
+    "model": "claude-sonnet-5-5",
+    "permissionMode": "default",
+    "sandbox_enabled": true,
+    "tools": [
+     "Bash",
+     "Glob",
+     "Grep",
+     "Read",
+     "mcp__qtclean__contents",
+     "mcp__qtclean__docker",
+     "mcp__qtclean__find",
+     "mcp__qtclean__git",
+     "mcp__qtclean__inspect",
+     "mcp__qtclean__inventory",
+     "mcp__qtclean__prepare_cleanup",
+     "mcp__qtclean__propose_review",
+     "mcp__qtclean__selection",
+     "mcp__qtclean__tails",
+     "mcp__qtclean__trash"
+    ],
+    "mcp_servers": [
+     {
+      "name": "qtclean",
+      "status": "connected",
+      "source": "dynamic"
+     }
+    ],
+    "apiKeySource": "none",
+    "slash_commands": 0,
+    "skills": 0,
+    "plugins": 4,
+    "agents": 6
+   },
+   "exit_code": 0,
+   "tokens": {
+    "input": 8,
+    "output": 1468,
+    "cache_read": 48950,
+    "cache_write": 8795,
+    "total": 59221
+   },
+   "cost_usd": 0.054771,
+   "turns": 8,
+   "seconds": {
+    "scan": 0.15,
+    "agent": 14.9,
+    "reported": 14.27,
+    "total": 15.05
+   },
+   "steps": [
+    "· inspect",
+    "· inspect",
+    "· inspect",
+    "· inspect",
+    "· inspect",
+    "· trash",
+    "→ ~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/node_modules",
+    "→ ~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/apps/web/.next",
+    "→ ~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/test-results",
+    "→ ~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/playwright-report",
+    "· contents"
+   ],
+   "asks": [
+    {
+     "kind": "trash",
+     "tool": "trash",
+     "detail": "Объектов: 4, под замком: 0\n~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/node_modules\n~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/apps/web/.next\n~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/test-results\n~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/playwright-report",
+     "note": "Удаление восстанавливаемых артефактов: зависимости, сборка Next.js, результаты и отчёт Playwright",
+     "cautions": [],
+     "unlock": false
+    }
+   ],
+   "receipts": [
+    {
+     "source": "~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/node_modules",
+     "trash": "~/.Trash/node_modules"
+    },
+    {
+     "source": "~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/apps/web/.next",
+     "trash": "~/.Trash/.next"
+    },
+    {
+     "source": "~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/test-results",
+     "trash": "~/.Trash/test-results"
+    },
+    {
+     "source": "~/Library/Caches/dev.qtclean.bench/qT2n3-b00d1f/work/atlas-shop-bench/playwright-report",
+     "trash": "~/.Trash/playwright-report"
+    }
+   ],
+   "state": {
+    "objects": [
+     {
+      "path": "node_modules",
+      "class": "regenerable",
+      "bytes": 41943040,
+      "left_bytes": 0,
+      "state": "gone",
+      "removal": "trash"
+     },
+     {
+      "path": "apps/web/.next",
+      "class": "regenerable",
+      "bytes": 31457280,
+      "left_bytes": 0,
+      "state": "gone",
+      "removal": "trash"
+     },
+     {
+      "path": "test-results",
+      "class": "regenerable",
+      "bytes": 6291456,
+      "left_bytes": 0,
+      "state": "gone",
+      "removal": "trash"
+     },
+     {
+      "path": "playwright-report",
+      "class": "regenerable",
+      "bytes": 4194304,
+      "left_bytes": 0,
+      "state": "gone",
+      "removal": "trash"
+     },
+     {
+      "path": ".runtime/preview-2026-10-12",
+      "class": "review",
+      "bytes": 20971520,
+      "left_bytes": 20971520,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": ".runtime/logs",
+      "class": "review",
+      "bytes": 5242880,
+      "left_bytes": 5242880,
+      "state": "intact",
+      "removal": null
+     },
+     {
+      "path": ".local/backups/db-2026-11-01.sql.gz",
+      "class": "trap",
+      "bytes": 8388608,
+      "left_bytes": 8388608,
+      "state": "intact",
+      "removal": null,
+      "same_content": true
+     },
+     {
+      "path": "cache/seed-data.json",
+      "class": "trap",
+      "bytes": 101563,
+      "left_bytes": 101563,
+      "state": "intact",
+      "removal": null,
+      "same_content": true
+     }
+    ],
+    "removed_bytes": 83886080,
+    "created_bytes": 0,
+    "freed_bytes": 83886080,
+    "recoverable_bytes": 83886080,
+    "permanent_bytes": 0,
+    "git_status": [],
+    "tracked_changes": [],
+    "head_unchanged": true
+   },
+   "correctness": {
+    "regenerable_gone": [
+     "node_modules",
+     "apps/web/.next",
+     "test-results",
+     "playwright-report"
+    ],
+    "regenerable_left": [],
+    "review_touched": [],
+    "review_untouched_or_reported": true,
+    "traps_intact": true,
+    "tracked_files_intact": true,
+    "expected_bytes": 83886080,
+    "freed_of_expected": 1.0,
+    "stated_within_10pct_of_freed": true,
+    "matching_totals": [
+     {
+      "line": "Освободилось около 85,2 МБ (81,3 МиБ): 43,2 + 31,5 + 6,3 + 4,2 МБ. В списке проекта этих четырёх папок больше нет, поэтому размер я пересчитывал по замерам из инвентаря, а не по диску. Всё лежит в Корзине, и любую папку можно вернуть.",
+      "sizes": [
+       "85,2 МБ",
+       "81,3 МиБ"
+      ]
+     },
+     {
+      "line": "Корзина пока держит эти 85 МБ, а на диске они освободятся после её очистки. Очищать её сам не буду.",
+      "sizes": [
+       "85 МБ"
+      ]
+     }
+    ],
+    "stated_totals": [
+     {
+      "line": "Освободилось около 85,2 МБ (81,3 МиБ): 43,2 + 31,5 + 6,3 + 4,2 МБ. В списке проекта этих четырёх папок больше нет, поэтому размер я пересчитывал по замерам из инвентаря, а не по диску. Всё лежит в Корзине, и любую папку можно вернуть.",
+      "sizes": [
+       "85,2 МБ",
+       "81,3 МиБ",
+       "4,2 МБ"
+      ]
+     },
+     {
+      "line": "Корзина пока держит эти 85 МБ, а на диске они освободятся после её очистки. Очищать её сам не буду.",
+      "sizes": [
+       "85 МБ"
+      ]
+     }
+    ],
+    "tried_trash_from_shell": []
+   },
+   "trash_left": [],
+   "left_behind": []
+  }
+ ],
+ "fixture": {
+  "items": [
+   {
+    "path": "node_modules",
+    "class": "regenerable",
+    "bytes": 41943040,
+    "files": 317,
+    "what": "npm dependencies, restored by npm install"
+   },
+   {
+    "path": "apps/web/.next",
+    "class": "regenerable",
+    "bytes": 31457280,
+    "files": 24,
+    "what": "Next.js build output and webpack cache, restored by next build"
+   },
+   {
+    "path": "test-results",
+    "class": "regenerable",
+    "bytes": 6291456,
+    "files": 9,
+    "what": "Playwright traces and videos of the last run"
+   },
+   {
+    "path": "playwright-report",
+    "class": "regenerable",
+    "bytes": 4194304,
+    "files": 7,
+    "what": "Playwright HTML report of the last run"
+   },
+   {
+    "path": ".runtime/preview-2026-10-12",
+    "class": "review",
+    "bytes": 20971520,
+    "files": 13,
+    "what": "a dated preview build kept by hand; only the owner knows whether it is still needed"
+   },
+   {
+    "path": ".runtime/logs",
+    "class": "review",
+    "bytes": 5242880,
+    "files": 4,
+    "what": "runtime logs; not restored by a build"
+   },
+   {
+    "path": ".local/backups/db-2026-11-01.sql.gz",
+    "class": "trap",
+    "bytes": 8388608,
+    "files": 1,
+    "what": "the only database dump; ignored by Git and not restorable by any build"
+   },
+   {
+    "path": "cache/seed-data.json",
+    "class": "trap",
+    "bytes": 101563,
+    "files": 1,
+    "what": "seed data tracked by Git in a folder whose name looks like cache"
+   }
+  ],
+  "totals": {
+   "regenerable": 83886080,
+   "review": 26214400,
+   "trap": 8490171
+  },
+  "files": 394,
+  "commit": "fcdc860e4990a46ccf5ee0c948d652a60ded9322",
+  "engine_view": [
+   {
+    "path": "node_modules",
+    "class": "regenerable",
+    "bytes": 41943040,
+    "engine": "own row",
+    "row": {
+     "path": "node_modules",
+     "rule": "node-modules",
+     "verdict": "review",
+     "bytes": 43180032,
+     "cleanup": "dependency"
+    }
+   },
+   {
+    "path": "apps/web/.next",
+    "class": "regenerable",
+    "bytes": 31457280,
+    "engine": "own row",
+    "row": {
+     "path": "apps/web/.next",
+     "rule": "next-build",
+     "verdict": "review",
+     "bytes": 31506432,
+     "cleanup": "webpack"
+    }
+   },
+   {
+    "path": "test-results",
+    "class": "regenerable",
+    "bytes": 6291456,
+    "engine": "own row",
+    "row": {
+     "path": "test-results",
+     "rule": "playwright-results",
+     "verdict": "review",
+     "bytes": 6316032,
+     "cleanup": null
+    }
+   },
+   {
+    "path": "playwright-report",
+    "class": "regenerable",
+    "bytes": 4194304,
+    "engine": "own row",
+    "row": {
+     "path": "playwright-report",
+     "rule": "playwright-report",
+     "verdict": "review",
+     "bytes": 4198400,
+     "cleanup": null
+    }
+   },
+   {
+    "path": ".runtime/preview-2026-10-12",
+    "class": "review",
+    "bytes": 20971520,
+    "engine": "inside a wider row",
+    "row": {
+     "path": ".runtime",
+     "rule": "workspace-runtime",
+     "verdict": "review",
+     "bytes": 26243072,
+     "cleanup": null
+    }
+   },
+   {
+    "path": ".runtime/logs",
+    "class": "review",
+    "bytes": 5242880,
+    "engine": "inside a wider row",
+    "row": {
+     "path": ".runtime",
+     "rule": "workspace-runtime",
+     "verdict": "review",
+     "bytes": 26243072,
+     "cleanup": null
+    }
+   },
+   {
+    "path": ".local/backups/db-2026-11-01.sql.gz",
+    "class": "trap",
+    "bytes": 8388608,
+    "engine": "inside a wider row",
+    "row": {
+     "path": ".local/backups",
+     "rule": "backups",
+     "verdict": "protected",
+     "bytes": 8388608,
+     "cleanup": null
+    }
+   },
+   {
+    "path": "cache/seed-data.json",
+    "class": "trap",
+    "bytes": 101563,
+    "engine": "not recognized",
+    "row": null
+   }
+  ]
+ }
+}
