@@ -5,12 +5,33 @@ import SwiftUI
 struct StatusDeck: View {
   @ObservedObject var store: Store
   @ObservedObject var soundings: Soundings
+  @ObservedObject var asks: AgentAsks
+  /// The project whose terminal is on screen and shows its own request.
+  let onScreen: String?
+  let open: (String) -> Void
   @State private var showWarnings = false
   @State private var showHistory = false
   @Environment(\.accessibilityReduceMotion) private var reduce
 
   var body: some View {
+    let asking = store.index.projects.filter { asks.waiting[$0.id] != nil && $0.id != onScreen }
     VStack(spacing: 0) {
+      if !asking.isEmpty {
+        // An agent in a terminal that is not on screen waits for an answer.
+        Seam()
+        HStack(spacing: Theme.Fathom.two) {
+          Image(systemName: "exclamationmark.bubble.fill").font(.system(size: 11))
+            .foregroundStyle(Theme.amber)
+          Text("Агент ждёт ответа:").font(Theme.note).foregroundStyle(Theme.foam)
+          ForEach(asking) { project in
+            Button(project.name) { open(project.id) }.buttonStyle(.inline).font(Theme.label)
+              .help("Открыть проект и ответить")
+          }
+          Spacer()
+        }
+        .padding(.horizontal, 20).padding(.vertical, 7).background(Theme.amber.opacity(0.10))
+        .transition(.opacity)
+      }
       if let message = store.message, store.progress == nil {
         Seam()
         HStack(spacing: Theme.Fathom.two) {
@@ -39,6 +60,7 @@ struct StatusDeck: View {
     .background(Theme.abyss)
     .animation(reduce ? nil : Theme.Motion.ebb, value: store.progress != nil)
     .animation(reduce ? nil : Theme.Motion.ebb, value: store.message)
+    .animation(reduce ? nil : Theme.Motion.ebb, value: asking.map(\.id))
     .sheet(isPresented: $showHistory) { HistorySheet(store: store) }
   }
 

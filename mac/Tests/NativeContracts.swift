@@ -7,6 +7,11 @@ enum NativeContracts {
   static func main() async throws {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
+    if ProcessInfo.processInfo.environment["QTCLEAN_TEST_ONLY"] == "agent" {
+      let folder = URL(fileURLWithPath: CommandLine.arguments[1]).deletingLastPathComponent()
+      try await testAgentAsks(shot: folder.appendingPathComponent("agent-waiting.png"))
+      return
+    }
     if ProcessInfo.processInfo.environment["QTCLEAN_TEST_ONLY"] == "gallery" {
       try await testGallery(
         folder: URL(fileURLWithPath: CommandLine.arguments[1]).deletingLastPathComponent())
@@ -176,6 +181,8 @@ enum NativeContracts {
       at: target.deletingLastPathComponent().appendingPathComponent("review-dark.png"))
     try await testGallery(folder: target.deletingLastPathComponent())
     try testDialogJournals()
+    try await testAgentAsks(
+      shot: target.deletingLastPathComponent().appendingPathComponent("agent-waiting.png"))
     if let id = ProcessInfo.processInfo.environment["QTCLEAN_TEST_REVIEW_ID"],
       let f = store.index.items[id], let p = store.index.owners[id]?.first
     {

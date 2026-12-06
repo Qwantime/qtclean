@@ -29,48 +29,12 @@ struct TerminalResources {
   }
 }
 
-/// One request from the agent that changes something on this Mac.
-struct AgentAsk: Decodable, Equatable {
-  let id, kind, tool, detail: String
-  var note: String? = nil
-  var cautions: [String]? = nil
-  var unlock: Bool? = nil
-}
-
 @MainActor
 final class ProjectTerminals: ObservableObject {
-  @Published private(set) var ask: AgentAsk?
-  /// Conversations in which the owner allowed every further request.
-  private var trusted: Set<String> = []
+  /// What the agents of the open terminals ask the owner.
+  let asks = AgentAsks()
   private var journalLines: [String: Int] = [:]
 
-  /// Shows a new request, or answers at once under a standing permission.
-  func pollAsk(_ workspace: Workspace) {
-    let url = workspace.dir.appendingPathComponent("desk.ask")
-    guard let data = try? Data(contentsOf: url),
-      let request = try? JSONDecoder().decode(AgentAsk.self, from: data)
-    else {
-      if ask != nil { ask = nil }
-      return
-    }
-    if AgentClient.access == "full" || trusted.contains(workspace.socket) {
-      write(workspace, id: request.id, allow: true)
-    } else if ask != request {
-      ask = request
-      NSApp.requestUserAttention(.informationalRequest)
-    }
-  }
-  func answer(_ workspace: Workspace, allow: Bool, forConversation: Bool = false) {
-    guard let request = ask else { return }
-    if forConversation { trusted.insert(workspace.socket) }
-    write(workspace, id: request.id, allow: allow)
-    ask = nil
-  }
-  private func write(_ workspace: Workspace, id: String, allow: Bool) {
-    let reply: [String: Any] = ["id": id, "allow": allow]
-    try? JSONSerialization.data(withJSONObject: reply).write(
-      to: workspace.dir.appendingPathComponent("desk.answer"), options: .atomic)
-  }
   /// Moves the agent made through the engine: hide the rows and keep the Finder receipts.
   func collectMoves(_ workspace: Workspace, store: Store) {
     let url = workspace.dir.appendingPathComponent("desk.moved")
@@ -90,6 +54,7 @@ final class ProjectTerminals: ObservableObject {
     let dir: URL
     let socket: String
     let pane: QtbarPane
+    var desk: AgentAsks.Desk { .init(project: project, socket: socket, dir: dir) }
   }
   /// Started dialogs kept while the owner looks at other projects. Each holds an agent process.
   private static let kept = 4
@@ -198,6 +163,7 @@ final class ProjectTerminals: ObservableObject {
         if self.desired == key, issue != self.problem { self.problem = issue }
       }
       workspaces[key] = workspace
+      asks.follow(workspace.desk)
       current = workspace
       staging = nil
       liveSocket = nil
@@ -264,6 +230,7 @@ final class ProjectTerminals: ObservableObject {
   private func discard(_ key: String) {
     notices[key] = nil
     recent.removeAll { $0 == key }
+    asks.forget(key)
     guard let slot = workspaces.removeValue(forKey: key) else { return }
     slot.pane.stateChanged = nil
     slot.pane.detach()

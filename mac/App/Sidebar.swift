@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Sidebar: View {
   @ObservedObject var store: Store
+  @ObservedObject var asks: AgentAsks
   let current: Destination
   let go: (Destination) -> Void
   @State private var projectQuery = ""
@@ -45,6 +46,11 @@ struct Sidebar: View {
                   Text(project.name).font(active ? Theme.strong : Theme.body).lineLimit(1)
                     .foregroundStyle(active ? Theme.foam : Theme.spray)
                   Spacer(minLength: Theme.Fathom.one)
+                  if asks.waiting[project.id] != nil {
+                    Image(systemName: "exclamationmark.bubble.fill").font(.system(size: 11))
+                      .foregroundStyle(Theme.amber).help("Агент ждёт ответа")
+                      .accessibilityLabel("Агент ждёт ответа")
+                  }
                   if weight > 0 {
                     Text(Finding.format(weight)).font(Theme.sounding(11, .medium)).lineLimit(1)
                       .foregroundStyle(active ? Theme.spray : Theme.mist).layoutPriority(1)

@@ -28,7 +28,7 @@ struct Inventory: View {
     GeometryReader { geo in
       let wide = geo.size.width >= 980
       HStack(spacing: 0) {
-        Sidebar(store: store, current: destination, go: navigate)
+        Sidebar(store: store, asks: store.terminals.asks, current: destination, go: navigate)
           .frame(width: wide ? Theme.Size.sidebar : Theme.Size.narrowSidebar)
         VStack(spacing: 0) {
           VStack(spacing: 0) {
@@ -45,7 +45,11 @@ struct Inventory: View {
           }
           .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
           .background(Theme.deep)
-          StatusDeck(store: store, soundings: store.soundings)
+          StatusDeck(
+            store: store, soundings: store.soundings, asks: store.terminals.asks,
+            // The open terminal shows its own request. The deck speaks for the others.
+            onScreen: selected == nil && nav.tab == .links ? place.project?.id : nil,
+            open: { navigate(.project($0)) })
         }
       }
       .animation(reduceMotion ? nil : Theme.Motion.ebb, value: selected?.id)
@@ -132,7 +136,7 @@ struct Inventory: View {
     if let project, nav.tab == .links {
       TerminalPanel(
         store: store, project: project, compact: compact,
-        terminals: store.terminals, draft: $nav.terminalDraft
+        terminals: store.terminals, asks: store.terminals.asks, draft: $nav.terminalDraft
       ).id(project.id)
     }
     if destination == .triage {

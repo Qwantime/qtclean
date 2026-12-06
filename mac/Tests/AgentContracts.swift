@@ -2,6 +2,106 @@ import AppKit
 import SwiftUI
 
 extension NativeContracts {
+  /// A request belongs to the terminal that asked. Another project's terminal can neither
+  /// show it nor answer it, and a terminal in the background is still heard.
+  @MainActor static func testAgentAsks(shot: URL) async throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: root) }
+    func desk(_ project: String, socket: String? = nil) throws -> AgentAsks.Desk {
+      let dir = root.appendingPathComponent(project)
+      try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+      return .init(project: project, socket: socket ?? "socket-" + project, dir: dir)
+    }
+    func ask(_ desk: AgentAsks.Desk, _ id: String) throws {
+      try Data(#"{"id":"\#(id)","kind":"trash","tool":"trash","detail":"/fixture/old"}"#.utf8)
+        .write(to: desk.dir.appendingPathComponent("desk.ask"))
+    }
+    func start(_ desk: AgentAsks.Desk) throws {
+      try Data().write(to: desk.dir.appendingPathComponent("desk.started"))
+    }
+    func answer(_ desk: AgentAsks.Desk) -> [String: Any]? {
+      (try? Data(contentsOf: desk.dir.appendingPathComponent("desk.answer"))).flatMap {
+        try? JSONSerialization.jsonObject(with: $0) as? [String: Any]
+      }
+    }
+    let defaults = UserDefaults.standard
+    let access = defaults.string(forKey: "agentAccess")
+    defaults.set("ask", forKey: "agentAccess")
+    defer { defaults.set(access, forKey: "agentAccess") }
+
+    let asks = AgentAsks()
+    let a = try desk("a")
+    let b = try desk("b")
+    asks.follow(a)
+    asks.follow(b)
+    defer {
+      asks.forget("a")
+      asks.forget("b")
+    }
+    // A terminal whose dialog has not started cannot ask.
+    try ask(a, "one")
+    asks.poll()
+    precondition(asks.waiting.isEmpty)
+    try start(a)
+    asks.poll()
+    precondition(asks.waiting["a"]?.request.id == "one" && asks.waiting["a"]?.desk == a)
+    // The owner opens project B, whose terminal has not started. A's request is not B's:
+    // an answer given there reaches no folder and trusts no conversation.
+    precondition(asks.waiting["b"] == nil)
+    asks.answer("b", allow: true, forConversation: true)
+    precondition(answer(a) == nil && answer(b) == nil && asks.waiting["a"] != nil)
+    try start(b)
+    try ask(b, "two")
+    asks.poll()
+    precondition(
+      asks.waiting["b"]?.request.id == "two" && answer(b) == nil,
+      "Ответ в чужом терминале не должен давать доверие")
+    // The answer for A, for the whole conversation, lands in A's folder only.
+    asks.answer("a", allow: true, forConversation: true)
+    precondition(
+      answer(a)?["id"] as? String == "one" && answer(a)?["allow"] as? Bool == true
+        && answer(b) == nil && asks.waiting["a"] == nil && asks.waiting["b"] != nil)
+    // The standing permission answers A's next request by itself, and B's stays a question.
+    try fm.removeItem(at: a.dir.appendingPathComponent("desk.answer"))
+    try ask(a, "three")
+    asks.poll()
+    precondition(
+      answer(a)?["id"] as? String == "three" && asks.waiting["a"] == nil
+        && asks.waiting["b"]?.request.id == "two" && answer(b) == nil)
+    // A new terminal of the same project starts without the old one's permission.
+    let renewed = try desk("a", socket: "socket-a-new")
+    asks.follow(renewed)
+    try fm.removeItem(at: a.dir.appendingPathComponent("desk.answer"))
+    try ask(renewed, "four")
+    asks.poll()
+    precondition(asks.waiting["a"]?.desk == renewed && answer(renewed) == nil)
+    // A withdrawn request leaves the board, and nothing is written for it afterwards.
+    try fm.removeItem(at: b.dir.appendingPathComponent("desk.ask"))
+    asks.poll()
+    asks.answer("b", allow: true)
+    precondition(asks.waiting["b"] == nil && answer(b) == nil)
+    // The board watches by itself: a request appears with no page polling for it.
+    try ask(b, "five")
+    for _ in 0..<40 where asks.waiting["b"] == nil { try await Task.sleep(for: .milliseconds(50)) }
+    precondition(asks.waiting["b"]?.request.id == "five", "Фоновый запрос потерян")
+
+    // On screen: the project in the background wears a mark, and the deck names it.
+    let temp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: temp) }
+    let store = Fixture.store(Fixture.Engine(), folder: temp)
+    store.report = Fixture.report
+    store.terminals.asks.follow(.init(project: "atlas", socket: "socket-atlas", dir: b.dir))
+    defer { store.terminals.asks.forget("atlas") }
+    store.terminals.asks.poll()
+    precondition(store.terminals.asks.waiting["atlas"]?.request.id == "five")
+    try await render(
+      Inventory(store: store, destination: .project("harbor"), tab: .cleanup), to: shot,
+      appearance: .darkAqua, size: NSSize(width: 1160, height: 740))
+    print(
+      "An agent's request stayed with its terminal: no card and no answer in another project, and a background request was heard.")
+  }
+
   /// The dialog list reads only the newest journals, newest first.
   @MainActor static func testDialogJournals() throws {
     let fm = FileManager.default

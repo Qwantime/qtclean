@@ -6,6 +6,7 @@ struct TerminalPanel: View {
   let project: Project
   let compact: Bool
   @ObservedObject var terminals: ProjectTerminals
+  @ObservedObject var asks: AgentAsks
   @Binding var draft: String?
   @State private var expanded = false
   @State private var folded = false
@@ -89,7 +90,10 @@ struct TerminalPanel: View {
         }.frame(maxWidth: .infinity, alignment: .topLeading)
           .frame(height: expanded ? (compact ? 212 : 345) : (compact ? 84 : 114))
       }
-      if let workspace, let ask = terminals.ask { approval(ask, workspace) }
+      // The card belongs to the terminal that asked, never to the one that happens to be open.
+      if let workspace, let asked = asks.waiting[project.id], asked.desk == workspace.desk {
+        approval(asked.request)
+      }
     }
     .background(Theme.trench, in: RoundedRectangle(cornerRadius: Theme.Radius.slab))
     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.slab))
@@ -125,8 +129,7 @@ struct TerminalPanel: View {
             withAnimation(reduce ? nil : Theme.Motion.ebb) { expanded = true }
           }
           if inConversation {
-            terminals.pollAsk(workspace)
-            if terminals.ask != nil && folded { folded = false }
+            if asks.waiting[project.id] != nil && folded { folded = false }
             terminals.collectMoves(workspace, store: store)
             terminals.requestedReview(workspace, project: project, store: store)
             let stamp = try? inbox.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
@@ -160,7 +163,7 @@ extension TerminalPanel {
     }
   }
   /// The exact request, shown until the owner answers. No key answers it by accident.
-  fileprivate func approval(_ ask: AgentAsk, _ workspace: ProjectTerminals.Workspace) -> some View {
+  fileprivate func approval(_ ask: AgentAsk) -> some View {
     let trash = ask.kind == "trash"
     return VStack(alignment: .leading, spacing: 8) {
       Label(
@@ -183,13 +186,13 @@ extension TerminalPanel {
           .foregroundStyle(Theme.amber)
       }
       HStack(spacing: 10) {
-        Button("Отклонить") { terminals.answer(workspace, allow: false) }.buttonStyle(.quiet)
+        Button("Отклонить") { asks.answer(project.id, allow: false) }.buttonStyle(.quiet)
         Spacer()
         Button("Разрешать до конца диалога") {
-          terminals.answer(workspace, allow: true, forConversation: true)
+          asks.answer(project.id, allow: true, forConversation: true)
         }
         .buttonStyle(.quiet)
-        Button(trash ? "В Корзину" : "Разрешить") { terminals.answer(workspace, allow: true) }
+        Button(trash ? "В Корзину" : "Разрешить") { asks.answer(project.id, allow: true) }
           .buttonStyle(.pill)
       }
     }
