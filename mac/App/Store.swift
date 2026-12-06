@@ -148,6 +148,7 @@ final class Store: ObservableObject {
     didSet { preferences.set(refreshMinutes, forKey: "refreshMinutes") }
   }
   let soundings: Soundings
+  let archive: Archive
   private var task: Task<Void, Never>?
   private var cancellable = false
   var canCancel: Bool { busy != nil && cancellable }
@@ -172,6 +173,7 @@ final class Store: ObservableObject {
     reviewer: @escaping ReviewNotebook.Reply = SolClient.ask,
     operatorReply: @escaping (String) async throws -> AgentReply = SolOperator.reply,
     runner: @escaping ([String]) async throws -> Data = Engine.run,
+    streamer: @escaping Engine.Stream = Engine.stream(_:input:line:),
     disk: @escaping () -> DiskSpace? = DiskSpace.measure,
     atRest: @escaping @MainActor () -> Bool = {
       NSApp.isActive && !NSApp.windows.contains { $0.attachedSheet != nil }
@@ -186,6 +188,7 @@ final class Store: ObservableObject {
     folder = storage ?? Self.home
     notebook = ReviewNotebook(folder: folder, load: load, reply: reviewer)
     soundings = Soundings(ledger: folder.appendingPathComponent("usage.jsonl"), disk: disk)
+    archive = Archive(folder: folder, run: runner, stream: streamer)
     autoRefresh = load ? defaults.object(forKey: "autoRefresh") as? Bool ?? true : true
     refreshMinutes = load ? max(1, defaults.object(forKey: "refreshMinutes") as? Int ?? 1) : 1
     roots = load ? defaults.stringArray(forKey: "roots") ?? [] : []

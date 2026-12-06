@@ -136,6 +136,7 @@ enum Fixture {
   /// The fake engine of the gallery. It records what it was asked to move and moves nothing.
   @MainActor final class Engine {
     var moved: [(path: String, token: String)] = []
+    let vault = VaultStub()
     func run(_ args: [String]) throws -> Data {
       func value(_ flag: String) -> String? {
         args.firstIndex(of: flag).map { args[$0 + 1] }
@@ -171,6 +172,7 @@ enum Fixture {
             moved: [
               .init(source: path, trash: home + "/.Trash/" + (path as NSString).lastPathComponent)
             ], stopped: nil))
+      case "vault": return try vault.read(args)
       default: throw AppError("Галерея допускает только чтение")
       }
     }
@@ -178,7 +180,8 @@ enum Fixture {
   static func store(_ engine: Engine, folder: URL, terminal: TerminalResources? = nil) -> Store {
     Store(
       load: false, storage: folder, terminalResources: terminal,
-      runner: { try engine.run($0) }, disk: { disk })
+      runner: { try engine.run($0) },
+      streamer: { try await engine.vault.run($0, input: $1, line: $2) }, disk: { disk })
   }
   /// Three days of agent turns in the ledger the engine would have written.
   static func writeLedger(to folder: URL) throws {

@@ -4,6 +4,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
   case general = "Общие"
   case agent = "Агент"
   case access = "Доступ"
+  case archive = "Архив"
   case usage = "Расход"
   case data = "Данные"
   var id: Self { self }
@@ -12,6 +13,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case .general: "slider.horizontal.3"
     case .agent: "text.bubble"
     case .access: "lock.shield"
+    case .archive: "archivebox"
     case .usage: "chart.bar"
     case .data: "arrow.left.arrow.right"
     }
@@ -63,6 +65,7 @@ struct SettingsView: View {
           case .general: GeneralSettings(store: store)
           case .agent: AgentSettings(store: store)
           case .access: AccessSettings()
+          case .archive: ArchiveSettings(archive: store.archive)
           case .usage: UsageSettings(ledger: store.soundings.ledger)
           case .data: DataSettings(store: store)
           }

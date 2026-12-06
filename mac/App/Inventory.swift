@@ -34,9 +34,13 @@ struct Inventory: View {
           VStack(spacing: 0) {
             TopBar(store: store, crumbs: place.crumbs)
             if destination == .home {
-              Home(store: store, soundings: store.soundings, wide: wide) { next in
+              Home(
+                store: store, soundings: store.soundings, archive: store.archive, wide: wide
+              ) { next in
                 withAnimation(reduceMotion ? nil : Theme.Motion.glide) { nav = next }
               }
+            } else if destination == .archive {
+              ArchivePage(archive: store.archive, wide: wide)
             } else if let item = selected {
               inspector(item, in: place).id(item.id).transition(.opacity)
             } else {
@@ -94,6 +98,8 @@ struct Inventory: View {
         nav.selection = nil
       }
     }
+    .background(ArchiveSheets(store: store, archive: store.archive))
+    .task { await store.archive.load() }
     .sheet(item: $store.agentDraft) { draft in AgentOperationSheet(store: store, draft: draft) }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
     { _ in store.checkInbox() }

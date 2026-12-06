@@ -57,6 +57,9 @@ struct ProjectHeader: View {
         Spacer()
         Menu {
           Button("Показать в Finder") { reveal(project.path) }
+          Button("В архив…") {
+            store.archive.sheet = store.archive.configured ? .backup(project) : .setup
+          }
           Divider()
           Button("Проверить Docker с \(AgentClient.name)…") {
             store.prepareAgent(project: project, dockerOnly: true)

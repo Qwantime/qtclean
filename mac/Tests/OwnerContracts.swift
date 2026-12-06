@@ -76,7 +76,10 @@ extension NativeContracts {
     store.unlock(backups.path)
     while store.busy != nil { try await Task.sleep(for: .milliseconds(20)) }
     guard let lifted = store.ownerOptions[backups.path], lifted.locked, lifted.token != nil else {
-      throw AppError(store.issue ?? "Замок с тестовой папки не снят")
+      // The engine's own reason, if it gave one, says why the lock stayed.
+      throw AppError(
+        store.issue ?? store.ownerOptions[backups.path]?.reason ?? "Замок с тестовой папки не снят"
+      )
     }
 
     store.toggle(pick)

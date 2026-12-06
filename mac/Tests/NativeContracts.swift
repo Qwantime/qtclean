@@ -20,6 +20,11 @@ enum NativeContracts {
         folder: URL(fileURLWithPath: CommandLine.arguments[1]).deletingLastPathComponent())
       return
     }
+    if ProcessInfo.processInfo.environment["QTCLEAN_TEST_ONLY"] == "archive" {
+      try await testArchive(
+        folder: URL(fileURLWithPath: CommandLine.arguments[1]).deletingLastPathComponent())
+      return
+    }
     if ProcessInfo.processInfo.environment["QTCLEAN_TEST_ONLY"] == "refresh" {
       try await testQuietRefresh(
         folder: URL(fileURLWithPath: CommandLine.arguments[1]).deletingLastPathComponent())
@@ -189,6 +194,7 @@ enum NativeContracts {
       at: target.deletingLastPathComponent().appendingPathComponent("review-dark.png"))
     try await testGallery(folder: target.deletingLastPathComponent())
     try await testQuietRefresh(folder: target.deletingLastPathComponent())
+    try await testArchive(folder: target.deletingLastPathComponent())
     try testDialogJournals()
     try await testAgentAsks(
       shot: target.deletingLastPathComponent().appendingPathComponent("agent-waiting.png"))

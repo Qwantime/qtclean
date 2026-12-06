@@ -5,6 +5,7 @@ import SwiftUI
 struct Home: View {
   @ObservedObject var store: Store
   @ObservedObject var soundings: Soundings
+  @ObservedObject var archive: Archive
   let wide: Bool
   let go: (Navigation) -> Void
   @State private var diskAccess = DiskAccess.granted
@@ -18,6 +19,7 @@ struct Home: View {
             .padding(.bottom, Theme.Fathom.two)
           QuickClean(store: store, wide: wide).padding(.bottom, Theme.Fathom.two)
           steps
+          vault
           if !store.history.isEmpty {
             SectionLabel("Недавние действия").padding(.top, Theme.Fathom.six)
               .padding(.bottom, Theme.Fathom.one)
@@ -77,6 +79,35 @@ struct Home: View {
       ) { go(Navigation(route: .all, facet: .agents)) }
     }
     if !diskAccess { access }
+  }
+  /// The archive: a step while it is not set up, afterwards one quiet line.
+  @ViewBuilder private var vault: some View {
+    if let status = archive.status {
+      if !status.configured {
+        StepRow(
+          icon: "archivebox", tint: Theme.current, title: "Архив не настроен",
+          reason: "Снимок проекта перед чисткой: сжатый, без повторов, разворачивается целиком.",
+          bytes: nil, link: "Настроить"
+        ) { go(Navigation(route: .archive)) }
+      } else {
+        Button {
+          go(Navigation(route: .archive))
+        } label: {
+          Label(Self.archiveLine(status), systemImage: "archivebox").font(Theme.note)
+            .foregroundStyle(Theme.mist).lineLimit(1)
+            .padding(.horizontal, Theme.Fathom.three).padding(.top, Theme.Fathom.three)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help("Открыть архив")
+      }
+    }
+  }
+  static func archiveLine(_ status: VaultStatus) -> String {
+    guard status.reachable else { return "Архив сейчас недоступен" }
+    guard let last = status.lastSnapshot.flatMap(Archive.moment), let count = status.snapshots
+    else { return "Архив настроен, снимков пока нет" }
+    return "Архив: последний снимок \(last.stamp) · \(count) "
+      + numberWord(count, "снимок", "снимка", "снимков")
   }
   private var access: some View {
     StepRow(
