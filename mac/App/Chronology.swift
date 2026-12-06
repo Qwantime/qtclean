@@ -39,14 +39,7 @@ struct Assessment: Codable {
   static func date(_ time: Double?) -> String {
     guard let time, time > 0 else { return "Дата неизвестна" }
     return Date(timeIntervalSince1970: time).formatted(
-      .dateTime.day().month(.abbreviated).year().locale(Locale(identifier: "ru_RU")))
-  }
-}
-extension Date {
-  /// A day and a time in the language of the interface.
-  var stamp: String {
-    formatted(
-      Date.FormatStyle(date: .abbreviated, time: .shortened).locale(Locale(identifier: "ru_RU")))
+      .dateTime.day().month(.abbreviated).year().locale(Wording.locale))
   }
 }
 enum InventoryOrder: String, CaseIterable, Identifiable {

@@ -85,7 +85,7 @@ struct UsageSettings: View {
   /// Tokens in thousands and millions: the exact count matters less than its scale.
   private static func tokens(_ count: Int) -> String {
     let style = IntegerFormatStyle<Int>.number.notation(.compactName)
-      .locale(Locale(identifier: "ru_RU"))
+      .locale(Wording.locale)
     return count.formatted(style) + " ток."
   }
 }

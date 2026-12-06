@@ -27,7 +27,7 @@ private struct SummaryView: View {
             Spacer()
             if let space = entry.disk {
                 Text("Свободно на диске").font(Theme.note).foregroundStyle(Theme.mist)
-                Text(ByteCountFormatter.string(fromByteCount: space.free, countStyle: .file))
+                Text(Wording.size(space.free))
                     .font(Theme.sounding(26)).minimumScaleFactor(0.7)
                 // The waterline: used space is the water.
                 Capsule().fill(Theme.trench).frame(height: 6).overlay(alignment: .leading) {
@@ -36,7 +36,7 @@ private struct SummaryView: View {
                 }
                 if family == .systemMedium {
                     if let summary = entry.summary {
-                        Text("Находок: \(summary.findings) · \(summary.scannedAt.formatted(date: .abbreviated, time: .shortened))")
+                        Text("Находок: \(summary.findings) · \(summary.scannedAt.stamp)")
                             .font(Theme.note).foregroundStyle(Theme.spray)
                     } else {
                         Text("Открыть последний отчёт").font(Theme.note).foregroundStyle(Theme.mist)

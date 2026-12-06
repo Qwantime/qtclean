@@ -68,11 +68,7 @@ struct Finding: Codable, Identifiable {
     guard let bytes else { return "—" }
     return (partial ? "≥ " : "") + Self.format(bytes)
   }
-  /// The interface speaks Russian whatever the system language is.
-  static func format(_ bytes: Int64) -> String {
-    bytes.formatted(
-      .byteCount(style: .file, spellsOutZero: false).locale(Locale(identifier: "ru_RU")))
-  }
+  static func format(_ bytes: Int64) -> String { Wording.size(bytes) }
   var shortPath: String? { path.map { ($0 as NSString).abbreviatingWithTildeInPath } }
 }
 struct Report: Codable {

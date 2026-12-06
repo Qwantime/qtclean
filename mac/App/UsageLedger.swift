@@ -51,7 +51,7 @@ struct UsageLedger {
   static func money(_ cost: Double) -> String {
     "$"
       + cost.formatted(
-        .number.precision(.fractionLength(cost < 10 ? 2 : 0)).locale(Locale(identifier: "ru_RU")))
+        .number.precision(.fractionLength(cost < 10 ? 2 : 0)).locale(Wording.locale))
   }
 }
 

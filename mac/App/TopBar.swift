@@ -63,7 +63,7 @@ private struct FreshnessChip: View {
     let today = Calendar.current.isDateInToday(report.date)
     let moment = report.date.formatted(
       (today ? Date.FormatStyle.dateTime.hour().minute() : .dateTime.day().month(.abbreviated))
-        .locale(Locale(identifier: "ru_RU")))
+        .locale(Wording.locale))
     return "обновлено " + moment + (report.quick == true ? " · сводка" : "")
   }
   var body: some View {
