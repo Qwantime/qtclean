@@ -112,6 +112,7 @@ mod tests {
             name: "x".into(),
             bytes: None,
             running: false,
+            transient: false,
         };
         let digits = "a".repeat(64);
         for strange in [

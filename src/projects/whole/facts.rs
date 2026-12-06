@@ -41,7 +41,8 @@ pub(super) struct Facts {
     pub bytes: Option<u64>,
     pub git: Git,
     pub archive: Readiness,
-    /// The repository lies inside the root and would go to the Trash with it.
+    /// The repository or the app's own folder lies inside the root and would go to the Trash
+    /// with it.
     pub archive_inside: bool,
     /// Folders inside the root that a build or an install restores, with their sizes.
     pub excluded: BTreeMap<PathBuf, Option<u64>>,
@@ -103,7 +104,7 @@ pub(super) fn observe(request: &Request) -> io::Result<Facts> {
         }
     }
     let paths: Vec<PathBuf> = logs.keys().cloned().collect();
-    let (leftovers, mut sessions) = owner::parting(&snapshot, root, request.home, &paths)?;
+    let (mut leftovers, mut sessions) = owner::parting(&snapshot, root, request.home, &paths)?;
     for log in &mut sessions {
         log.bytes = logs.get(&log.path).copied().flatten();
     }
@@ -113,6 +114,19 @@ pub(super) fn observe(request: &Request) -> io::Result<Facts> {
         token: None,
         reason: Some("Журнал связан и с другим проектом.".into()),
     }));
+    // What the removal itself stands on must outlive it: the archive, and the app's folder
+    // with the inventory.
+    let archive = vault::readiness(request.config);
+    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let mut own = vec![real(request.config), real(request.report)];
+    own.extend(archive.repo.as_deref().map(|repo| real(Path::new(repo))));
+    let holds_own = |path: &Path| own.iter().any(|kept| kept.starts_with(path));
+    for object in leftovers.iter_mut().chain(&mut sessions) {
+        if holds_own(&object.path) {
+            object.token = None;
+            object.reason = Some("Здесь лежит архив или папка QtClean.".into());
+        }
+    }
 
     let docker = match compose::survey(root).map_err(context("Docker не ответил"))? {
         Seen::Absent => Docker::Absent,
@@ -126,9 +140,15 @@ pub(super) fn observe(request: &Request) -> io::Result<Facts> {
             Docker::Listed(estate)
         }
     };
-    // Only a primary checkout has linked ones that would be left without their repository.
-    let primary = root.join(".git");
-    let worktrees = if disk::physical(&primary) && primary.is_dir() {
+    // A repository of its own, with a working tree or bare, has linked checkouts that would
+    // be left without it. A folder of a larger repository has none.
+    let git = root.join(".git");
+    let bare = ["objects", "refs"]
+        .iter()
+        .all(|dir| root.join(dir).is_dir());
+    let own_repository =
+        (disk::physical(&git) && git.is_dir()) || (bare && root.join("HEAD").is_file());
+    let worktrees = if own_repository {
         let linked = worktrees::linked(root, snapshot.roots(), &activity);
         let mut linked = linked.map_err(context("Git не перечислил рабочие копии"))?;
         linked.retain(|checkout| !checkout.path.starts_with(root));
@@ -138,13 +158,7 @@ pub(super) fn observe(request: &Request) -> io::Result<Facts> {
     };
     let dependant = snapshot.dependant(root);
     let dependant = dependant.map_err(context("Зависимости других проектов не проверены"))?;
-    let archive = vault::readiness(request.config);
-    let archive_inside = archive.repo.as_deref().is_some_and(|repo| {
-        let repo = Path::new(repo);
-        let real = repo.canonicalize();
-        real.unwrap_or_else(|_| repo.to_path_buf())
-            .starts_with(root)
-    });
+    let archive_inside = own.iter().any(|kept| kept.starts_with(root));
     let measured = disk::measure_group(root, &[root]);
     Ok(Facts {
         scan: request.scan.into(),

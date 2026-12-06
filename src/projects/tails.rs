@@ -144,7 +144,7 @@ pub struct Hit {
     partial: bool,
     modified: Option<u64>,
     /// The project name found in the entry name.
-    matched: String,
+    pub matched: String,
 }
 
 /// Entries of the leftover zones named after the project, largest first.

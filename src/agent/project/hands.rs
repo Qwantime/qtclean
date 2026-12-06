@@ -20,10 +20,17 @@ use std::{
 /// The owner may be away from the screen for a while.
 const PATIENCE: Duration = Duration::from_secs(900);
 
+/// The kind of request only the owner in person may allow: the removal of the whole project.
+/// An answer given on a standing permission does not name the kind it answers, and an answer
+/// that does not name this kind allows nothing.
+const IN_PERSON: &str = "retire";
+
 #[derive(Deserialize)]
 struct Answer {
     id: String,
     allow: bool,
+    /// The kind of the request the owner saw, as the app repeats it.
+    kind: Option<String>,
 }
 
 impl Desk {
@@ -46,6 +53,7 @@ impl Desk {
         );
         let id = digest(&serde_json::to_vec(&seed)?)[..16].to_owned();
         request["id"] = json!(id);
+        let in_person = request["kind"] == IN_PERSON;
         let (ask, answer) = (
             self.selection.with_extension("ask"),
             self.selection.with_extension("answer"),
@@ -60,7 +68,7 @@ impl Desk {
                 && let Ok(reply) = serde_json::from_slice::<Answer>(&raw)
                 && reply.id == id
             {
-                break reply.allow;
+                break reply.allow && (!in_person || reply.kind.as_deref() == Some(IN_PERSON));
             }
             // A closed terminal takes its desk away: nobody is left to answer.
             if Instant::now() >= deadline || !self.selection.exists() {
@@ -228,19 +236,47 @@ mod tests {
     }
     /// Plays the app: answers the next request the way the owner would.
     fn owner_says(dir: &Path, allow: bool) -> thread::JoinHandle<Value> {
+        app_answers(dir, json!({"allow": allow}))
+    }
+    /// Plays the app: gives this answer to the next request, with the id of the request.
+    fn app_answers(dir: &Path, mut reply: Value) -> thread::JoinHandle<Value> {
         let (ask, answer) = (dir.join("desk.ask"), dir.join("desk.answer"));
         thread::spawn(move || {
             loop {
                 if let Ok(raw) = fs::read(&ask)
                     && let Ok(request) = serde_json::from_slice::<Value>(&raw)
                 {
-                    let reply = json!({"id": request["id"], "allow": allow});
+                    reply["id"] = request["id"].clone();
                     fs::write(&answer, reply.to_string()).unwrap();
                     return request;
                 }
                 thread::sleep(Duration::from_millis(10));
             }
         })
+    }
+
+    #[test]
+    fn the_whole_project_goes_only_on_an_answer_that_names_that_request() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Under the standing permission too: that is where an answer comes without a look.
+        let desk = desk(tmp.path(), "full");
+        let request = || json!({"kind": "retire", "tool": "retire", "detail": "the plan"});
+        let standing = owner_says(tmp.path(), true);
+        assert!(!desk.ask(request()).unwrap());
+        assert_eq!(standing.join().unwrap()["kind"], "retire");
+        let other = app_answers(tmp.path(), json!({"allow": true, "kind": "command"}));
+        assert!(!desk.ask(request()).unwrap());
+        other.join().unwrap();
+        let refused = app_answers(tmp.path(), json!({"allow": false, "kind": "retire"}));
+        assert!(!desk.ask(request()).unwrap());
+        refused.join().unwrap();
+        let in_person = app_answers(tmp.path(), json!({"allow": true, "kind": "retire"}));
+        assert!(desk.ask(request()).unwrap());
+        in_person.join().unwrap();
+        // Any other request is answered as before.
+        let standing = owner_says(tmp.path(), true);
+        assert!(desk.ask(json!({"kind": "trash", "detail": "x"})).unwrap());
+        standing.join().unwrap();
     }
 
     #[test]

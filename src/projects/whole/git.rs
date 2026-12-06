@@ -8,9 +8,11 @@ use std::{fs, path::Path};
 #[derive(Clone, Default, Serialize)]
 pub(super) struct Git {
     pub repository: bool,
-    /// The larger repository the folder lies in, when it is not one of its own.
+    /// The larger repository the folder lies in, when it is not one of its own. That
+    /// repository stays, so its commits and stashes are not counted here.
     pub enclosing: Option<String>,
     pub branch: Option<String>,
+    /// Changed and untracked files inside the folder.
     pub changed: Option<usize>,
     pub untracked: Option<usize>,
     /// Commits that no remote has.
@@ -33,11 +35,17 @@ pub(super) fn observe(root: &Path) -> Git {
         answer.map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     };
     let lines = |args: &[&str]| text(args).map(|listed| listed.lines().count());
+    let top = text(&["rev-parse", "--show-toplevel"]).map(|top| top.trim().to_owned());
+    let enclosing = top.filter(|top| Path::new(top) != root);
+    let own = enclosing.is_none();
+    // The listing covers the folder alone, also when the repository is larger.
     let status = text(&[
         "status",
         "--porcelain=v1",
         "--branch",
         "--untracked-files=normal",
+        "--",
+        ".",
     ]);
     let rows = status.as_deref().map(|status| {
         let mut rows = status.lines();
@@ -45,7 +53,6 @@ pub(super) fn observe(root: &Path) -> Git {
         let untracked = rows.clone().filter(|row| row.starts_with("??")).count();
         (branch.to_owned(), rows.count() - untracked, untracked)
     });
-    let top = text(&["rev-parse", "--show-toplevel"]).map(|top| top.trim().to_owned());
     let unpushed = [
         "rev-list",
         "--max-count=1000",
@@ -55,17 +62,20 @@ pub(super) fn observe(root: &Path) -> Git {
         "--not",
         "--remotes",
     ];
+    let refs = || text(&["show-ref", "--head"]).map(|refs| digest(refs.as_bytes()));
     Git {
         repository: true,
-        enclosing: top.filter(|top| Path::new(top) != root),
         branch: rows.as_ref().map(|rows| rows.0.clone()),
         changed: rows.as_ref().map(|rows| rows.1),
         untracked: rows.as_ref().map(|rows| rows.2),
-        local_only_commits: lines(&unpushed),
-        stashes: lines(&["stash", "list", "--format=%H"]),
+        local_only_commits: own.then(|| lines(&unpushed)).flatten(),
+        stashes: own
+            .then(|| lines(&["stash", "list", "--format=%H"]))
+            .flatten(),
         // The stash is a ref too.
-        refs: text(&["show-ref", "--head"]).map(|refs| digest(refs.as_bytes())),
+        refs: own.then(refs).flatten(),
         tree: status.map(|status| digest(status.as_bytes())),
+        enclosing,
     }
 }
 
@@ -109,10 +119,16 @@ mod tests {
         git(&["commit", "-q", "-am", "two"]);
         assert_ne!(observe(&root).refs, clean.refs);
 
-        // A folder of the repository is not a repository of its own.
+        // A folder of the repository is not a repository of its own: only what lies in it
+        // is counted, and the history that stays with the repository is not.
         fs::create_dir(root.join("part")).unwrap();
+        fs::write(root.join("part/draft.txt"), "4").unwrap();
         let part = observe(&root.join("part"));
         assert_eq!(part.enclosing.as_deref(), root.to_str());
+        assert_eq!(counts(&part), (Some(0), Some(1), None, None));
+        assert!(part.refs.is_none() && part.tree.is_some());
+        assert_eq!(observe(&root).untracked, Some(2));
+
         fs::write(root.join(".git/HEAD"), "garbage").unwrap();
         let broken = observe(&root);
         assert!(broken.repository && broken.changed.is_none() && broken.stashes.is_none());

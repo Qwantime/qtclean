@@ -1,9 +1,6 @@
-//! The plan: the facts of one look laid out as the steps the removal will take, what stays
-//! and what stands in the way. Composing it reads nothing and changes nothing.
-use super::{
-    facts::{Docker, Facts},
-    git::Git,
-};
+//! The plan as a document: the steps the removal will take, what stays, what stands in the
+//! way, and the token that stands for the owner's word on exactly this plan.
+use super::git::Git;
 use crate::{
     docker::compose::{self, Member},
     model::{Ticket, digest},
@@ -60,6 +57,11 @@ impl Act {
         }
     }
 }
+/// A step names a Docker object, or a path on the disk.
+pub(super) enum Place {
+    Name(String),
+    Path(PathBuf),
+}
 #[derive(Serialize)]
 pub(super) struct Step {
     pub kind: Kind,
@@ -115,26 +117,32 @@ pub struct Plan {
     pub(super) token: Option<String>,
 }
 
-const REPLAN: &str = "затем запросите план заново";
-
 impl Plan {
     pub fn token(&self) -> Option<&str> {
         self.token.as_deref()
     }
-    fn block(&mut self, reason: impl Into<String>, lift: &str) {
+    /// Every blocker ends by saying that a new plan is needed once it is lifted.
+    pub(super) fn block(&mut self, reason: impl Into<String>, lift: &str) {
         self.blockers.push(Blocker {
             reason: reason.into(),
-            lift: format!("{lift}, {REPLAN}."),
+            lift: format!("{lift}, затем запросите план заново."),
         });
     }
-    fn stay(&mut self, kind: Kind, name: impl Into<String>, reason: impl Into<String>) {
+    pub(super) fn stay(&mut self, kind: Kind, name: impl Into<String>, reason: impl Into<String>) {
         self.stays.push(Stay {
             kind,
             name: name.into(),
             reason: reason.into(),
         });
     }
-    fn step(&mut self, kind: Kind, place: Place, bytes: Option<u64>, effect: &str, act: Act) {
+    pub(super) fn step(
+        &mut self,
+        kind: Kind,
+        place: Place,
+        bytes: Option<u64>,
+        effect: &str,
+        act: Act,
+    ) {
         let (name, path) = match place {
             Place::Name(name) => (Some(name), None),
             Place::Path(path) => (None, Some(path)),
@@ -148,205 +156,15 @@ impl Plan {
             act,
         });
     }
-    fn snapshot(&mut self, halted: bool) {
-        let mut effect = match self.archive.volumes.len() {
-            0 => "Папка проекта сохраняется в архив.".to_owned(),
-            volumes => format!("Папка проекта и тома Docker ({volumes}) сохраняются в архив."),
-        };
-        effect += " До первого удаления снимок читается обратно и сверяется.";
-        if !self.archive.excluded.is_empty() {
-            effect += &format!(
-                " В снимок не входят папки, которые вернёт установка или сборка: {}.",
-                self.archive.excluded.len()
-            );
-        }
-        if halted {
-            effect += " Работающие контейнеры проекта останавливаются до снимка.";
-        }
-        let repo = self.archive.repo.clone().unwrap_or_default();
-        self.step(
-            Kind::Snapshot,
-            Place::Path(repo.into()),
-            None,
-            &effect,
-            Act::Snapshot,
-        );
-    }
-
-    pub(super) fn compose(facts: Facts) -> Self {
-        let name = facts.root.file_name().map_or_else(
-            || facts.root.display().to_string(),
-            |name| name.to_string_lossy().into_owned(),
-        );
-        let excluded = facts.excluded.into_iter();
-        let mut plan = Self {
-            project: name,
-            root: facts.root,
-            bytes: facts.bytes,
-            git: facts.git,
-            archive: Archive {
-                configured: facts.archive.configured,
-                reachable: facts.archive.reachable,
-                repo: facts.archive.repo.clone(),
-                problem: facts.archive.problem.clone(),
-                excluded: excluded
-                    .map(|(path, bytes)| Excluded { path, bytes })
-                    .collect(),
-                volumes: vec![],
-            },
-            steps: vec![],
-            stays: vec![],
-            blockers: vec![],
-            token: None,
-        };
-        if !facts.archive.configured {
-            plan.block(
-                "Архив не настроен: снимок проекта некуда сохранить.",
-                "Настройте хранилище архива в QtClean",
-            );
-        } else if !facts.archive.reachable {
-            let problem = facts.archive.problem.as_deref().unwrap_or_default();
-            plan.block(
-                format!("Архив недоступен. {problem}"),
-                "Подключите диск с хранилищем или настройте архив заново",
-            );
-        } else if facts.archive_inside {
-            plan.block(
-                "Хранилище архива лежит внутри папки проекта и ушло бы в Корзину вместе с ней.",
-                "Перенесите хранилище в другое место и настройте архив на него",
-            );
-        }
-        if facts.busy {
-            plan.block(
-                "Процесс использует файлы или рабочую папку проекта.",
-                "Закройте программы, которые работают в папке: терминал, редактор, сервер \
-                 разработки",
-            );
-        }
-        if let Some(other) = &facts.dependant {
-            plan.block(
-                format!(
-                    "На папку ссылается манифест другого проекта: {}.",
-                    other.display()
-                ),
-                "Уберите из него зависимость по пути в эту папку",
-            );
-        }
-        let estate = match facts.docker {
-            Docker::Listed(estate) => estate,
-            Docker::Absent => Default::default(),
-            Docker::Stopped { listed: false } => {
-                let reason = "Docker не запущен: его объекты не проверялись и останутся как есть.";
-                plan.stay(Kind::Docker, "Docker", reason);
-                Default::default()
-            }
-            Docker::Stopped { listed: true } => {
-                plan.block(
-                    "Docker не запущен, а за проектом числятся его объекты: их тома не попали бы \
-                     в снимок.",
-                    "Запустите Docker Desktop",
-                );
-                Default::default()
-            }
-        };
-        for intruder in &estate.intruders {
-            plan.block(
-                intruder,
-                "Удалите этот контейнер или уберите у него привязку к папке",
-            );
-        }
-        let volumes = estate
-            .members
-            .iter()
-            .filter(|m| m.kind == compose::Kind::Volume);
-        plan.archive.volumes = volumes.map(|volume| volume.id.clone()).collect();
-        plan.snapshot(estate.members.iter().any(|member| member.running));
-        for member in estate.members {
-            let effect = match (member.kind, member.running) {
-                (compose::Kind::Container, true) => "Остановить и удалить контейнер.",
-                (compose::Kind::Container, false) => "Удалить остановленный контейнер.",
-                (compose::Kind::Volume, _) => {
-                    "Удалить том после проверенного снимка. В Docker он не восстановится, копия \
-                     остаётся в архиве."
-                }
-                (compose::Kind::Image, _) => "Удалить образ. Его вернёт сборка или загрузка.",
-                (compose::Kind::Network, _) => "Удалить сеть проекта Compose.",
-            };
-            let (kind, place) = (member.kind.into(), Place::Name(member.name.clone()));
-            plan.step(kind, place, member.bytes, effect, Act::Docker(member));
-        }
-        for kept in estate.kept {
-            plan.stay(kept.kind.into(), kept.name, kept.reason);
-        }
-        for checkout in facts.worktrees {
-            match checkout.ticket {
-                Some(ticket) => plan.step(
-                    Kind::Worktree,
-                    Place::Path(checkout.path),
-                    None,
-                    "Убрать рабочую копию Git (git worktree remove): она чистая и слита в основную.",
-                    Act::Worktree(ticket),
-                ),
-                None => plan.block(
-                    format!(
-                        "Рабочая копия Git {} осталась бы без репозитория, а она не чистая или не \
-                         слита. {}",
-                        checkout.path.display(),
-                        checkout.facts.join(" ")
-                    ),
-                    "Сохраните её изменения и слейте их в основную копию либо удалите её сами",
-                ),
-            }
-        }
-        let outside = [
-            (
-                Kind::Leftover,
-                facts.leftovers,
-                false,
-                "В Корзину: остаток вне папки проекта, названный её именем.",
-            ),
-            (
-                Kind::SessionLog,
-                facts.sessions,
-                true,
-                "В Корзину: журнал сессий агента. Он под замком, это подтверждение снимает замок.",
-            ),
-        ];
-        for (kind, objects, unlock, effect) in outside {
-            for object in objects {
-                match object.token {
-                    Some(token) => plan.step(
-                        kind,
-                        Place::Path(object.path),
-                        object.bytes,
-                        effect,
-                        Act::Trash { unlock, token },
-                    ),
-                    None => plan.stay(
-                        kind,
-                        object.path.display().to_string(),
-                        object
-                            .reason
-                            .unwrap_or_else(|| "Движок не отпускает объект.".into()),
-                    ),
-                }
-            }
-        }
-        plan.step(
-            Kind::Folder,
-            Place::Path(plan.root.clone()),
-            plan.bytes,
-            "В Корзину, последним шагом.",
-            Act::Folder,
-        );
-        if plan.blockers.is_empty() {
-            plan.token = Some(plan.seal(&facts.scan, &facts.project, &facts.stamp, &facts.archive));
-        }
-        plan
-    }
     /// Everything the confirmation is given for: the inventory, the project, the state of the
     /// folder and of Git, the archive, and every object with the proof of its own state.
-    fn seal(&self, scan: &str, project: &str, stamp: &str, archive: &Readiness) -> String {
+    pub(super) fn seal(
+        &self,
+        scan: &str,
+        project: &str,
+        stamp: &str,
+        archive: &Readiness,
+    ) -> String {
         let steps = self.steps.iter();
         let steps = steps.map(|step| (step.kind, &step.name, &step.path, step.act.proof()));
         let steps: Vec<_> = steps.collect();
@@ -359,9 +177,4 @@ impl Plan {
         );
         digest(&serde_json::to_vec(&facts).expect("serializable facts"))
     }
-}
-/// A step names a Docker object, or a path on the disk.
-enum Place {
-    Name(String),
-    Path(PathBuf),
 }

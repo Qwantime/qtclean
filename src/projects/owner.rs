@@ -474,29 +474,47 @@ pub(super) struct Parting {
 }
 /// Leftovers named after the project, decided as `tails` decides them, and the named
 /// protected objects, decided with their lock lifted. One observation serves both lists.
+///
+/// A leftover leaves with the project only under an identifier of three or more dotted parts,
+/// as bundle identifiers are: the project declares such a name as its own. A plain word is
+/// also the name of somebody else's application (a project folder `code` and the profile of
+/// an editor), so a leftover found by one stays for the owner to decide on its own.
 pub(super) fn parting(
     snapshot: &Snapshot,
     project: &Path,
     home: &Path,
     unlocked: &[PathBuf],
 ) -> io::Result<(Vec<Parting>, Vec<Parting>)> {
-    let watch = observe(snapshot, home)?;
-    let part = |path: &Path, bytes, unlock| {
-        let decision = Decision::or_refused(watch.single(path, unlock));
-        Parting {
-            path: path.into(),
-            bytes,
-            token: decision.token,
-            reason: decision.reason,
-        }
-    };
-    let identifiers = super::tails::identifiers(project);
-    let hits = super::tails::search(home, &identifiers);
-    let outside = hits.iter().filter(|hit| !hit.path.starts_with(project));
-    let leftovers = outside.map(|hit| part(&hit.path, Some(hit.bytes), false));
-    let leftovers = leftovers.collect();
-    let unlocked = unlocked.iter().map(|path| part(path, None, true));
-    Ok((leftovers, unlocked.collect()))
+    Ok(observe(snapshot, home)?.parting(project, unlocked))
+}
+impl Watch<'_> {
+    fn parting(&self, project: &Path, unlocked: &[PathBuf]) -> (Vec<Parting>, Vec<Parting>) {
+        let part = |path: &Path, bytes, unlock| {
+            let decision = Decision::or_refused(self.single(path, unlock));
+            Parting {
+                path: path.into(),
+                bytes,
+                token: decision.token,
+                reason: decision.reason,
+            }
+        };
+        let identifiers = super::tails::identifiers(project);
+        let hits = super::tails::search(self.home, &identifiers);
+        let outside = hits.iter().filter(|hit| !hit.path.starts_with(project));
+        let leftovers = outside.map(|hit| {
+            let mut leftover = part(&hit.path, Some(hit.bytes), false);
+            if hit.matched.matches('.').count() < 2 && leftover.token.take().is_some() {
+                leftover.reason = Some(format!(
+                    "Совпало только имя «{}»: это может быть чужое. Решите о нём отдельно.",
+                    hit.matched
+                ));
+            }
+            leftover
+        });
+        let leftovers = leftovers.collect();
+        let unlocked = unlocked.iter().map(|path| part(path, None, true));
+        (leftovers, unlocked.collect())
+    }
 }
 
 /// Children of an inventoried folder with sizes and the owner's option for each.
@@ -899,6 +917,44 @@ mod tests {
         assert!(reason(&home.join(".pub-cache")).contains("верхнего уровня"));
         let container = home.join("Library/Containers/com.docker.docker/Data");
         assert!(reason(&container).contains("macOS"));
+    }
+
+    #[test]
+    fn a_leftover_leaves_with_the_project_only_under_an_identifier_it_declares() {
+        let fixture = Fixture::new();
+        let (home, project) = (&fixture.home, &fixture.project);
+        fs::create_dir_all(project.join("src-tauri")).unwrap();
+        let declared = r#"{"identifier": "dev.acme.atlas"}"#;
+        fs::write(project.join("src-tauri/tauri.conf.json"), declared).unwrap();
+        // The folder name `atlas` is also what somebody else's application may be called.
+        let (by_name, by_identifier) = (
+            home.join("Library/Application Support/Atlas"),
+            home.join("Library/Caches/dev.acme.atlas"),
+        );
+        fs::create_dir_all(&by_name).unwrap();
+        fs::create_dir_all(&by_identifier).unwrap();
+        let snapshot = fixture.snapshot();
+        let watch = fixture.watch(&snapshot, &[]);
+        let backups = project.join(".runtime/local-backups");
+        let (leftovers, unlocked) = watch.parting(project, std::slice::from_ref(&backups));
+        let found: Vec<&Path> = leftovers.iter().map(|l| l.path.as_path()).collect();
+        assert_eq!(found, [by_name.as_path(), by_identifier.as_path()]);
+        assert!(leftovers[0].token.is_none());
+        let reason = leftovers[0].reason.as_deref().unwrap();
+        assert!(reason.contains("Совпало только имя «atlas»"), "{reason}");
+        assert!(leftovers[1].token.is_some() && leftovers[1].reason.is_none());
+        // What the engine refuses anyway keeps the engine's reason.
+        let busy = fixture.watch(&snapshot, &[&by_name]);
+        let held = &busy.parting(project, &[]).0[0];
+        assert!(
+            held.reason
+                .as_deref()
+                .unwrap()
+                .contains("работающий процесс")
+        );
+        // A protected object named by the caller is decided with its lock lifted.
+        assert_eq!(unlocked[0].path, backups);
+        assert!(unlocked[0].token.is_some());
     }
 
     #[test]

@@ -19,6 +19,26 @@ struct Checkout {
     bare: bool,
 }
 impl Checkout {
+    /// Whether Git lists this record as the primary checkout of `main`, in either spelling.
+    fn primary_of(&self, main: &Path) -> io::Result<()> {
+        if self.path == main || self.path.canonicalize().ok().as_deref() == Some(main) {
+            return Ok(());
+        }
+        Err(io::Error::other(format!(
+            "Git называет основной копией {}",
+            self.path.display()
+        )))
+    }
+    /// What the whole-project removal needs to know about a linked checkout.
+    fn link(&self, primary: &Self, roots: &[PathBuf], activity: &Activity) -> Linked {
+        let (verdict, facts) = self.classify(primary, roots, Some(activity));
+        let removable = verdict == Verdict::Review && !disk::preserved(&self.path);
+        Linked {
+            path: self.path.clone(),
+            ticket: removable.then(|| self.ticket(primary)),
+            facts,
+        }
+    }
     fn read(record: &[u8]) -> io::Result<Self> {
         let mut row = Self::default();
         for field in record.split(|b| *b == 0) {
@@ -228,8 +248,9 @@ pub(crate) struct Linked {
     /// What Git and the open files say about the checkout.
     pub facts: Vec<String>,
 }
-/// The linked checkouts of the repository whose primary checkout is `main`. A folder that is
-/// not a primary checkout has none of its own.
+/// The linked checkouts of the repository whose primary checkout, or bare repository, is
+/// `main`. If Git names another folder as the primary one the answer is an error: checkouts
+/// that could not be listed must not read as none.
 pub(crate) fn linked(
     main: &Path,
     roots: &[PathBuf],
@@ -237,19 +258,11 @@ pub(crate) fn linked(
 ) -> io::Result<Vec<Linked>> {
     let records = registered(main)?;
     let primary = &records[0];
-    if primary.path != main {
-        return Ok(vec![]);
-    }
-    let linked = records.iter().skip(1).map(|checkout| {
-        let (verdict, facts) = checkout.classify(primary, roots, Some(activity));
-        let removable = verdict == Verdict::Review && !disk::preserved(&checkout.path);
-        Linked {
-            path: checkout.path.clone(),
-            ticket: removable.then(|| checkout.ticket(primary)),
-            facts,
-        }
-    });
-    Ok(linked.collect())
+    primary.primary_of(main)?;
+    let linked = records.iter().skip(1);
+    Ok(linked
+        .map(|checkout| checkout.link(primary, roots, activity))
+        .collect())
 }
 
 /// `register` learns every checkout with the primary one of its repository.

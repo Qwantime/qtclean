@@ -8,14 +8,13 @@ use super::{
 use crate::{
     cleanup::{Outcome, Transfer},
     disk,
-    docker::compose::{self, Member, Remover, Seen},
+    docker::compose::{Member, Remover},
     host::Activity,
     owner,
     vault::{self, Backup, BackupReport, Verified},
 };
 use serde::Serialize;
 use std::{
-    collections::BTreeSet,
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -179,29 +178,18 @@ impl Plan {
         }
         let ids: Vec<&str> = receipt.snapshots.iter().map(String::as_str).collect();
         receipt.verified = vault::prove(request.config, &ids)?;
-        // The snapshot took a while. What it was taken of must still be as the plan saw it,
-        // and no container may have come back to write past the snapshot.
-        idle(&self.root)?;
-        let planned = self.members();
-        if planned.is_empty() {
+        // The snapshot took a while. The look that made the plan is taken once more: everything
+        // the owner confirmed must still be exactly so, nothing may block the removal now, and
+        // no container may have come back to write past the snapshot.
+        let now = Self::look(request)?;
+        if now.token == self.token && !now.members().iter().any(|member| member.running) {
             return Ok(());
         }
-        let Seen::Listed(now) = compose::survey(&self.root)? else {
-            return Err(io::Error::other(
-                "Docker перестал отвечать. Ничего не удалено.",
-            ));
-        };
-        let set = |members: &[&Member]| -> BTreeSet<(compose::Kind, String)> {
-            members.iter().map(|m| (m.kind, m.id.clone())).collect()
-        };
-        let seen: Vec<&Member> = now.members.iter().collect();
-        if set(&seen) != set(&planned) || seen.iter().any(|member| member.running) {
-            return Err(io::Error::other(
-                "Состав или состояние объектов Docker проекта изменились, пока шёл снимок. \
-                 Ничего не удалено.",
-            ));
-        }
-        Ok(())
+        let blocker = now.blockers.first().map(|blocker| blocker.reason.as_str());
+        Err(io::Error::other(format!(
+            "Пока шёл снимок, проект изменился. {} Ничего не удалено.",
+            blocker.unwrap_or("Запросите план заново.")
+        )))
     }
     fn take(
         &self,

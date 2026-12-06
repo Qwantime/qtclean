@@ -23,12 +23,15 @@ const ROOT: &str = "/Users/me/Work/atlas";
 type Change = Box<dyn FnOnce(&mut Facts)>;
 
 fn member(kind: compose::Kind, id: &str, name: &str, running: bool) -> Member {
+    // A container that has merely run keeps kilobytes of its own.
+    let own = kind == compose::Kind::Container;
     Member {
         kind,
         id: id.into(),
         name: name.into(),
-        bytes: Some(4_000_000),
+        bytes: Some(if own { 20_000 } else { 4_000_000 }),
         running,
+        transient: false,
     }
 }
 fn linked(path: &str, removable: bool) -> Linked {
@@ -183,7 +186,7 @@ fn the_plan_lists_every_step_in_the_order_it_runs_and_what_stays() {
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(
         lines[0],
-        "Удалить проект atlas целиком · 1,24 ГБ · контейнеров 1 (4,0 МБ) · томов 1 (4,0 МБ) · \
+        "Удалить проект atlas целиком · 1,24 ГБ · контейнеров 1 (20 КБ) · томов 1 (4,0 МБ) · \
          образов 1 (4,0 МБ) · сетей 1 (4,0 МБ) · рабочих копий 1 · остатков вне папки 1 (7 КБ) · \
          журналов сессий 1 (7 КБ)"
     );
@@ -228,10 +231,24 @@ fn every_obstacle_is_a_blocker_that_says_what_lifts_it_and_withholds_the_token()
         networks: json!([]),
     };
     let mounted = Estate::of(root, &census).unwrap();
-    let obstacles: [(&str, Change); 9] = [
+    let obstacles: [(&str, Change); 12] = [
         (
             "подключает /Users/me/Work/atlas/uploads",
             Box::new(|f| f.docker = Docker::Listed(mounted)),
+        ),
+        // What a container holds outside its volumes is in no snapshot.
+        (
+            "atlas-db-1 хранит больше мегабайта своих файлов вне томов",
+            Box::new(|f| estate(f).members[0].bytes = Some(1_000_000)),
+        ),
+        (
+            "Docker не сказал, сколько своих файлов контейнер atlas-db-1",
+            Box::new(|f| estate(f).members[0].bytes = None),
+        ),
+        // Stopping such a container removes it and its unnamed volumes before the snapshot.
+        (
+            "atlas-db-1 запущен с автоудалением",
+            Box::new(|f| estate(f).members[0].transient = true),
         ),
         (
             "не чистая или не слита. Ветка: fix Есть изменения",

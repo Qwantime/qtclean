@@ -119,6 +119,15 @@ impl Plan {
         }
         let number =
             |count: Option<usize>| count.map_or("неизвестно".into(), |n| n.to_string());
+        if let Some(larger) = &git.enclosing {
+            return Some(format!(
+                "Git: папка входит в репозиторий {}, он остаётся на месте со своей историей. В \
+                 самой папке изменённых файлов {}, неотслеживаемых {}: их сохранит снимок.",
+                shown(larger),
+                number(git.changed),
+                number(git.untracked),
+            ));
+        }
         let counts = [
             git.changed,
             git.untracked,

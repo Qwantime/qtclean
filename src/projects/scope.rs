@@ -158,7 +158,10 @@ impl Snapshot {
             if !dir.is_dir() || dir.starts_with(root) {
                 continue;
             }
-            let targets = crate::projects::libraries::targets(dir)?;
+            // The message names the folder: one unreadable manifest must be easy to find.
+            let targets = crate::projects::libraries::targets(dir).map_err(|e| {
+                io::Error::other(format!("манифест в {} не читается ({e})", dir.display()))
+            })?;
             if targets.iter().any(|path| path.starts_with(root)) {
                 return Ok(Some(dir));
             }

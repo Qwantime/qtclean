@@ -16,7 +16,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 const WORKDIR: &str = "com.docker.compose.project.working_dir";
@@ -37,9 +37,12 @@ pub(crate) struct Member {
     /// What the engine knows the object by: an id, or the name of a volume.
     pub id: String,
     pub name: String,
+    /// For a container: what it wrote outside its volumes, which no volume snapshot holds.
     pub bytes: Option<u64>,
     /// A container that can write to its volumes right now.
     pub running: bool,
+    /// A container the engine removes by itself, with its unnamed volumes, once it stops.
+    pub transient: bool,
 }
 impl Member {
     /// The id of this object's row in the inventory. Networks have none.
@@ -129,12 +132,32 @@ fn real(path: &str) -> PathBuf {
     let path = host_path(path);
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
+/// The folder a label names. A folder that is gone is taken as written, but only when it is
+/// written in full and without steps back: `/Work/atlas/../other` is not inside `/Work/atlas`.
+fn named(path: &str) -> Option<PathBuf> {
+    let path = host_path(path);
+    if !path.is_absolute() {
+        return None;
+    }
+    let whole = |part: Component| matches!(part, Component::RootDir | Component::Normal(_));
+    let as_written = || path.components().all(whole).then(|| path.to_path_buf());
+    path.canonicalize().ok().or_else(as_written)
+}
+/// Docker gives a volume it created without a name a label, and older engines only a name of
+/// 64 hexadecimal digits.
+fn unnamed(volume: &str, listed: &Value) -> bool {
+    let labels = listed["Labels"].as_object();
+    labels.is_some_and(|labels| labels.contains_key("com.docker.volume.anonymous"))
+        || (hex(volume) && labels.is_none_or(|labels| labels.is_empty()))
+}
 
 impl Estate {
     /// A container belongs to the folder when its Compose working directory is the folder or
-    /// lies inside it, in any state. A volume or an image belongs when a container of the
-    /// folder uses it and no other container does. A network belongs by the Compose project
-    /// name of those containers. Whatever cannot be attributed this way is not listed at all.
+    /// lies inside it, in any state. A volume belongs when a container of the folder mounts
+    /// it, no other container does, and it was created for that Compose project or without a
+    /// name for that container. An image belongs when a container of the folder runs from it
+    /// and no other container does. A network belongs by the Compose project name of those
+    /// containers. Whatever cannot be attributed this way is not listed at all.
     pub(crate) fn of(root: &Path, census: &Census) -> io::Result<Self> {
         if !root.is_absolute() {
             return Err(bad());
@@ -149,7 +172,7 @@ impl Estate {
             let name = container["Names"][0].as_str().unwrap_or(id);
             let name = name.trim_start_matches('/');
             let cwd = label(container, WORKDIR);
-            let ours = !cwd.is_empty() && real(cwd).starts_with(root);
+            let ours = !cwd.is_empty() && named(cwd).is_some_and(|cwd| cwd.starts_with(root));
             match label(container, PROJECT) {
                 "" => {}
                 project if ours => drop(names.insert(project)),
@@ -210,6 +233,9 @@ impl Estate {
                 ))
             } else if !creator.is_empty() && !names.contains(creator) {
                 Some(format!("создан другим проектом Compose: {creator}"))
+            } else if creator.is_empty() && !unnamed(volume, listed) {
+                // An external volume: Compose itself never removes one.
+                Some("создан не этим проектом Compose: владелец решает о нём отдельно".into())
             } else if !plain(volume) {
                 Some("имя тома не годится для архива".into())
             } else {
@@ -272,12 +298,15 @@ impl Estate {
                 name,
                 bytes,
                 running,
+                transient: false,
             }),
         }
     }
 }
 
-/// Lists the engine once and attributes what it holds to the folder.
+/// Lists the engine once and attributes what it holds to the folder. Each container of the
+/// folder is then asked what the list does not tell: how much it wrote outside its volumes,
+/// and whether the engine removes it once it stops.
 pub(crate) fn survey(root: &Path) -> io::Result<Seen> {
     let engine = match reach()? {
         Reached::Absent => return Ok(Seen::Absent),
@@ -290,5 +319,13 @@ pub(crate) fn survey(root: &Path) -> io::Result<Seen> {
         images: engine.request("GET", "/images/json")?,
         networks: engine.request("GET", "/networks")?,
     };
-    Estate::of(root, &census).map(Seen::Listed)
+    let mut estate = Estate::of(root, &census)?;
+    let containers = estate.members.iter_mut();
+    for container in containers.filter(|member| member.kind == Kind::Container) {
+        let asked = format!("/containers/{}/json?size=1", container.id);
+        let detail = engine.request("GET", &asked)?;
+        container.bytes = detail["SizeRw"].as_u64();
+        container.transient = detail["HostConfig"]["AutoRemove"] == true;
+    }
+    Ok(Seen::Listed(estate))
 }

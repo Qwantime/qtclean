@@ -11,6 +11,7 @@ mod apply;
 mod facts;
 mod git;
 mod plan;
+mod steps;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -34,7 +35,7 @@ pub struct Request<'a> {
 
 /// What removing the project would do as things stand now. Changes nothing.
 pub fn plan(request: &Request) -> io::Result<Plan> {
-    facts::observe(request).map(Plan::compose)
+    Plan::look(request)
 }
 
 /// Looks again and carries out the plan this token was given for. An error means that

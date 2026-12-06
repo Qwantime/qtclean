@@ -46,10 +46,12 @@ pub fn everything() -> [BTreeSet<String>; 4] {
 pub struct Stack {
     pub container: String,
     seed: String,
-    /// The named volume that holds the payload.
+    /// The volume that holds the payload, created the way Compose creates one.
     pub volume: String,
-    /// Every volume of the container in the order of their names. The image it starts from
-    /// may declare volumes of its own, which Docker then creates without a name.
+    /// A volume made by hand and mounted as an external one: it is not the project's to go.
+    pub external: String,
+    /// Every volume of the project in the order of their names. The image the container
+    /// starts from may declare volumes of its own, which Docker then creates without a name.
     pub volumes: Vec<String>,
     pub image: String,
     pub network: String,
@@ -74,6 +76,7 @@ impl Stack {
             container: format!("{unique}-db"),
             seed: format!("{unique}-seed"),
             volume: format!("{unique}_data"),
+            external: format!("{unique}_external"),
             volumes: vec![format!("{unique}_data")],
             image: format!("{unique}-img:test"),
             network: format!("{unique}_default"),
@@ -94,20 +97,24 @@ impl Stack {
         made(&["rm", "--volumes", &stack.seed]);
         let project = format!("com.docker.compose.project={unique}");
         made(&["network", "create", "--label", &project, &stack.network]);
+        made(&["volume", "create", "--label", &project, &stack.volume]);
+        made(&["volume", "create", &stack.external]);
         let cwd = format!("com.docker.compose.project.working_dir={}", text(root));
-        let mount = format!("{}:/data", stack.volume);
+        let (mount, beside) = (
+            format!("{}:/data", stack.volume),
+            format!("{}:/external", stack.external),
+        );
         let write = format!("echo '{PAYLOAD}' > /data/note.txt && exec sleep 3600");
         let mut run = vec!["run", "--detach", "--init", "--pull", "never"];
         run.extend(["--name", &stack.container, "--network", &stack.network]);
-        run.extend(["--label", &project, "--label", &cwd, "--volume", &mount]);
+        run.extend(["--label", &project, "--label", &cwd]);
+        run.extend(["--volume", &mount, "--volume", &beside]);
         run.extend([&stack.image, "sh", "-c", &write]);
         made(&run);
         let mounts = "{{range .Mounts}}{{println .Name}}{{end}}";
         let mounted = lines(docker(&["inspect", "--format", mounts, &stack.container]));
-        stack.volumes = mounted
-            .into_iter()
-            .filter(|name| !name.is_empty())
-            .collect();
+        let own = |name: &String| !name.is_empty() && *name != stack.external;
+        stack.volumes = mounted.into_iter().filter(own).collect();
         let written = || {
             let read = docker(&["exec", &stack.container, "cat", "/data/note.txt"]);
             read.is_some_and(|out| String::from_utf8_lossy(&out.stdout).trim() == PAYLOAD)
@@ -126,17 +133,26 @@ impl Stack {
             ("container", &self.container),
             ("image", &self.image),
             ("network", &self.network),
+            ("volume", &self.external),
         ];
         objects.extend(self.volumes.iter().map(|volume| ("volume", volume)));
         objects.retain(|(kind, name)| docker(&[kind, "inspect", name]).is_some());
         objects.into_iter().map(|(_, name)| name.as_str()).collect()
+    }
+    pub fn running(&self) -> bool {
+        let state = docker(&["inspect", "--format", "{{.State.Running}}", &self.container]);
+        state.is_some_and(|out| String::from_utf8_lossy(&out.stdout).trim() == "true")
+    }
+    /// Removes the volume the engine rightly left alone.
+    pub fn remove_external(&self) {
+        assert!(docker(&["volume", "rm", &self.external]).is_some());
     }
 }
 impl Drop for Stack {
     fn drop(&mut self) {
         docker(&["rm", "--force", "--volumes", &self.container]);
         docker(&["rm", "--force", "--volumes", &self.seed]);
-        for volume in &self.volumes {
+        for volume in self.volumes.iter().chain([&self.volume, &self.external]) {
             docker(&["volume", "rm", "--force", volume]);
         }
         docker(&["network", "rm", &self.network]);
@@ -184,6 +200,9 @@ impl Stand {
         let root = home.join("Work").join(&name);
         project(&root);
         fs::write(root.join("package.json"), json!({"name": name}).to_string()).unwrap();
+        // The identifier the project declares as its own, as an application does.
+        let declared = json!({"identifier": format!("dev.qtclean.{unique}")});
+        fs::write(root.join("tauri.conf.json"), declared.to_string()).unwrap();
         fs::write(root.join(".gitignore"), "node_modules\ntarget\n").unwrap();
         let stand = Self {
             lab,
@@ -231,11 +250,16 @@ impl Stand {
         command.args(args).env("HOME", &self.home);
         command
     }
-    /// A leftover named after the project and the log of an agent session that ran in it.
-    pub fn satellites(&self) -> (PathBuf, PathBuf) {
-        let leftover = self.home.join("Library/Caches").join(&self.name);
-        fs::create_dir_all(&leftover).unwrap();
-        fs::write(leftover.join("cache.bin"), vec![3; 9_000]).unwrap();
+    /// A leftover under the identifier the project declares, one that only shares the name
+    /// of its folder, and the log of an agent session that ran in it.
+    pub fn satellites(&self) -> [PathBuf; 3] {
+        let caches = self.home.join("Library/Caches");
+        let leftover = caches.join(format!("dev.qtclean.{}", self.unique));
+        let by_name = caches.join(&self.name);
+        for folder in [&leftover, &by_name] {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join("cache.bin"), vec![3; 9_000]).unwrap();
+        }
         let spelled: String = text(&self.project)
             .chars()
             .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
@@ -244,7 +268,7 @@ impl Stand {
         fs::create_dir_all(&sessions).unwrap();
         let log = json!({"type": "user", "cwd": self.project, "message": "x"});
         fs::write(sessions.join("one.jsonl"), format!("{log}\n")).unwrap();
-        (leftover, sessions)
+        [leftover, by_name, sessions]
     }
     /// Takes the inventory and returns the scan id and the project's id in it.
     pub fn scan(&self, docker: bool) -> (String, String) {
@@ -326,14 +350,19 @@ impl Drop for Desk {
         let _ = self.server.wait();
     }
 }
-/// The owner's answer, played the way the app gives it.
-pub fn owner_allows(folder: PathBuf) -> thread::JoinHandle<Value> {
+/// The app allows the next request. `in_person` is the owner's own press on the request
+/// shown: the answer then repeats its kind. Without it the app answers as it does on a
+/// standing permission, where nobody has looked.
+pub fn app_allows(folder: PathBuf, in_person: bool) -> thread::JoinHandle<Value> {
     thread::spawn(move || {
         loop {
             if let Ok(raw) = fs::read(folder.join("desk.ask"))
                 && let Ok(request) = serde_json::from_slice::<Value>(&raw)
             {
-                let reply = json!({"id": request["id"], "allow": true});
+                let mut reply = json!({"id": request["id"], "allow": true});
+                if in_person {
+                    reply["kind"] = request["kind"].clone();
+                }
                 fs::write(folder.join("desk.answer.tmp"), reply.to_string()).unwrap();
                 fs::rename(folder.join("desk.answer.tmp"), folder.join("desk.answer")).unwrap();
                 return request;
