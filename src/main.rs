@@ -95,6 +95,9 @@ enum Commands {
         path: PathBuf,
         #[arg(long)]
         confirm: String,
+        /// The copy that stays when the file goes as a duplicate. It is compared again.
+        #[arg(long)]
+        copy_of: Option<PathBuf>,
     },
     /// Inspect backup file metadata and prove identical sibling archives locally.
     InspectBackups {
@@ -333,9 +336,16 @@ fn run() -> io::Result<()> {
             limit,
         )),
         Commands::FilePreview { path } => print(&qtclean::files::preview(&home, &path)?),
-        Commands::RecycleFile { path, confirm } => {
-            print(&qtclean::files::recycle(&home, &path, &confirm)?)
-        }
+        Commands::RecycleFile {
+            path,
+            confirm,
+            copy_of,
+        } => print(&qtclean::files::recycle(
+            &home,
+            &path,
+            &confirm,
+            copy_of.as_deref(),
+        )?),
         Commands::Tails(s) => print(&qtclean::owner::tails(
             &s.report, &s.scan, &s.project, &home,
         )?),

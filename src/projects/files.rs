@@ -224,20 +224,25 @@ struct Copies {
 struct Copy {
     path: PathBuf,
     modified: Option<u64>,
-    /// Shares its blocks with an earlier file of the group: removing it frees nothing.
+    /// Shares its blocks with another file of the group (an APFS clone): removing one of
+    /// them frees nothing while the other stays.
     shared: bool,
 }
+
+/// A candidate: where it is, its device and its bytes on disk.
+type Candidate = (PathBuf, u64, u64);
 
 /// Files with the same content under the roots. Hard links to one file are one file. The
 /// content is compared by size, then by the edges, then by SHA-256 of the whole file.
 pub fn duplicates(home: &Path, roots: &[PathBuf], least: u64, shown: usize) -> Duplicates {
-    let mut by_size: HashMap<u64, HashMap<(u64, u64), (PathBuf, u64)>> = HashMap::new();
+    // By logical size, then one entry for every file however many hard links name it.
+    let mut by_size: HashMap<u64, HashMap<(u64, u64), Candidate>> = HashMap::new();
     let mut limited = each_file(home, roots, least, |path, meta| {
         by_size
             .entry(meta.len())
             .or_default()
             .entry((meta.dev(), meta.ino()))
-            .or_insert((path, meta.blocks() * 512));
+            .or_insert((path, meta.dev(), meta.blocks() * 512));
     });
     let mut budget = HASHED;
     let mut groups = Vec::new();
@@ -245,14 +250,14 @@ pub fn duplicates(home: &Path, roots: &[PathBuf], least: u64, shown: usize) -> D
         if files.len() < 2 || len == 0 {
             continue;
         }
-        let mut alike: HashMap<[u8; 32], Vec<(PathBuf, u64)>> = HashMap::new();
+        let mut alike: HashMap<[u8; 32], Vec<Candidate>> = HashMap::new();
         for file in files.into_values() {
             if let Ok(key) = edges(&file.0, len) {
                 alike.entry(key).or_default().push(file);
             }
         }
         for candidates in alike.into_values().filter(|c| c.len() > 1) {
-            let mut same: BTreeMap<[u8; 32], Vec<(PathBuf, u64)>> = BTreeMap::new();
+            let mut same: BTreeMap<[u8; 32], Vec<Candidate>> = BTreeMap::new();
             for file in candidates {
                 if budget < len {
                     limited = true;
@@ -278,28 +283,31 @@ pub fn duplicates(home: &Path, roots: &[PathBuf], least: u64, shown: usize) -> D
     }
 }
 
-fn copies(mut files: Vec<(PathBuf, u64)>) -> Copies {
+fn copies(mut files: Vec<Candidate>) -> Copies {
     files.sort();
-    let bytes = files[0].1;
-    let mut places = Vec::new();
-    let files: Vec<_> = files
-        .into_iter()
-        .map(|(path, _)| {
-            let place = first_block(&path);
-            let shared = place.is_some_and(|p| places.contains(&p));
-            places.extend(place.filter(|_| !shared));
-            Copy {
-                modified: timeline::changed(&path),
-                shared,
-                path,
-            }
-        })
+    let bytes = files[0].2;
+    // Files that begin at the same place of the same device are stored once.
+    let places: Vec<_> = files
+        .iter()
+        .map(|(path, device, _)| first_block(path).map(|block| (*device, block)))
         .collect();
-    let stored = files.iter().filter(|f| !f.shared).count() as u64;
+    let times = |place: &Option<(u64, i64)>| places.iter().filter(|other| *other == place).count();
+    let mut stored: Vec<_> = places.iter().flatten().collect();
+    stored.sort();
+    stored.dedup();
+    let unplaced = places.iter().filter(|place| place.is_none()).count();
     Copies {
         bytes,
-        wasted: bytes * stored.saturating_sub(1),
-        files,
+        wasted: bytes * ((stored.len() + unplaced) as u64).saturating_sub(1),
+        files: files
+            .into_iter()
+            .zip(&places)
+            .map(|((path, ..), place)| Copy {
+                modified: timeline::changed(&path),
+                shared: place.is_some() && times(place) > 1,
+                path,
+            })
+            .collect(),
     }
 }
 
@@ -369,16 +377,36 @@ pub fn preview(home: &Path, paths: &[PathBuf]) -> io::Result<Vec<Preview>> {
         .collect())
 }
 
+/// A list of copies may be hours old. The file that stays must still be there, be another
+/// file, and hold the same content now.
+fn still_a_copy(path: &Path, kept: &Path) -> io::Result<()> {
+    let gone = || io::Error::other("Остающаяся копия изменилась или исчезла. Обновите список.");
+    if !disk::physical(kept) || !disk::real_file(kept) || kept == path {
+        return Err(gone());
+    }
+    let (a, b) = (fs::metadata(path)?, fs::metadata(kept)?);
+    if a.len() != b.len() || whole(path)? != whole(kept)? {
+        return Err(gone());
+    }
+    Ok(())
+}
+
 #[cfg(any(target_os = "macos", test))]
 fn recycle_with(
     home: &Path,
     path: &Path,
-    token: &str,
+    proof: (&str, Option<&Path>),
     activity: &Activity,
     recycler: impl FnOnce(&Path) -> io::Result<Option<PathBuf>>,
 ) -> io::Result<Outcome> {
+    let (token, kept) = proof;
     match decide(home, path, activity) {
-        Ok(current) if current == token => Ok(Outcome::single(path.to_path_buf(), recycler(path)?)),
+        Ok(current) if current == token => {
+            if let Some(kept) = kept {
+                still_a_copy(path, kept)?;
+            }
+            Ok(Outcome::single(path.to_path_buf(), recycler(path)?))
+        }
         Ok(_) => Err(io::Error::other(
             "Файл изменился после выбора. Обновите список.",
         )),
@@ -386,19 +414,21 @@ fn recycle_with(
     }
 }
 
-/// Moves one file to the Finder Trash when it is still the file the owner confirmed.
-pub fn recycle(home: &Path, path: &Path, token: &str) -> io::Result<Outcome> {
+/// Moves one file to the Finder Trash when it is still the file the owner confirmed. A file
+/// removed as a duplicate names the copy that stays, and goes only while that copy holds
+/// the same content.
+pub fn recycle(home: &Path, path: &Path, token: &str, kept: Option<&Path>) -> io::Result<Outcome> {
     #[cfg(target_os = "macos")]
-    return recycle_with(
-        home,
-        path,
-        token,
-        &Activity::observe()?,
-        crate::cleanup::mac_trash,
-    );
+    return recycle_with(home, path, (token, kept), &Activity::observe()?, |object| {
+        // Open files are read once more at the last moment before the move.
+        if Activity::observe()?.uses(object) {
+            return Err(io::Error::other("Файл открыт работающим процессом."));
+        }
+        crate::cleanup::mac_trash(object)
+    });
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = (home, path, token);
+        let _ = (home, path, token, kept);
         Err(io::Error::other("Перенос в Корзину доступен в macOS."))
     }
 }
@@ -444,7 +474,8 @@ mod tests {
         ] {
             fill(&home.join(hidden), 800_000, 4);
         }
-        let found = serde_json::to_value(large(&home, &[home.clone()], 200_000, 10)).unwrap();
+        let found =
+            serde_json::to_value(large(&home, std::slice::from_ref(&home), 200_000, 10)).unwrap();
         let rows: Vec<_> = found["files"]
             .as_array()
             .unwrap()
@@ -482,7 +513,9 @@ mod tests {
         fill(&at("small.bin"), 10, 1);
         fill(&at("small-copy.bin"), 10, 1);
 
-        let found = serde_json::to_value(duplicates(&home, &[home.clone()], 100_000, 10)).unwrap();
+        let found =
+            serde_json::to_value(duplicates(&home, std::slice::from_ref(&home), 100_000, 10))
+                .unwrap();
         let groups = found["groups"].as_array().unwrap();
         assert_eq!(groups.len(), 1, "{found}");
         let names: Vec<_> = groups[0]["files"]
@@ -514,14 +547,30 @@ mod tests {
             // The volume under the temporary folder does not clone files.
             return;
         }
-        let found = serde_json::to_value(duplicates(&home, &[home.clone()], 100_000, 10)).unwrap();
+        let found =
+            serde_json::to_value(duplicates(&home, std::slice::from_ref(&home), 100_000, 10))
+                .unwrap();
         let files = found["groups"][0]["files"].as_array().unwrap();
         assert_eq!(files.len(), 2, "{found}");
+        // Neither frees anything while the other stays, so both carry the mark.
         assert_eq!(
             (&files[0]["shared"], &files[1]["shared"]),
-            (&false.into(), &true.into())
+            (&true.into(), &true.into())
         );
         assert_eq!(found["wasted"], 0);
+        // A third file written anew is stored a second time.
+        fill(&home.join("Movies/a-fresh.bin"), 300_000, 5);
+        let found =
+            serde_json::to_value(duplicates(&home, std::slice::from_ref(&home), 100_000, 10))
+                .unwrap();
+        let shared: Vec<_> = found["groups"][0]["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["shared"] == true)
+            .collect();
+        assert_eq!(shared.iter().filter(|s| **s).count(), 2, "{found}");
+        assert_eq!(found["wasted"], found["groups"][0]["bytes"]);
     }
 
     #[test]
@@ -551,11 +600,21 @@ mod tests {
             moved.set(moved.get() + 1);
             Ok(Some(PathBuf::from("/trash/course.zip")))
         };
-        assert!(recycle_with(&home, &file, "stale", &idle, recycler).is_err());
+        assert!(recycle_with(&home, &file, ("stale", None), &idle, recycler).is_err());
         fill(&file, 5001, 1);
-        assert!(recycle_with(&home, &file, &token, &idle, recycler).is_err());
+        assert!(recycle_with(&home, &file, (&token, None), &idle, recycler).is_err());
         let fresh = decide(&home, &file, &idle).unwrap();
-        let outcome = recycle_with(&home, &file, &fresh, &idle, recycler).unwrap();
+        // Removed as a duplicate, the file goes only while the copy that stays is still
+        // there, is another file and holds the same content.
+        let kept = home.join("Movies/course-copy.zip");
+        for wrong in [&kept, &file, &home.join("Downloads/alias.zip")] {
+            assert!(recycle_with(&home, &file, (&fresh, Some(wrong)), &idle, recycler).is_err());
+        }
+        fill(&kept, 5001, 2);
+        assert!(recycle_with(&home, &file, (&fresh, Some(&kept)), &idle, recycler).is_err());
+        assert_eq!(moved.get(), 0);
+        fill(&kept, 5001, 1);
+        let outcome = recycle_with(&home, &file, (&fresh, Some(&kept)), &idle, recycler).unwrap();
         assert_eq!(moved.get(), 1);
         assert_eq!(
             serde_json::to_value(outcome).unwrap()["moved"][0]["trash"],

@@ -19,6 +19,15 @@ fn array<'a>(v: &'a Value, key: &str) -> &'a [Value] {
 fn field<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
 }
+fn printable(c: char) -> bool {
+    !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+/// A name from the disk on its way into a prompt or a terminal: one line without control
+/// or direction-override characters, bounded. A folder may be named anything, including a
+/// line that reads like an instruction.
+fn plain(text: &str, most: usize) -> String {
+    text.chars().filter(|c| printable(*c)).take(most).collect()
+}
 fn tool(name: &str, desc: &str, properties: Value, required: &[&str]) -> Value {
     json!({"name":name,"description":desc,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})
 }

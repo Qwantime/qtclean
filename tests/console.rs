@@ -17,6 +17,10 @@ printf '%s\n' "$PWD" >> "$0.starts"
 printf '%s\n' "$@" > "$0.args"
 ps -o pgid= -p $$ > "$0.group"
 ps -o pgid= -p $PPID > "$0.console-group"
+# A command the agent left running. It holds none of the agent's pipes, so only a signal
+# ends it.
+sleep 30 < /dev/null > /dev/null 2>&1 &
+printf '%s\n' "$!" > "$0.child"
 say() {
   printf '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"%s"}}}\n' "$1"
 }
@@ -169,7 +173,7 @@ fn claude_conversation_streams_survives_failures_and_restarts() {
     assert!(!asked[1].contains("restarted") && !asked[4].contains("restarted"));
     assert!(
         asked[3].contains("The agent process was restarted")
-            && asked[3].contains(r"Owner: inventory again\nAgent: Смотрю\nХод 2")
+            && asked[3].contains(r#"{\"agent\":\"Смотрю\\nХод 2\",\"owner\":\"inventory again\"}"#)
             && asked[3].contains(r"New question from the owner:\ninventory"),
         "{}",
         asked[3]
@@ -196,6 +200,13 @@ fn claude_conversation_streams_survives_failures_and_restarts() {
         text("claude.group").trim(),
         text("claude.console-group").trim()
     );
+    // The console is gone, and so is what its last agent left running.
+    let child: i32 = text("claude.child").trim().parse().unwrap();
+    let gone = (0..40).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        (unsafe { libc::kill(child, 0) }) == -1
+    });
+    assert!(gone, "a command of the agent outlived the console");
     let servers: Value = serde_json::from_str(after("--mcp-config")).unwrap();
     let server = &servers["mcpServers"]["qtclean"];
     assert_eq!(

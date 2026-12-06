@@ -37,6 +37,8 @@ const READ_ONLY: &[&str] = &[
     "Bash(git worktree list *)",
 ];
 const SERVER: &str = "qtclean";
+/// Paths of one trash call printed in the terminal. The request in the app lists them all.
+const SHOWN: usize = 6;
 const MUTED: &str = "\x1b[38;2;163;182;199m";
 const RESET: &str = "\x1b[0m";
 const FRESH: &str = "Диалог сохранён, следующий вопрос продолжит его.";
@@ -277,14 +279,26 @@ impl<W: Write> Transcript<W> {
             Message::Assistant { message } => {
                 for call in message["content"].as_array().into_iter().flatten() {
                     let input = &call["input"];
-                    let shown = match call["name"].as_str().unwrap_or_default() {
-                        "Bash" => input["command"].as_str().map(|c| format!("$ {c}")),
+                    let mut shown = Vec::new();
+                    match call["name"].as_str().unwrap_or_default() {
+                        "Bash" => shown.extend(input["command"].as_str().map(|c| format!("$ {c}"))),
                         name if name.ends_with("__trash") => {
-                            input["path"].as_str().map(|p| format!("→ {p}"))
+                            let paths = input["paths"].as_array().map(Vec::as_slice);
+                            let paths = paths.unwrap_or_default();
+                            shown.extend(
+                                paths
+                                    .iter()
+                                    .take(SHOWN)
+                                    .filter_map(Value::as_str)
+                                    .map(|p| format!("→ {p}")),
+                            );
+                            if paths.len() > SHOWN {
+                                shown.push(format!("→ и ещё {}", paths.len() - SHOWN));
+                            }
                         }
-                        _ => None,
-                    };
-                    if let Some(text) = shown {
+                        _ => {}
+                    }
+                    for text in shown {
                         let first = text.lines().next().unwrap_or_default();
                         self.step(&format!("  {}", clean_text(first)))?;
                     }
@@ -345,6 +359,15 @@ pub(super) fn guard() {
     #[cfg(unix)]
     unsafe {
         libc::signal(libc::SIGINT, libc::SIG_IGN);
+    }
+    follow();
+}
+
+/// A console that is told to end takes its agent along. Without this a `timeout` around
+/// one headless question would leave the agent working.
+pub(super) fn follow() {
+    #[cfg(unix)]
+    unsafe {
         for signal in [libc::SIGHUP, libc::SIGTERM] {
             libc::signal(signal, leave as *const () as libc::sighandler_t);
         }
@@ -386,10 +409,18 @@ struct Conversation {
     events: BufReader<ChildStdout>,
 }
 
+/// However the console lets a conversation go (a failed turn, the end of input, an early
+/// return), the agent and the commands it started go with it.
+impl Drop for Conversation {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
 impl Conversation {
     fn start(launch: &Launch, model: &str, effort: &str) -> io::Result<Self> {
         let servers = servers(&launch.engine, &launch.mcp);
-        let instructions = format!("{}\n{PLAIN}", launch.instructions);
+        let instructions = format!("{}\n{PLAIN}", launch.instructions()?);
         let mut command = Command::new(executable()?);
         #[cfg(unix)]
         std::os::unix::process::CommandExt::process_group(&mut command, 0);
@@ -452,8 +483,9 @@ impl Conversation {
         Ok(Ending::Stopped)
     }
 
-    fn close(mut self) -> String {
-        drop(self.questions);
+    /// Ends the agent's group and reports how the agent process left. Safe to call twice:
+    /// the group is forgotten once it was signalled, and a reaped child is not killed again.
+    fn close(&mut self) -> String {
         #[cfg(unix)]
         signal_agent(libc::SIGKILL);
         AGENT.store(0, Ordering::SeqCst);

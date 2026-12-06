@@ -1,7 +1,7 @@
 //! Read-only looks at the project that would otherwise cost the agent shell commands and the
 //! owner tokens: the state of its Git repository and a search by name, size and age.
 use crate::{
-    agent::{field, invalid},
+    agent::{field, invalid, plain},
     disk,
     host::git as run,
     model::now,
@@ -14,61 +14,78 @@ const WALKED: usize = 300_000;
 const SHOWN: usize = 40;
 
 /// What decides whether a project can go: unsaved changes, commits that exist only on this
-/// Mac, stashes and other working copies.
-pub(super) fn git(root: &Path) -> io::Result<Value> {
-    if fs::symlink_metadata(root.join(".git")).is_err() {
-        return Ok(json!({"repository": false}));
+/// Mac, stashes and other working copies. What Git did not answer (a timeout on a large
+/// tree, a refused directory) is `null`: an unknown state must never read as a clean one.
+pub(super) fn git(root: &Path) -> Value {
+    let inside = root
+        .ancestors()
+        .any(|above| fs::symlink_metadata(above.join(".git")).is_ok());
+    if !inside {
+        return json!({"repository": false});
     }
-    // A command that fails in an unusual repository leaves its field empty.
     let text = |args: &[&str]| {
         run(root, args)
             .and_then(|reply| reply.output())
+            .ok()
             .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-            .unwrap_or_default()
     };
-    let lines = |args: &[&str]| text(args).lines().count();
+    let lines = |args: &[&str]| text(args).map(|listed| listed.lines().count());
+    let top = text(&["rev-parse", "--show-toplevel"]).map(|top| plain(top.trim(), 400));
     let status = text(&[
         "status",
         "--porcelain=v1",
         "--branch",
         "--untracked-files=normal",
     ]);
-    let mut rows = status.lines();
-    let branch = rows.next().unwrap_or_default().trim_start_matches("## ");
-    let untracked = rows.clone().filter(|row| row.starts_with("??")).count();
-    let last = text(&["log", "-1", "--format=%ct"])
-        .trim()
-        .parse::<u64>()
-        .ok();
-    Ok(json!({
-        "repository": true,
-        "branch": branch,
-        "changed": rows.count() - untracked,
-        "untracked": untracked,
+    let rows = status.as_deref().map(|status| {
+        let mut rows = status.lines();
+        let branch = rows.next().unwrap_or_default().trim_start_matches("## ");
+        let untracked = rows.clone().filter(|row| row.starts_with("??")).count();
+        (plain(branch, 160), rows.count() - untracked, untracked)
+    });
+    let last = text(&["log", "-1", "--format=%ct"]).and_then(|at| at.trim().parse::<u64>().ok());
+    json!({
+        "repository": top.as_ref().map(|_| true),
+        // Set when the project is a folder inside a larger repository.
+        "repository_root": top.filter(|top| Path::new(top) != root),
+        "branch": rows.as_ref().map(|r| &r.0),
+        "changed": rows.as_ref().map(|r| r.1),
+        "untracked": rows.as_ref().map(|r| r.2),
         "local_only_commits": lines(&["rev-list", "--max-count=1000", "HEAD", "--branches", "--tags", "--not", "--remotes"]),
         "stashes": lines(&["stash", "list", "--format=%H"]),
         "worktrees": lines(&["worktree", "list"]),
-        "remotes": text(&["remote"]).lines().collect::<Vec<_>>(),
+        "remotes": text(&["remote"]).map(|names| names.lines().map(|n| plain(n, 80)).collect::<Vec<_>>()),
         "last_commit_days_ago": last.map(|at| now().saturating_sub(at) / 86_400),
-    }))
+    })
 }
 
 /// The same facts as one line of the project brief.
-pub(super) fn git_line(root: &Path) -> Option<String> {
-    let state = git(root).ok()?;
-    if state["repository"] != true {
-        return Some("Git: not a repository.".into());
+pub(super) fn git_line(root: &Path) -> String {
+    let state = git(root);
+    if state["repository"] == false {
+        return "Git: not a repository.".into();
     }
-    let n = |key: &str| state[key].as_u64().unwrap_or(0);
-    Some(format!(
-        "Git: {} · {} changed, {} untracked · {} commits only on this Mac · {} stashes · {} worktrees.",
+    if state["repository"].is_null() || state["changed"].is_null() {
+        return "Git: state unknown, git did not answer. Call the git tool again before anything that depends on it.".into();
+    }
+    let n = |key: &str| {
+        state[key]
+            .as_u64()
+            .map_or("unknown".into(), |n| n.to_string())
+    };
+    let above = match state["repository_root"].as_str() {
+        Some(top) => format!(" (a folder of the repository at {top})"),
+        None => String::new(),
+    };
+    format!(
+        "Git: {}{above} · {} changed, {} untracked · {} commits only on this Mac · {} stashes · {} worktrees.",
         field(&state, "branch"),
         n("changed"),
         n("untracked"),
         n("local_only_commits"),
         n("stashes"),
         n("worktrees"),
-    ))
+    )
 }
 
 #[cfg(unix)]
@@ -110,6 +127,9 @@ pub(super) fn find(root: &Path, base: &Path, args: &Value) -> io::Result<Value> 
     };
     let mut hits: Vec<(u64, std::path::PathBuf, bool)> = Vec::new();
     let mut walked = 0;
+    // Every match counts, also the ones that fall off the list of the largest.
+    let mut matched = 0;
+    let mut limited = false;
     let mut walk = walkdir::WalkDir::new(base)
         .min_depth(1)
         .same_file_system(true)
@@ -118,6 +138,7 @@ pub(super) fn find(root: &Path, base: &Path, args: &Value) -> io::Result<Value> 
         let Ok(entry) = entry else { continue };
         walked += 1;
         if walked > WALKED {
+            limited = true;
             break;
         }
         let kind = entry.file_type();
@@ -126,7 +147,12 @@ pub(super) fn find(root: &Path, base: &Path, args: &Value) -> io::Result<Value> 
                 walk.skip_current_dir();
             } else if folders && matches(&entry) && old_enough(entry.path()) {
                 // A matching folder is one hit. Its inside is measured below, not searched.
-                hits.push((0, entry.into_path(), true));
+                // Measuring is the costly part, so only so many folders are measured.
+                if hits.len() < SHOWN * 5 {
+                    hits.push((0, entry.into_path(), true));
+                } else {
+                    limited = true;
+                }
                 walk.skip_current_dir();
             }
         } else if !folders
@@ -136,16 +162,16 @@ pub(super) fn find(root: &Path, base: &Path, args: &Value) -> io::Result<Value> 
             && allocated(&meta) >= least
             && old_enough(entry.path())
         {
+            matched += 1;
             hits.push((allocated(&meta), entry.into_path(), false));
             // Only the largest are shown. The list must not grow with the tree.
             if hits.len() > SHOWN * 50 {
-                hits.sort_by(|a, b| b.0.cmp(&a.0));
+                hits.sort_by_key(|hit| std::cmp::Reverse(hit.0));
                 hits.truncate(SHOWN);
             }
         }
     }
     if folders {
-        hits.truncate(SHOWN * 5);
         let members: Vec<&Path> = hits.iter().map(|hit| hit.1.as_path()).collect();
         let measured = disk::measure_group(base, &members);
         let sized: Vec<_> = measured
@@ -154,9 +180,9 @@ pub(super) fn find(root: &Path, base: &Path, args: &Value) -> io::Result<Value> 
             .filter(|hit| hit.0 >= least)
             .collect();
         hits = sized;
+        matched = hits.len();
     }
     hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    let total = hits.len();
     let shown: Vec<_> = hits
         .iter()
         .take(SHOWN)
@@ -170,7 +196,7 @@ pub(super) fn find(root: &Path, base: &Path, args: &Value) -> io::Result<Value> 
             })
         })
         .collect();
-    Ok(json!({"matches": shown, "more": total.saturating_sub(SHOWN), "limited": walked > WALKED}))
+    Ok(json!({"matches": shown, "more": matched - shown.len(), "limited": limited}))
 }
 
 #[cfg(all(test, unix))]
@@ -228,7 +254,7 @@ mod tests {
     fn git_reports_what_would_be_lost_with_the_folder() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
-        assert_eq!(git(&root).unwrap(), json!({"repository": false}));
+        assert_eq!(git(&root), json!({"repository": false}));
         let run = |args: &[&str]| {
             let done = std::process::Command::new("git")
                 .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
@@ -244,7 +270,7 @@ mod tests {
         run(&["commit", "-q", "-m", "one"]);
         fs::write(root.join("a.txt"), b"2").unwrap();
         fs::write(root.join("new.txt"), b"3").unwrap();
-        let state = git(&root).unwrap();
+        let state = git(&root);
         assert_eq!(
             (
                 &state["branch"],
@@ -258,7 +284,18 @@ mod tests {
             (&state["stashes"], &state["worktrees"]),
             (&json!(0), &json!(1))
         );
-        let line = git_line(&root).unwrap();
+        // Git refuses this repository now. Its state is unknown, which is not "clean".
+        fs::write(root.join(".git/HEAD"), b"garbage").unwrap();
+        let broken = git(&root);
+        assert!(
+            broken["repository"].is_null()
+                && broken["changed"].is_null()
+                && broken["stashes"].is_null(),
+            "{broken}"
+        );
+        assert!(git_line(&root).starts_with("Git: state unknown"));
+        fs::write(root.join(".git/HEAD"), b"ref: refs/heads/main\n").unwrap();
+        let line = git_line(&root);
         assert!(
             line.starts_with(
                 "Git: main · 1 changed, 1 untracked · 1 commits only on this Mac · 0 stashes"

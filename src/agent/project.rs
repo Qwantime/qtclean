@@ -182,10 +182,11 @@ impl Desk {
                     .iter()
                     .filter_map(Value::as_str)
                     .filter_map(|n| row(n).ok())
-                    .map(|n| json!({"id":n["id"],"title":n["title"],"rule":n["rule"]}))
+                    .map(|n| json!({"id":brief::short(field(n,"id")),"title":n["title"],"rule":n["rule"]}))
                     .collect();
+                // The owners are looked up by the whole id: the agent may have typed a part.
                 json!({"title":f["title"],"rule":f["rule"],"path":f["path"],"bytes":f["bytes"],"verdict":f["verdict"],
-                    "evidence":f["evidence"],"assessment":f["assessment"],"related":neighbours,"owners":owner_names(report,id)})
+                    "evidence":f["evidence"],"assessment":f["assessment"],"related":neighbours,"owners":owner_names(report,field(f,"id"))})
             }
             "selection" | "prepare_cleanup" => {
                 let mut live: Value =
@@ -226,7 +227,7 @@ impl Desk {
                     .or_else(|_| directory_page(&target, offset))?
             }
             "find" => scout::find(root, &folder_in(root)?, args)?,
-            "git" => scout::git(root)?,
+            "git" => scout::git(root),
             "tails" => {
                 let home = std::env::home_dir()
                     .ok_or_else(|| invalid("Домашняя папка недоступна"))?

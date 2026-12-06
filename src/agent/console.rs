@@ -2,7 +2,7 @@
 mod claude;
 mod codex;
 mod journal;
-use super::{field, invalid};
+use super::{field, invalid, plain, printable};
 use journal::Journal;
 use serde_json::Value;
 use std::{
@@ -34,7 +34,9 @@ struct Launch {
     engine: String,
     /// Arguments that make the engine serve this project's tools over stdio.
     mcp: Vec<String>,
-    instructions: String,
+    guide: PathBuf,
+    report_dir: PathBuf,
+    info: Value,
     /// The project root the agent may read and work in.
     project: String,
 }
@@ -59,12 +61,20 @@ impl Launch {
             project: field(&info["brief"], "root").to_owned(),
             engine: text(&std::env::current_exe()?, "Недоступный путь ядра")?,
             mcp: mcp.map(String::from).into(),
-            instructions: format!(
-                "{}\n{}",
-                fs::read_to_string(guide)?,
-                summary(report_dir, info)
-            ),
+            guide: guide.into(),
+            report_dir: report_dir.into(),
+            info: info.clone(),
         })
+    }
+
+    /// The guide with the project brief. Built when a conversation starts: reading the
+    /// report and asking Git costs time that a follow-up question does not need.
+    fn instructions(&self) -> io::Result<String> {
+        Ok(format!(
+            "{}\n{}",
+            fs::read_to_string(&self.guide)?,
+            summary(&self.report_dir, &self.info)
+        ))
     }
 }
 
@@ -92,12 +102,8 @@ trait Provider {
     ) -> io::Result<bool>;
 }
 
-fn printable(c: char) -> bool {
-    !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-}
-
 fn clean_text(s: &str) -> String {
-    s.chars().filter(|c| printable(*c)).take(130).collect()
+    plain(s, 130)
 }
 
 // A host daemon normally survives its client. These hosts belong to one QtClean instance.
@@ -180,6 +186,9 @@ pub fn ask(
     question: &str,
 ) -> io::Result<bool> {
     let info = desk_info(desk)?;
+    if agent == Agent::Claude {
+        claude::follow();
+    }
     let (mut provider, name) = provider(agent, tuning.0, tuning.1);
     let mut journal = Journal::new(report_dir, &info, name);
     journal.question(question);

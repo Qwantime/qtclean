@@ -197,6 +197,9 @@ fn the_agent_reads_the_project_without_shell_commands() {
             .unwrap()
             .starts_with(desk.project.to_str().unwrap())
     );
+    // The owners are found for the short id as well: an empty list would read as "nobody
+    // else uses this".
+    assert_eq!(one["owners"], json!([desk.project]));
     assert!(desk.call("inspect", json!({"id": "zzzzzzzz"})).is_err());
 }
 
@@ -235,4 +238,80 @@ fn nothing_moves_without_the_engine_and_the_owner() {
         desk.call("trash", json!({"paths": [], "reason": "x"}))
             .is_err()
     );
+}
+
+/// The owner's answer, played the way the app gives it.
+#[cfg(target_os = "macos")]
+fn owner_allows(folder: PathBuf) -> std::thread::JoinHandle<Value> {
+    std::thread::spawn(move || {
+        loop {
+            if let Ok(raw) = fs::read(folder.join("desk.ask"))
+                && let Ok(request) = serde_json::from_slice::<Value>(&raw)
+            {
+                let reply = json!({"id": request["id"], "allow": true});
+                fs::write(folder.join("desk.answer.tmp"), reply.to_string()).unwrap();
+                fs::rename(folder.join("desk.answer.tmp"), folder.join("desk.answer")).unwrap();
+                return request;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    })
+}
+
+/// One call, one confirmation: the owner is shown exactly what the engine lets go, the rest
+/// comes back refused, and every move leaves a receipt. The objects go to the real Finder
+/// Trash, which is where the engine puts things, and are deleted from it by their receipts.
+#[cfg(target_os = "macos")]
+#[test]
+fn one_confirmation_moves_the_list_the_owner_saw() {
+    let mut desk = Desk::open("ask");
+    let inside = |name: &str| desk.project.join(name).to_string_lossy().into_owned();
+    let (deps, build, source) = (
+        inside("node_modules"),
+        inside(".next"),
+        inside("src/main.js"),
+    );
+    let owner = owner_allows(desk.home.join("app"));
+    let moved = desk
+        .call(
+            "trash",
+            json!({"paths": [deps, build, source, deps], "reason": "пересобирается", "unlock": true}),
+        )
+        .unwrap();
+    let shown = owner.join().unwrap();
+    // Nothing here is under a lock, so the owner's word on protected data unlocks nothing.
+    assert_eq!(
+        shown["detail"],
+        format!("Объектов: 2, под замком: 0\n{deps}\n{build}")
+    );
+    assert_eq!(
+        shown["items"],
+        json!([{"path": deps, "locked": false, "cautions": []},
+            {"path": build, "locked": false, "cautions": []}])
+    );
+    assert_eq!(
+        (&shown["unlock"], &shown["note"]),
+        (&json!(false), &json!("пересобирается"))
+    );
+
+    let results = moved["results"].as_array().unwrap();
+    assert_eq!(
+        results.len(),
+        3,
+        "a path named twice is one object: {moved}"
+    );
+    let receipts: Vec<PathBuf> = results
+        .iter()
+        .filter(|r| r["moved"] == true)
+        .map(|r| PathBuf::from(r["receipt"]["trash"].as_str().unwrap()))
+        .collect();
+    assert_eq!(receipts.len(), 2, "{moved}");
+    assert!(!desk.project.join("node_modules").exists() && !desk.project.join(".next").exists());
+    assert!(desk.project.join("src/main.js").exists());
+    let journal = fs::read_to_string(desk.home.join("app/desk.moved")).unwrap();
+    assert_eq!(journal.lines().count(), 2);
+    for receipt in receipts {
+        assert!(receipt.exists(), "{}", receipt.display());
+        fs::remove_dir_all(receipt).unwrap();
+    }
 }
