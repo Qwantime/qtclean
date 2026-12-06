@@ -1,8 +1,12 @@
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::{fs, io, path::Path};
 
 #[cfg(target_os = "macos")]
 mod bulk;
 mod portable;
+#[cfg(target_os = "macos")]
+mod search;
 
 pub fn physical(path: &Path) -> bool {
     path.is_absolute() && path.canonicalize().is_ok_and(|p| p == path)
@@ -48,6 +52,61 @@ pub fn measure<'a>(groups: &[(&Path, &[&'a Path])]) -> Vec<(&'a Path, (u64, bool
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// A regular file as a walk met it, without opening it.
+#[cfg(unix)]
+pub struct Listed {
+    pub path: PathBuf,
+    /// On disk, in the whole 512-byte blocks that stat reports.
+    pub bytes: u64,
+    /// The length of the content.
+    pub length: u64,
+    pub device: u64,
+    pub node: u64,
+    /// Where a walk that reads one folder after another meets the file: the smaller comes
+    /// first. Of several names of one file, the one with the smallest is the one such a
+    /// walk sees first.
+    pub order: Vec<usize>,
+}
+#[cfg(unix)]
+impl Listed {
+    /// What lstat says, for a regular file of at least `least` bytes on disk.
+    fn of(path: PathBuf, meta: &fs::Metadata, order: Vec<usize>, least: u64) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let bytes = meta.blocks() * 512;
+        (meta.is_file() && bytes >= least).then(|| Self {
+            path,
+            bytes,
+            length: meta.len(),
+            device: meta.dev(),
+            node: meta.ino(),
+            order,
+        })
+    }
+}
+
+/// Calls `found` for every regular file of at least `least` bytes on disk under the roots, on
+/// all cores: both callbacks run on worker threads and in no particular order.
+///
+/// A root may be a file, and a root that is a link to a folder is walked. Below a root no link
+/// is followed, the walk stays on the root's file system, and a folder is entered only when
+/// `descend` allows it. A file with several names is found under each of them, and under each
+/// root that leads to it: `Listed::order` tells which came first. What cannot be read is
+/// passed over. Returns whether the walk was cut: it stops at the first folder it would open
+/// after `cap` entries, the roots included.
+#[cfg(unix)]
+pub fn files(
+    roots: &[PathBuf],
+    cap: usize,
+    least: u64,
+    descend: impl Fn(&Path) -> bool + Sync,
+    found: impl Fn(Listed) + Sync,
+) -> bool {
+    #[cfg(target_os = "macos")]
+    return search::files(roots, cap, least, descend, found);
+    #[cfg(not(target_os = "macos"))]
+    portable::files(roots, cap, least, descend, found)
 }
 
 /// Total and available bytes of the volume that holds `path`.
@@ -122,10 +181,17 @@ mod tests {
         fs::set_permissions(path, fs::Permissions::from_mode(bits)).unwrap();
     }
 
-    /// The bulk walk has to report what the walkdir walk reports, byte for byte.
+    /// Three folders of the fixture are unreadable until this opens them for the cleanup.
     #[cfg(target_os = "macos")]
-    #[test]
-    fn bulk_walk_reports_exactly_what_walkdir_reports() {
+    fn unlock(root: &Path) {
+        for dir in ["closed", "listed", "bare"] {
+            mode(&root.join(dir), 0o755);
+        }
+    }
+
+    /// Everything the two walks may read differently, in one tree.
+    #[cfg(target_os = "macos")]
+    fn fixture() -> (tempfile::TempDir, std::path::PathBuf) {
         use std::io::Write;
         use std::os::unix::{
             ffi::OsStrExt,
@@ -202,29 +268,40 @@ mod tests {
         unsafe { fs::File::from_raw_fd(made) }
             .write_all(&[1u8; 5000])
             .unwrap();
+        (tmp, root)
+    }
 
-        let deeper = a.join("deep");
+    /// The bulk walk has to report what the walkdir walk reports, byte for byte.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bulk_walk_reports_exactly_what_walkdir_reports() {
+        let (tmp, root) = fixture();
         let paths = [
-            root.clone(),
-            a.clone(),
-            deeper,
-            deep,
-            a.join("twin"),
-            b.clone(),
-            b.join("sparse"),
-            root.join("to-folder"),
-            wide.clone(),
-            closed.clone(),
-            closed.join("inside"),
-            listed.clone(),
-            listed.join("sub"),
-            bare.clone(),
-            root.join("missing"),
+            "",
+            "a",
+            "a/deep",
+            "a/deep/deeper/deepest",
+            "a/twin",
+            "b",
+            "b/sparse",
+            "to-folder",
+            "wide",
+            "closed",
+            "closed/inside",
+            "listed",
+            "listed/sub",
+            "bare",
+            "missing",
             // A repeated path and one outside the walk keep their old answers too.
-            a.clone(),
-            tmp.path().to_path_buf(),
-            long,
-        ];
+            "a",
+            "..",
+            &vec!["n".repeat(200); 4].join("/"),
+        ]
+        .map(|inside| match inside {
+            "" => root.clone(),
+            ".." => tmp.path().to_path_buf(),
+            _ => root.join(inside),
+        });
         let members: Vec<&Path> = paths.iter().map(|p| p.as_path()).collect();
         let starts = [0, 1, 4, 5, 7, 9, 11, 13, 14];
         let both: Vec<_> = starts
@@ -246,9 +323,7 @@ mod tests {
             .iter()
             .flat_map(|(outer, inside)| portable::measure_group(outer, inside, CAP))
             .collect();
-        for dir in [&closed, &listed, &bare] {
-            mode(dir, 0o755);
-        }
+        unlock(&root);
         for (new, old) in &both {
             assert_eq!(new, old);
         }
@@ -286,5 +361,50 @@ mod tests {
         let one = fs::metadata(sub.join("file-0")).unwrap().blocks() * 512;
         assert_eq!(cut[0].1.0 + one, whole[0].1.0);
         assert_eq!(cut[2].1, (0, true));
+    }
+
+    /// The bulk search has to find the files of the walkdir search, with the same facts and
+    /// in the same order once they are sorted by it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn bulk_search_finds_what_the_walkdir_search_finds_in_its_order() {
+        use std::sync::Mutex;
+        let (_tmp, root) = fixture();
+        // A folder, a file, a link to a folder, a link to a file, nothing, the folder again.
+        let roots = ["", "a/twin", "to-folder", "b/to-file", "missing", "wide"]
+            .map(|inside| root.join(inside));
+        let open = |dir: &Path| !dir.ends_with("deeper");
+        let search = |bulk: bool, least: u64, cap: usize| {
+            let found = Mutex::new(Vec::new());
+            let keep = |file: Listed| found.lock().unwrap().push(file);
+            let limited = if bulk {
+                search::files(&roots, cap, least, open, keep)
+            } else {
+                portable::files(&roots, cap, least, open, keep)
+            };
+            let mut found = found.into_inner().unwrap();
+            found.sort_by(|a, b| a.order.cmp(&b.order));
+            let facts = |f: Listed| (f.path, f.bytes, f.length, f.device, f.node);
+            (found.into_iter().map(facts).collect::<Vec<_>>(), limited)
+        };
+        let both = [0, 4096, 200_000].map(|least| {
+            (
+                search(true, least, usize::MAX),
+                search(false, least, usize::MAX),
+            )
+        });
+        let cut = (search(true, 0, 500).1, search(false, 0, 500).1);
+        unlock(&root);
+        for (bulk, walkdir) in &both {
+            assert_eq!(bulk, walkdir);
+        }
+        assert_eq!(cut, (true, true));
+        // Every case of the fixture is there: the wide folder twice, the file given as a root,
+        // both names of a hard link, and nothing from the folder that was not to be entered.
+        let (all, limited) = &both[0].0;
+        let named = |name: &str| all.iter().filter(|f| f.0.ends_with(name)).count();
+        assert!(!limited && all.len() > 6000, "{}", all.len());
+        assert_eq!((named("twin"), named("data"), named("leaf")), (3, 2, 0));
+        assert_eq!(both[2].0.0.len(), 7);
     }
 }

@@ -101,3 +101,36 @@ pub(super) fn measure_group<'a>(
         )
         .collect()
 }
+
+/// The contract of `super::files`, read one folder after another.
+#[cfg(all(unix, any(test, not(target_os = "macos"))))]
+pub(super) fn files(
+    roots: &[std::path::PathBuf],
+    cap: usize,
+    least: u64,
+    descend: impl Fn(&Path) -> bool,
+    found: impl Fn(super::Listed),
+) -> bool {
+    let mut walked = 0;
+    for root in roots {
+        let mut walk = WalkDir::new(root).same_file_system(true).into_iter();
+        while let Some(entry) = walk.next() {
+            let Ok(entry) = entry else { continue };
+            walked += 1;
+            if walked > cap {
+                return true;
+            }
+            if entry.file_type().is_dir() {
+                if entry.depth() > 0 && !descend(entry.path()) {
+                    walk.skip_current_dir();
+                }
+            } else if entry.file_type().is_file()
+                && let Ok(meta) = entry.metadata()
+                && let Some(file) = super::Listed::of(entry.into_path(), &meta, vec![walked], least)
+            {
+                found(file);
+            }
+        }
+    }
+    false
+}

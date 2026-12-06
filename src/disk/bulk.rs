@@ -2,6 +2,7 @@
 //! where walkdir asks about every entry separately, and the directories of all groups go
 //! through one stack that every core takes from. The answer must equal that of
 //! `portable::measure_group`; a group this walk cannot answer exactly is measured again there.
+//! The search for files in `search` reads directories and shares the cores the same way.
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
@@ -21,8 +22,8 @@ use std::{
 
 /// Absent from libc: `<sys/attr.h>` and `enum vtype` in `<sys/vnode.h>`.
 const ATTR_CMN_ERROR: u32 = 0x2000_0000;
-const VREG: u32 = 1;
-const VDIR: u32 = 2;
+pub(super) const VREG: u32 = 1;
+pub(super) const VDIR: u32 = 2;
 
 struct Member {
     /// The closest finding around this one in the same walk.
@@ -79,12 +80,14 @@ struct Walk<'a> {
 }
 
 /// The attributes of one listed entry, when the kernel sent all of them.
-struct Facts {
-    kind: u32,
-    node: u64,
-    links: u32,
+pub(super) struct Facts {
+    pub(super) kind: u32,
+    pub(super) node: u64,
+    pub(super) links: u32,
     /// On disk, in the whole 512-byte blocks that stat reports for the same allocation.
-    bytes: u64,
+    pub(super) bytes: u64,
+    /// The length of the content, when it was asked for.
+    pub(super) length: u64,
 }
 
 fn word(entry: &[u8], at: &mut usize) -> u32 {
@@ -99,7 +102,7 @@ fn long(entry: &[u8], at: &mut usize) -> u64 {
 /// The layout from getattrlist(2): the length, the set of attributes that follow, then those
 /// attributes in the order of their bits, each on a 4-byte boundary. The error comes right
 /// after the set, and the name is stored at an offset from its own reference.
-fn parse(entry: &[u8]) -> (Option<&[u8]>, Option<Facts>) {
+fn parse(entry: &[u8], length: bool) -> (Option<&[u8]>, Option<Facts>) {
     let mut at = 4;
     let [common, _, dir, file, _] = std::array::from_fn(|_| word(entry, &mut at));
     let failed = common & ATTR_CMN_ERROR != 0 && word(entry, &mut at) != 0;
@@ -116,25 +119,27 @@ fn parse(entry: &[u8]) -> (Option<&[u8]>, Option<Facts>) {
     let folder = (dir & libc::ATTR_DIR_ALLOCSIZE != 0).then(|| long(entry, &mut at));
     let links = (file & libc::ATTR_FILE_LINKCOUNT != 0).then(|| word(entry, &mut at));
     let data = (file & libc::ATTR_FILE_ALLOCSIZE != 0).then(|| long(entry, &mut at));
+    let content = (file & libc::ATTR_FILE_DATALENGTH != 0).then(|| long(entry, &mut at));
     let facts = || {
         // A mount point is listed as the folder underneath it, while lstat describes what is
         // mounted there.
-        let (links, bytes) = match kind? {
-            VDIR => (1, folder.filter(|_| mount == Some(0))?),
-            _ => (links?, data?),
+        let (links, bytes, content) = match kind? {
+            VDIR => (1, folder.filter(|_| mount == Some(0))?, Some(0)),
+            _ => (links?, data?, content),
         };
         Some(Facts {
             kind: kind?,
             node: node?,
             links,
             bytes: bytes.next_multiple_of(512),
+            length: if length { content? } else { 0 },
         })
     };
     (name, if failed { None } else { facts() })
 }
 
 /// How the reading of one directory ended.
-enum End {
+pub(super) enum End {
     Whole,
     /// It could not be opened.
     Closed,
@@ -143,15 +148,25 @@ enum End {
 }
 
 /// Hands `each` the name of every entry of `dir` and, when the system sent all of them, its
-/// attributes. An entry without attributes has to be asked about by its path, the way walkdir
-/// does it.
-fn list(dir: &Path, buffer: &mut [u8], mut each: impl FnMut(&[u8], Option<Facts>)) -> End {
+/// attributes; `length` asks for the length of the content as well. An entry without
+/// attributes has to be asked about by its path, the way walkdir does it.
+pub(super) fn list(
+    dir: &Path,
+    length: bool,
+    buffer: &mut [u8],
+    mut each: impl FnMut(&[u8], Option<Facts>),
+) -> End {
     let Ok(open) = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY)
         .open(dir)
     else {
         return End::Closed;
+    };
+    let content = if length {
+        libc::ATTR_FILE_DATALENGTH
+    } else {
+        0
     };
     let mut request = libc::attrlist {
         bitmapcount: libc::ATTR_BIT_MAP_COUNT,
@@ -163,7 +178,7 @@ fn list(dir: &Path, buffer: &mut [u8], mut each: impl FnMut(&[u8], Option<Facts>
             | libc::ATTR_CMN_FILEID,
         volattr: 0,
         dirattr: libc::ATTR_DIR_MOUNTSTATUS | libc::ATTR_DIR_ALLOCSIZE,
-        fileattr: libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE,
+        fileattr: libc::ATTR_FILE_LINKCOUNT | libc::ATTR_FILE_ALLOCSIZE | content,
         forkattr: 0,
     };
     // walkdir names every entry by its whole path, and a system call takes only so much:
@@ -203,7 +218,7 @@ fn list(dir: &Path, buffer: &mut [u8], mut each: impl FnMut(&[u8], Option<Facts>
         for _ in 0..count {
             let (entry, next) = rest.split_at(word(rest, &mut 0) as usize);
             rest = next;
-            let (Some(name), facts) = parse(entry) else {
+            let (Some(name), facts) = parse(entry, length) else {
                 return End::Broken;
             };
             each(name, facts.filter(|_| name.len() < room));
@@ -267,7 +282,7 @@ impl Walk<'_> {
         }
         let compare = group.parents.contains(task.dir.as_path());
         let (mut plain, mut entries) = (0u64, 0);
-        let end = list(&task.dir, buffer, |name, facts| {
+        let end = list(&task.dir, false, buffer, |name, facts| {
             entries += 1;
             let path = || task.dir.join(OsStr::from_bytes(name));
             let Some(facts) = facts else {
@@ -349,7 +364,7 @@ impl<T: Send> Pool<T> {
 
 /// Runs `list` for every directory in `tasks` and for the directories it returns, on all
 /// cores. Workers start only while directories are waiting.
-fn run<T: Send>(tasks: Vec<T>, list: impl Fn(&T, &mut [u8]) -> Vec<T> + Sync) {
+pub(super) fn run<T: Send>(tasks: Vec<T>, list: impl Fn(&T, &mut [u8]) -> Vec<T> + Sync) {
     let pool = Pool {
         queue: Mutex::new(Queue {
             tasks,

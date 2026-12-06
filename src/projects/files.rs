@@ -4,7 +4,7 @@
 use super::owner;
 use crate::{
     cleanup::{Outcome, metadata_stamp},
-    disk,
+    disk::{self, Listed},
     host::Activity,
     model::digest,
     timeline,
@@ -12,11 +12,11 @@ use crate::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, hash_map::Entry},
     fs,
     io::{self, Read},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 /// A search stops after this many entries and says so.
@@ -62,50 +62,35 @@ fn kind(path: &Path) -> &'static str {
 }
 
 /// What a walk through the owner's folders stays out of.
-fn closed(entry: &walkdir::DirEntry, home: &Path) -> bool {
-    let name = entry.file_name();
+fn closed(dir: &Path, home: &Path) -> bool {
+    let name = dir.file_name().unwrap_or_default();
     name == ".git"
         || name == ".Trash"
-        || entry.path().parent() == Some(home) && name == "Library"
-        || entry
-            .path()
+        || dir.parent() == Some(home) && name == "Library"
+        || dir
             .extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| BUNDLES.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// Regular files of at least `least` bytes on disk under the roots. Returns whether the walk
-/// was cut short.
-fn each_file(
-    home: &Path,
-    roots: &[PathBuf],
-    least: u64,
-    mut found: impl FnMut(PathBuf, &fs::Metadata),
-) -> bool {
-    let mut walked = 0;
-    for root in roots {
-        let mut walk = walkdir::WalkDir::new(root)
-            .same_file_system(true)
-            .into_iter();
-        while let Some(entry) = walk.next() {
-            let Ok(entry) = entry else { continue };
-            walked += 1;
-            if walked > WALKED {
-                return true;
+/// Regular files of at least `least` bytes on disk under the roots, and whether the walk was
+/// cut short. A file that several names or several roots lead to comes once, under the name
+/// that a walk through one folder after another meets first.
+fn each_file(home: &Path, roots: &[PathBuf], least: u64) -> (Vec<Listed>, bool) {
+    let files: Mutex<HashMap<(u64, u64), Listed>> = Mutex::default();
+    let open = |dir: &Path| !closed(dir, home);
+    let limited = disk::files(roots, WALKED, least, open, |file| {
+        match files.lock().unwrap().entry((file.device, file.node)) {
+            Entry::Occupied(first) if first.get().order <= file.order => {}
+            Entry::Occupied(mut later) => {
+                later.insert(file);
             }
-            if entry.file_type().is_dir() {
-                if entry.depth() > 0 && closed(&entry, home) {
-                    walk.skip_current_dir();
-                }
-            } else if entry.file_type().is_file()
-                && let Ok(meta) = entry.metadata()
-                && meta.blocks() * 512 >= least
-            {
-                found(entry.into_path(), &meta);
+            Entry::Vacant(free) => {
+                free.insert(file);
             }
         }
-    }
-    false
+    });
+    (files.into_inner().unwrap().into_values().collect(), limited)
 }
 
 #[derive(Serialize)]
@@ -127,12 +112,8 @@ struct Big {
 /// The largest files under the roots, largest first. A file with several hard links counts
 /// once.
 pub fn large(home: &Path, roots: &[PathBuf], least: u64, shown: usize) -> Large {
-    let mut seen = HashMap::new();
-    let limited = each_file(home, roots, least, |path, meta| {
-        seen.entry((meta.dev(), meta.ino()))
-            .or_insert((meta.blocks() * 512, path));
-    });
-    let mut files: Vec<_> = seen.into_values().collect();
+    let (found, limited) = each_file(home, roots, least);
+    let mut files: Vec<_> = found.into_iter().map(|f| (f.bytes, f.path)).collect();
     files.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
     Large {
         total: files.iter().map(|f| f.0).sum(),
@@ -235,15 +216,13 @@ type Candidate = (PathBuf, u64, u64);
 /// Files with the same content under the roots. Hard links to one file are one file. The
 /// content is compared by size, then by the edges, then by SHA-256 of the whole file.
 pub fn duplicates(home: &Path, roots: &[PathBuf], least: u64, shown: usize) -> Duplicates {
-    // By logical size, then one entry for every file however many hard links name it.
-    let mut by_size: HashMap<u64, HashMap<(u64, u64), Candidate>> = HashMap::new();
-    let mut limited = each_file(home, roots, least, |path, meta| {
-        by_size
-            .entry(meta.len())
-            .or_default()
-            .entry((meta.dev(), meta.ino()))
-            .or_insert((path, meta.dev(), meta.blocks() * 512));
-    });
+    // By logical size, one entry for every file however many hard links name it.
+    let (found, mut limited) = each_file(home, roots, least);
+    let mut by_size: HashMap<u64, Vec<Candidate>> = HashMap::new();
+    for file in found {
+        let sized = by_size.entry(file.length).or_default();
+        sized.push((file.path, file.device, file.bytes));
+    }
     let mut budget = HASHED;
     let mut groups = Vec::new();
     for (len, files) in by_size {
@@ -251,7 +230,7 @@ pub fn duplicates(home: &Path, roots: &[PathBuf], least: u64, shown: usize) -> D
             continue;
         }
         let mut alike: HashMap<[u8; 32], Vec<Candidate>> = HashMap::new();
-        for file in files.into_values() {
+        for file in files {
             if let Ok(key) = edges(&file.0, len) {
                 alike.entry(key).or_default().push(file);
             }
