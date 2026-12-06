@@ -186,6 +186,19 @@ fn the_agent_reads_the_project_without_shell_commands() {
         (&json!("main"), &json!(0), &json!(0), &json!(1))
     );
 
+    // Who keeps an object busy: this test holds a source file open.
+    let open = fs::File::open(desk.project.join("src/main.js")).unwrap();
+    let busy = desk.call("holders", json!({"relative": "src"})).unwrap();
+    let pids: Vec<_> = busy["processes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["pid"].as_u64().unwrap())
+        .collect();
+    assert!(pids.contains(&u64::from(std::process::id())), "{busy}");
+    drop(open);
+    assert!(desk.call("holders", json!({"relative": "../.."})).is_err());
+
     // A link is named by the first characters of its id, as the brief prints it.
     let page = desk.call("inventory", json!({})).unwrap();
     let short = page["items"][0]["id"].as_str().unwrap().to_owned();

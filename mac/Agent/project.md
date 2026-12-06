@@ -28,7 +28,7 @@ Docker objects (volumes, images, containers, build cache) are removed with Docke
 
 A lock on data means "the owner decides", not "forbidden". When the owner decided to remove a protected object, call `trash` with `unlock: true`. Do not unlock on your own: first say what is unique in the object and get the decision.
 
-When the engine refuses (source under Git, another project's data, an object used by a process or a running container), pass the reason on and say what would lift it.
+When the engine refuses (source under Git, another project's data, an object used by a process or a running container), pass the reason on and say what would lift it. `holders` names the processes that keep an object busy.
 
 # What counts as proof
 

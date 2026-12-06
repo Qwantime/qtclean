@@ -59,6 +59,12 @@ impl Desk {
                 &[],
             ),
             tool(
+                "holders",
+                "Processes that keep files open under a path of the project. Call it when QtClean says an object is in use by a process. relative: path from the project root, empty for the whole project.",
+                json!({"relative":{"type":"string"}}),
+                &[],
+            ),
+            tool(
                 "git",
                 "Fresh repository state: branch, changed and untracked files, commits that exist only on this Mac, stashes, working copies, remotes.",
                 json!({}),
@@ -238,6 +244,21 @@ impl Desk {
             }
             "find" => scout::find(root, &folder_in(root)?, args)?,
             "git" => scout::git(root),
+            "holders" => {
+                // A file or a folder of this project, named from its root.
+                let relative = Path::new(field(args, "relative"));
+                if relative
+                    .components()
+                    .any(|c| !matches!(c, std::path::Component::Normal(_)))
+                {
+                    return Err(invalid("Укажите путь относительно корня проекта"));
+                }
+                let processes: Vec<_> = crate::host::holders(&root.join(relative))?
+                    .into_iter()
+                    .map(|(pid, command)| json!({"pid": pid, "command": command}))
+                    .collect();
+                json!({"processes": processes})
+            }
             "tails" => {
                 let home = std::env::home_dir()
                     .ok_or_else(|| invalid("Домашняя папка недоступна"))?

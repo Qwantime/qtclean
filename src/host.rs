@@ -196,6 +196,62 @@ fn unescape(name: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Processes of `lsof -F0pcn` output that hold a file or their working directory at or
+/// under `root`: pid and command name, by pid.
+#[cfg(unix)]
+fn held(listing: &[u8], root: &Path) -> Vec<(u32, String)> {
+    use std::os::unix::ffi::OsStrExt;
+    let mut found = std::collections::BTreeMap::new();
+    let mut process = None;
+    for field in listing.split(|b| *b == 0) {
+        let field = field.strip_prefix(b"\n").unwrap_or(field);
+        match field.split_first() {
+            Some((b'p', pid)) => {
+                process = std::str::from_utf8(pid)
+                    .ok()
+                    .and_then(|pid| pid.parse::<u32>().ok())
+                    .map(|pid| (pid, String::new()));
+            }
+            Some((b'c', name)) => {
+                if let Some(process) = &mut process {
+                    process.1 = String::from_utf8_lossy(&unescape(name)).into_owned();
+                }
+            }
+            Some((b'n', name)) => {
+                let path = unescape(name);
+                if Path::new(std::ffi::OsStr::from_bytes(&path)).starts_with(root)
+                    && let Some((pid, command)) = &process
+                {
+                    found.insert(*pid, command.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    found.into_iter().collect()
+}
+
+/// Who keeps an object busy: this user's processes with a file open, a file mapped or their
+/// working directory at or under `root`.
+#[cfg(unix)]
+pub fn holders(root: &Path) -> io::Result<Vec<(u32, String)>> {
+    let uid = unsafe { libc::getuid() }.to_string();
+    let listing = command(
+        "lsof",
+        &["-nP", "-a", "-u", &uid, "-F0pcn"],
+        None,
+        12,
+        16 * 1024 * 1024,
+    )?
+    .output()?;
+    Ok(held(&listing, root))
+}
+
+#[cfg(not(unix))]
+pub fn holders(_: &Path) -> io::Result<Vec<(u32, String)>> {
+    Err(io::Error::other("проверка открытых файлов недоступна"))
+}
+
 pub struct Activity(Vec<PathBuf>);
 impl Activity {
     #[cfg(test)]
@@ -243,6 +299,19 @@ impl Activity {
 #[cfg(test)]
 mod tests {
     use super::unescape;
+
+    #[cfg(unix)]
+    #[test]
+    fn holders_are_the_processes_with_something_open_under_the_folder() {
+        let listing = b"p410\0cnode\0\nfcwd\0n/w/app\0\nf12\0n/w/app/node_modules/x.node\0\n\
+            p77\0cPreview\0\nf5\0n/w/application/a.pdf\0\nf6\0n/elsewhere\0\n\
+            p90\0cnext-server\0\nftxt\0n/w/app/.next/server.js\0\n";
+        assert_eq!(
+            super::held(listing, std::path::Path::new("/w/app")),
+            [(90, "next-server".to_owned()), (410, "node".to_owned())]
+        );
+        assert!(super::held(listing, std::path::Path::new("/w/other")).is_empty());
+    }
 
     #[cfg(unix)]
     #[test]
