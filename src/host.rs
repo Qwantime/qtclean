@@ -196,55 +196,120 @@ fn unescape(name: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Processes of `lsof -F0pcn` output that hold a file or their working directory at or
-/// under `root`: pid and command name, by pid.
+/// One process of `lsof -F0pcRn` output: its parent, its name and what it holds (open and
+/// mapped files and its working directory).
 #[cfg(unix)]
-fn held(listing: &[u8], root: &Path) -> Vec<(u32, String)> {
+struct Process {
+    parent: u32,
+    command: String,
+    paths: Vec<PathBuf>,
+}
+
+#[cfg(unix)]
+fn processes(listing: &[u8]) -> std::collections::BTreeMap<u32, Process> {
     use std::os::unix::ffi::OsStrExt;
     let mut found = std::collections::BTreeMap::new();
-    let mut process = None;
+    let mut current = None;
     for field in listing.split(|b| *b == 0) {
         let field = field.strip_prefix(b"\n").unwrap_or(field);
+        let number = |digits: &[u8]| std::str::from_utf8(digits).ok()?.parse::<u32>().ok();
         match field.split_first() {
             Some((b'p', pid)) => {
-                process = std::str::from_utf8(pid)
-                    .ok()
-                    .and_then(|pid| pid.parse::<u32>().ok())
-                    .map(|pid| (pid, String::new()));
+                current = number(pid);
+                if let Some(pid) = current {
+                    found.insert(
+                        pid,
+                        Process {
+                            parent: 0,
+                            command: String::new(),
+                            paths: vec![],
+                        },
+                    );
+                }
+            }
+            Some((b'R', parent)) => {
+                if let Some(process) = current.and_then(|pid| found.get_mut(&pid)) {
+                    process.parent = number(parent).unwrap_or(0);
+                }
             }
             Some((b'c', name)) => {
-                if let Some(process) = &mut process {
-                    process.1 = String::from_utf8_lossy(&unescape(name)).into_owned();
+                if let Some(process) = current.and_then(|pid| found.get_mut(&pid)) {
+                    process.command = String::from_utf8_lossy(&unescape(name)).into_owned();
                 }
             }
             Some((b'n', name)) => {
                 let path = unescape(name);
-                if Path::new(std::ffi::OsStr::from_bytes(&path)).starts_with(root)
-                    && let Some((pid, command)) = &process
+                if let Some(process) = current.and_then(|pid| found.get_mut(&pid))
+                    && path.starts_with(b"/")
                 {
-                    found.insert(*pid, command.clone());
+                    process
+                        .paths
+                        .push(PathBuf::from(std::ffi::OsStr::from_bytes(&path)));
                 }
             }
             _ => {}
         }
     }
-    found.into_iter().collect()
+    found
+}
+
+/// The processes that use something: every one but the engine and the tools it started.
+/// Two calls of the engine at once, such as the minutely check and a move the owner
+/// confirmed, would otherwise each find the other's `git` in the project and refuse it.
+/// `engine` is the name this program runs under; anything the agent started still counts.
+#[cfg(unix)]
+fn users(listing: &[u8], engine: &str) -> Vec<(u32, Process)> {
+    let mut all = processes(listing);
+    let ours = |pid: u32, all: &std::collections::BTreeMap<u32, Process>| {
+        all.get(&pid)
+            .is_some_and(|process| process.command == engine)
+    };
+    let theirs: Vec<u32> = all
+        .iter()
+        .filter(|(pid, process)| !ours(**pid, &all) && !ours(process.parent, &all))
+        .map(|(pid, _)| *pid)
+        .collect();
+    theirs
+        .into_iter()
+        .filter_map(|pid| all.remove(&pid).map(|process| (pid, process)))
+        .collect()
+}
+
+/// The name of this program as the process list shows it.
+#[cfg(unix)]
+fn engine() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| {
+            exe.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(unix)]
+fn listing() -> io::Result<Vec<u8>> {
+    let uid = unsafe { libc::getuid() }.to_string();
+    // `+c 0`: whole process names, so the engine is told apart from a program that starts the
+    // same way.
+    let args = ["-nP", "+c", "0", "-a", "-u", &uid, "-F0pcRn"];
+    command("lsof", &args, None, 12, 16 * 1024 * 1024)?.output()
 }
 
 /// Who keeps an object busy: this user's processes with a file open, a file mapped or their
-/// working directory at or under `root`.
+/// working directory at or under `root`, apart from the engine and its tools.
 #[cfg(unix)]
 pub fn holders(root: &Path) -> io::Result<Vec<(u32, String)>> {
-    let uid = unsafe { libc::getuid() }.to_string();
-    let listing = command(
-        "lsof",
-        &["-nP", "-a", "-u", &uid, "-F0pcn"],
-        None,
-        12,
-        16 * 1024 * 1024,
-    )?
-    .output()?;
-    Ok(held(&listing, root))
+    Ok(held(&listing()?, root, &engine()))
+}
+
+#[cfg(unix)]
+fn held(listing: &[u8], root: &Path, engine: &str) -> Vec<(u32, String)> {
+    users(listing, engine)
+        .into_iter()
+        .filter(|(_, process)| process.paths.iter().any(|path| path.starts_with(root)))
+        .map(|(pid, process)| (pid, process.command))
+        .collect()
 }
 
 #[cfg(not(unix))]
@@ -262,25 +327,8 @@ impl Activity {
         #[cfg(unix)]
         {
             // A user's cwd and mapped/open files are local evidence of use.
-            let uid = unsafe { libc::getuid() }.to_string();
-            let out = command(
-                "lsof",
-                &["-nP", "-a", "-u", &uid, "-F0n"],
-                None,
-                12,
-                16 * 1024 * 1024,
-            )?
-            .output()?;
-            use std::os::unix::ffi::OsStrExt;
-            let paths: Vec<_> = out
-                .split(|b| *b == 0)
-                .filter_map(|field| {
-                    let field = field.strip_prefix(b"\n").unwrap_or(field);
-                    let path = unescape(field.strip_prefix(b"n")?);
-                    path.starts_with(b"/")
-                        .then(|| PathBuf::from(std::ffi::OsStr::from_bytes(&path)))
-                })
-                .collect();
+            let users = users(&listing()?, &engine());
+            let paths: Vec<_> = users.into_iter().flat_map(|(_, p)| p.paths).collect();
             if paths.is_empty() {
                 return Err(io::Error::other("список открытых файлов недоступен"));
             }
@@ -303,14 +351,30 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn holders_are_the_processes_with_something_open_under_the_folder() {
-        let listing = b"p410\0cnode\0\nfcwd\0n/w/app\0\nf12\0n/w/app/node_modules/x.node\0\n\
-            p77\0cPreview\0\nf5\0n/w/application/a.pdf\0\nf6\0n/elsewhere\0\n\
-            p90\0cnext-server\0\nftxt\0n/w/app/.next/server.js\0\n";
+        // 500 is another call of the engine, measuring the project; 501 is the `git` it
+        // started there. 600 is the agent, started by the engine's console, and 610 the dev
+        // server the agent started: that one is a use.
+        let listing = b"p410\0R1\0cnode\0\nfcwd\0n/w/app\0\nf12\0n/w/app/node_modules/x.node\0\n\
+            p77\0R1\0cPreview\0\nf5\0n/w/application/a.pdf\0\nf6\0n/elsewhere\0\n\
+            p90\0R410\0cnext-server\0\nftxt\0n/w/app/.next/server.js\0\n\
+            p500\0R300\0cqtclean-engine\0\nf9\0n/w/app/target\0\n\
+            p501\0R500\0cgit\0\nfcwd\0n/w/app/.runtime/backups\0\n\
+            p600\0R500\0cclaude\0\nfcwd\0n/tmp/desk\0\n\
+            p610\0R600\0cnpm\0\nfcwd\0n/w/app/web\0\n";
+        let app = std::path::Path::new("/w/app");
         assert_eq!(
-            super::held(listing, std::path::Path::new("/w/app")),
-            [(90, "next-server".to_owned()), (410, "node".to_owned())]
+            super::held(listing, app, "qtclean-engine"),
+            [
+                (90, "next-server".to_owned()),
+                (410, "node".to_owned()),
+                (610, "npm".to_owned())
+            ]
         );
-        assert!(super::held(listing, std::path::Path::new("/w/other")).is_empty());
+        assert!(
+            super::held(listing, std::path::Path::new("/w/other"), "qtclean-engine").is_empty()
+        );
+        // Under another name the engine and its `git` are anybody's processes again.
+        assert_eq!(super::held(listing, app, "qtclean").len(), 5);
     }
 
     #[cfg(unix)]

@@ -453,10 +453,21 @@ mod tests {
         let (dir, root, file) = fixture();
         let home = dir.path().canonicalize().unwrap();
         let plan = Plan::prepare(&home, CleanupKind::Npm, &root, 1).unwrap();
-        let _handle = fs::File::open(&file).unwrap();
-        let result = plan
-            .execute(&plan.token, |_| panic!("open file reached recycler"))
+        // Another program holds the object open. The engine and what it starts are not a use,
+        // so the holder is started by a shell that leaves it behind.
+        let started = std::process::Command::new("/bin/sh")
+            .args(["-c", "sleep 30 < \"$0\" > /dev/null 2>&1 & echo $!"])
+            .arg(&file)
+            .output()
             .unwrap();
+        let holder: i32 = String::from_utf8(started.stdout)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let result = plan.execute(&plan.token, |_| panic!("open file reached recycler"));
+        unsafe { libc::kill(holder, libc::SIGKILL) };
+        let result = result.unwrap();
         assert!(result.moved.is_empty());
         assert!(result.stopped.is_some());
         assert!(file.exists());
