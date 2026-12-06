@@ -103,6 +103,8 @@ final class Store: ObservableObject {
   @Published var picks: [String: Pick] = [:]
   @Published var reviewing = false
   @Published var finished: Set<String> = []
+  /// Bytes that left during this inventory. The sediment drops before the next check.
+  @Published var freed: Int64 = 0
   @Published var progress: (done: Int, total: Int, name: String)?
   @Published var stopping = false
   @Published var suggestions: [String: Annotations.Note] = [:]
@@ -116,6 +118,14 @@ final class Store: ObservableObject {
   @Published var rules: String?
   @Published var days = 3
   @Published var quick = false
+  /// The report refreshes itself every `refreshMinutes` while this is on.
+  @Published var autoRefresh: Bool {
+    didSet { preferences.set(autoRefresh, forKey: "autoRefresh") }
+  }
+  @Published var refreshMinutes: Int {
+    didSet { preferences.set(refreshMinutes, forKey: "refreshMinutes") }
+  }
+  let soundings: Soundings
   private var task: Task<Void, Never>?
   private var cancellable = false
   var canCancel: Bool { busy != nil && cancellable }
@@ -137,7 +147,8 @@ final class Store: ObservableObject {
     terminalResources: TerminalResources? = .bundled,
     reviewer: @escaping ReviewNotebook.Reply = SolClient.ask,
     operatorReply: @escaping (String) async throws -> AgentReply = SolOperator.reply,
-    runner: @escaping ([String]) async throws -> Data = Engine.run
+    runner: @escaping ([String]) async throws -> Data = Engine.run,
+    disk: @escaping () -> DiskSpace? = DiskSpace.measure
   ) {
     terminals = ProjectTerminals(resources: terminalResources)
     self.operatorReply = operatorReply
@@ -149,6 +160,9 @@ final class Store: ObservableObject {
       ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       .appendingPathComponent("QtClean", isDirectory: true)
     notebook = ReviewNotebook(folder: folder, load: load, reply: reviewer)
+    soundings = Soundings(ledger: folder.appendingPathComponent("usage.jsonl"), disk: disk)
+    autoRefresh = load ? defaults.object(forKey: "autoRefresh") as? Bool ?? true : true
+    refreshMinutes = load ? max(1, defaults.object(forKey: "refreshMinutes") as? Int ?? 1) : 1
     roots = load ? defaults.stringArray(forKey: "roots") ?? [] : []
     rules = load ? defaults.string(forKey: "rules") : nil
     reviewChanges = notebook.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }
@@ -278,6 +292,7 @@ final class Store: ObservableObject {
     try persist(data, name: "last.json")
     report = updated
     finished = []
+    freed = 0
     picks = [:]
     loadNotes(for: updated)
     checkInbox()

@@ -93,6 +93,7 @@ extension Store {
           self.dockerPermits[item.id] = nil
           self.picks.removeValue(forKey: item.id)
           self.finished.insert(item.id)
+          self.freed += item.bytes ?? 0
           records.append(
             .init(
               id: item.id, name: item.name, detail: item.detail, effect: item.effect,
@@ -116,6 +117,7 @@ extension Store {
         self.message =
           "Убрано: \(records.count). Размеры родительских папок обновит следующая проверка."
       }
+      await self.soundings.take()
     }
   }
   /// The agent moved an object through the engine after the owner's approval.
@@ -127,6 +129,7 @@ extension Store {
       guard let path = item.path, path == move.source || path.hasPrefix(move.source + "/") else {
         continue
       }
+      if path == move.source { freed += item.bytes ?? 0 }
       finished.insert(item.id)
       picks.removeValue(forKey: item.id)
     }
@@ -139,5 +142,6 @@ extension Store {
     receipt = Outcome(moved: moved, stopped: nil)
     try? persist(try JSONEncoder.wire.encode(history), name: "last-cleanup.json")
     try? persist(try JSONEncoder.wire.encode(receipt), name: "last-move.json")
+    Task { await soundings.take() }
   }
 }
