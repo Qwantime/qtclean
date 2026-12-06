@@ -1,3 +1,5 @@
+mod changes;
+mod memory;
 use crate::{
     catalog::Catalog,
     disk, docker,
@@ -5,6 +7,7 @@ use crate::{
     model::{Finding, Report, Volume},
     worktrees,
 };
+use memory::Memory;
 use std::{
     collections::{HashMap, HashSet},
     io,
@@ -43,7 +46,14 @@ impl Trace {
     }
 }
 
-fn measure_all(rows: Vec<Finding>, roots: &[PathBuf], home: &Path) -> Vec<Finding> {
+/// Measures the findings. With a memory, a group that did not change since the last scan
+/// keeps the size measured then. Returns how many groups were recalled, of how many.
+fn measure_all(
+    rows: Vec<Finding>,
+    roots: &[PathBuf],
+    home: &Path,
+    memory: Option<Memory>,
+) -> (Vec<Finding>, (usize, usize)) {
     let paths: HashSet<_> = rows
         .iter()
         .filter_map(|f| f.measurable_at(home, roots))
@@ -54,15 +64,28 @@ fn measure_all(rows: Vec<Finding>, roots: &[PathBuf], home: &Path) -> Vec<Findin
         let outer = p.ancestors().filter(|a| paths.contains(a)).last().unwrap();
         jobs.entry(outer).or_default().push(p);
     }
-    let groups: Vec<_> = jobs
-        .iter()
-        .map(|(outer, members)| (*outer, members.as_slice()))
-        .collect();
-    let measured: HashMap<_, _> = disk::measure(&groups)
+    let mut measured: HashMap<PathBuf, (u64, bool)> = HashMap::new();
+    let mut groups = Vec::new();
+    for (outer, members) in &jobs {
+        match memory.as_ref().and_then(|m| m.recall(outer, members)) {
+            Some(known) => {
+                measured.extend(known.into_iter().map(|(p, usage)| (p.to_owned(), usage)))
+            }
+            None => groups.push((*outer, members.as_slice())),
+        }
+    }
+    let recalled = (jobs.len() - groups.len(), jobs.len());
+    measured.extend(
+        disk::measure(&groups)
+            .into_iter()
+            .map(|(p, usage)| (p.to_owned(), usage)),
+    );
+    // A memory that cannot be written costs the next scan its time, not this one its answer.
+    if let Some(memory) = memory {
+        let _ = memory.keep(&measured);
+    }
+    let rows = rows
         .into_iter()
-        .map(|(p, usage)| (p.to_owned(), usage))
-        .collect();
-    rows.into_iter()
         .map(|f| {
             match f
                 .measurable_at(home, roots)
@@ -73,9 +96,12 @@ fn measure_all(rows: Vec<Finding>, roots: &[PathBuf], home: &Path) -> Vec<Findin
                 None => f,
             }
         })
-        .collect()
+        .collect();
+    (rows, recalled)
 }
 
+/// `memory` names a folder that keeps sizes between scans, and whether this scan measures
+/// everything anyway. With it a scan measures again only what changed on disk.
 pub fn run(
     home: &Path,
     selected: &[PathBuf],
@@ -83,6 +109,7 @@ pub fn run(
     quick: bool,
     workspace_only: bool,
     include_docker: bool,
+    memory: Option<(&Path, bool)>,
 ) -> io::Result<Report> {
     let mut trace = Trace::start();
     let catalog = Catalog::load(rules)?;
@@ -115,6 +142,10 @@ pub fn run(
         warnings
             .push("Выберите папку проектов для поиска рабочих копий и результатов сборки.".into());
     }
+    // The journal is marked before anything is looked at: a change during this scan is
+    // then a change after it.
+    let memory = memory.map(|(folder, fresh)| Memory::open(folder, home, &roots, fresh));
+    trace.stage("memory");
     let mut index = crate::projects::Index::default();
     let mut manifests = Vec::new();
     let mut rows = thread::scope(|scope| {
@@ -156,8 +187,10 @@ pub fn run(
             ));
             trace.stage("libraries");
         }
-        let mut rows = measure_all(hits, &roots, home);
-        trace.stage("measuring");
+        let (mut rows, (recalled, groups)) = measure_all(hits, &roots, home, memory);
+        trace.stage(&format!(
+            "measuring ({recalled} of {groups} groups recalled)"
+        ));
         if let Some(task) = daemon {
             let (inventory, spent) = task.join().unwrap();
             // Docker runs beside the stages above; only the wait for it adds to the total.

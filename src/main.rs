@@ -175,6 +175,13 @@ enum Commands {
         workspace_only: bool,
         #[arg(long)]
         no_docker: bool,
+        /// A folder that keeps sizes between scans. With it a scan measures again only what
+        /// the volume's change journal names since the last one.
+        #[arg(long)]
+        memory: Option<PathBuf>,
+        /// Measure everything, and still leave a memory for the next scan.
+        #[arg(long, requires = "memory")]
+        fresh: bool,
     },
     /// List individually selectable cache objects.
     Choices {
@@ -419,6 +426,8 @@ fn run() -> io::Result<()> {
             quick,
             workspace_only,
             no_docker,
+            memory,
+            fresh,
         } => print(&scan::run(
             &home,
             &root,
@@ -426,6 +435,7 @@ fn run() -> io::Result<()> {
             quick,
             workspace_only,
             !no_docker,
+            memory.as_deref().map(|folder| (folder, fresh)),
         )?),
         Commands::Choices {
             selection: s,
