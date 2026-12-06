@@ -55,6 +55,113 @@ struct UsageLedger {
   }
 }
 
+/// The app's own one-shot requests write the same ledger the engine writes for a terminal.
+extension UsageLedger {
+  static var home: URL { Store.home.appendingPathComponent("usage.jsonl") }
+
+  /// One request to Claude Code as a ledger line, from the result its CLI prints as JSON.
+  /// Nothing when the result names no tokens.
+  static func line(
+    claude reply: [String: Any], source: String, model: String, effort: String,
+    at: Date = Date()
+  ) -> Data? {
+    var spent = (input: 0, output: 0, read: 0, write: 0)
+    if let models = reply["modelUsage"] as? [String: [String: Any]], !models.isEmpty {
+      for usage in models.values {
+        spent.input += usage["inputTokens"] as? Int ?? 0
+        spent.output += usage["outputTokens"] as? Int ?? 0
+        spent.read += usage["cacheReadInputTokens"] as? Int ?? 0
+        spent.write += usage["cacheCreationInputTokens"] as? Int ?? 0
+      }
+    } else if let usage = reply["usage"] as? [String: Any] {
+      // An older CLI reports only the totals of the request.
+      spent.input = usage["input_tokens"] as? Int ?? 0
+      spent.output = usage["output_tokens"] as? Int ?? 0
+      spent.read = usage["cache_read_input_tokens"] as? Int ?? 0
+      spent.write = usage["cache_creation_input_tokens"] as? Int ?? 0
+    }
+    return line(
+      agent: "claude", source: source, model: model, effort: effort, at: at, spent: spent,
+      cost: reply["total_cost_usd"] as? Double, millis: reply["duration_ms"] as? Int,
+      steps: reply["num_turns"] as? Int)
+  }
+  /// The same for Codex, from the event that completes its turn. Codex names no price.
+  static func line(
+    codex completed: [String: Any], source: String, model: String, effort: String,
+    at: Date = Date()
+  ) -> Data? {
+    let usage = completed["usage"] as? [String: Any] ?? [:]
+    let cached = usage["cached_input_tokens"] as? Int ?? 0
+    return line(
+      agent: "codex", source: source, model: model, effort: effort, at: at,
+      spent: (
+        max(0, (usage["input_tokens"] as? Int ?? 0) - cached),
+        usage["output_tokens"] as? Int ?? 0, cached, 0
+      ), cost: nil, millis: nil, steps: 1)
+  }
+  private static func line(
+    agent: String, source: String, model: String, effort: String, at: Date,
+    spent: (input: Int, output: Int, read: Int, write: Int), cost: Double?, millis: Int?,
+    steps: Int?
+  ) -> Data? {
+    guard spent.input + spent.output + spent.read + spent.write > 0 else { return nil }
+    var record: [String: Any] = [
+      "at": Int(at.timeIntervalSince1970), "source": source, "agent": agent, "model": model,
+      "effort": effort, "input": spent.input, "output": spent.output, "cache_read": spent.read,
+      "cache_write": spent.write, "millis": millis ?? 0, "steps": steps ?? 0,
+    ]
+    if let cost { record["cost_usd"] = cost }
+    return try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
+  }
+  /// Adds one line at the end of the ledger, the way the engine does: the two never write
+  /// over each other. A ledger that cannot be written costs the figure, not the answer.
+  static func append(_ line: Data?, to ledger: URL) {
+    guard let line else { return }
+    try? FileManager.default.createDirectory(
+      at: ledger.deletingLastPathComponent(), withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    let file = open(ledger.path, O_WRONLY | O_APPEND | O_CREAT, 0o600)
+    guard file >= 0 else { return }
+    let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
+    try? handle.write(contentsOf: line + Data("\n".utf8))
+  }
+}
+
+/// The subscription's windows as Claude Code last told the engine, kept in `limits.json`.
+struct UsageLimits: Decodable {
+  struct Window: Decodable {
+    var used, resetsAt: Double?
+  }
+  var fiveHour, sevenDay: Window?
+
+  init?(_ url: URL) {
+    guard let data = try? Data(contentsOf: url),
+      let limits = try? JSONDecoder.wire.decode(Self.self, from: data)
+    else { return nil }
+    self = limits
+  }
+  /// "лимит подписки: 23 % за 5 часов, сброс в 21:00 · 34 % за 7 дней". A window that has
+  /// reset since the reading says nothing any more.
+  func line(now: Date = Date()) -> String? {
+    func share(_ window: Window?) -> (percent: String, resets: Date?)? {
+      guard let used = window?.used else { return nil }
+      let resets = window?.resetsAt.map(Date.init(timeIntervalSince1970:))
+      if let resets, resets <= now { return nil }
+      return ("\(Int((used * 100).rounded())) %", resets)
+    }
+    var parts: [String] = []
+    if let five = share(fiveHour) {
+      let time = five.resets.map {
+        ", сброс в "
+          + $0.formatted(Date.FormatStyle.dateTime.hour().minute().locale(Wording.locale))
+      }
+      parts.append(five.percent + " за 5 часов" + (time ?? ""))
+    }
+    if let seven = share(sevenDay) { parts.append(seven.percent + " за 7 дней") }
+    return parts.isEmpty ? nil : "лимит подписки: " + parts.joined(separator: " · ")
+  }
+}
+
 /// Readings taken outside the engine: the disk and what the agent spent today.
 @MainActor
 final class Soundings: ObservableObject {

@@ -3,12 +3,17 @@ import Foundation
 
 /// One request from the agent that changes something on this Mac.
 struct AgentAsk: Decodable, Equatable {
-  /// One object of a request to move things to the Trash.
+  /// One object of a request to move things to the Trash, or one step of the plan to
+  /// remove a whole project: what the step does, in the owner's words.
   struct Item: Decodable, Equatable {
-    let path: String
-    let locked: Bool
+    var path: String? = nil
+    var locked: Bool? = nil
     var cautions: [String]? = nil
+    var kind, name, effect: String?
+    var bytes: Int64? = nil
   }
+  /// Removing a whole project is confirmed every time, by the owner and by nobody else.
+  var retires: Bool { kind == "retire" }
   let id, kind, tool, detail: String
   var note: String? = nil
   var cautions: [String]? = nil
@@ -72,7 +77,8 @@ final class AgentAsks: ObservableObject {
         if waiting[desk.project] != nil { waiting[desk.project] = nil }
         continue
       }
-      if AgentClient.access == "full" || trusted.contains(desk.socket) {
+      // No standing permission covers the removal of a whole project.
+      if !request.retires, AgentClient.access == "full" || trusted.contains(desk.socket) {
         write(desk, id: request.id, allow: true)
         if waiting[desk.project] != nil { waiting[desk.project] = nil }
       } else if waiting[desk.project]?.request != request {
@@ -86,7 +92,7 @@ final class AgentAsks: ObservableObject {
     guard let asked = waiting[project] else { return }
     waiting[project] = nil
     guard desks[project] == asked.desk else { return }
-    if forConversation { trusted.insert(asked.desk.socket) }
+    if forConversation, !asked.request.retires { trusted.insert(asked.desk.socket) }
     write(asked.desk, id: asked.request.id, allow: allow)
   }
   private func write(_ desk: Desk, id: String, allow: Bool) {

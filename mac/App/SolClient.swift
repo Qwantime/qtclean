@@ -34,7 +34,8 @@ enum SolClient {
     {"type":"object","properties":{"assessment":{"type":"string"},"reasons":{"type":"array","items":{"type":"string"}},"nextStep":{"type":"string"}},"required":["assessment","reasons","nextStep"],"additionalProperties":false}
     """#
   static func ask(_ prompt: String) async throws -> SolAnswer {
-    let answer: SolAnswer = try await AgentClient.request(prompt, schema: schema)
+    let answer: SolAnswer = try await AgentClient.request(
+      prompt, schema: schema, source: "review")
     guard !answer.assessment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       !answer.nextStep.isEmpty
     else {

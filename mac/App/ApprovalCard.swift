@@ -9,16 +9,36 @@ struct ApprovalCard: View {
 
   /// The count stays above the list, however long the list is.
   static func summary(_ items: [AgentAsk.Item]) -> String {
-    "Объектов: \(items.count), под замком: \(items.filter(\.locked).count)"
+    "Объектов: \(items.count), под замком: \(items.filter { $0.locked == true }.count)"
+  }
+  /// The plan of a whole-project removal in one line: its steps and what they weigh.
+  static func plan(_ steps: [AgentAsk.Item]) -> String {
+    let bytes = steps.compactMap(\.bytes).reduce(0, +)
+    return "Шагов в плане: \(steps.count)" + (bytes > 0 ? " · " + Finding.format(bytes) : "")
+  }
+  private var title: (text: String, icon: String) {
+    switch ask.kind {
+    case "retire": ("Агент просит убрать проект целиком", "folder.badge.minus")
+    case "trash": ("Агент просит убрать в Корзину", "trash")
+    default: ("Агент просит выполнить команду", "terminal")
+    }
   }
   var body: some View {
-    let trash = ask.kind == "trash"
     VStack(alignment: .leading, spacing: Theme.Fathom.two) {
-      Label(
-        trash ? "Агент просит убрать в Корзину" : "Агент просит выполнить команду",
-        systemImage: trash ? "trash" : "terminal"
-      ).font(Theme.strong).foregroundStyle(Theme.amber)
-      if let items = ask.items, !items.isEmpty {
+      Label(title.text, systemImage: title.icon).font(Theme.strong).foregroundStyle(Theme.amber)
+      if ask.retires {
+        if let steps = ask.items, !steps.isEmpty {
+          Text(Self.plan(steps)).font(Theme.label).monospacedDigit()
+        }
+        // The whole plan, in the order it will happen. Nothing of it is cut: it scrolls.
+        ScrollView {
+          Text(ask.detail).font(Theme.body).lineSpacing(3).textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(Theme.Fathom.two)
+        }
+        .frame(maxHeight: 168)
+        .background(Theme.abyss.opacity(0.45), in: RoundedRectangle(cornerRadius: Theme.Radius.stone))
+      } else if let items = ask.items, !items.isEmpty {
         Text(Self.summary(items)).font(Theme.label).monospacedDigit()
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 0) {
@@ -50,8 +70,15 @@ struct ApprovalCard: View {
       HStack(spacing: Theme.Fathom.three) {
         Button("Отклонить") { answer(false, false) }.buttonStyle(.quiet)
         Spacer()
-        Button("Разрешать до конца диалога") { answer(true, true) }.buttonStyle(.quiet)
-        Button(trash ? "В Корзину" : "Разрешить") { answer(true, false) }.buttonStyle(.pill)
+        if ask.retires {
+          // One project, one answer: this request is never allowed for the whole dialog.
+          Button("Убрать проект") { answer(true, false) }
+            .buttonStyle(PillStyle(destructive: true))
+        } else {
+          Button("Разрешать до конца диалога") { answer(true, true) }.buttonStyle(.quiet)
+          Button(ask.kind == "trash" ? "В Корзину" : "Разрешить") { answer(true, false) }
+            .buttonStyle(.pill)
+        }
       }
     }
     .padding(Theme.Fathom.three).background(Theme.amber.opacity(0.10))
@@ -60,12 +87,14 @@ struct ApprovalCard: View {
   }
   /// One object of the request. Protected data wears its lock, and its cautions sit under it.
   private func row(_ item: AgentAsk.Item) -> some View {
-    HStack(alignment: .firstTextBaseline, spacing: Theme.Fathom.two) {
-      Image(systemName: item.locked ? "lock.fill" : "doc").font(.system(size: 10))
-        .foregroundStyle(item.locked ? Theme.amber : Theme.mist).frame(width: 14)
-        .accessibilityLabel(item.locked ? "Под замком" : "")
+    let locked = item.locked == true
+    let path = item.path ?? item.name ?? ""
+    return HStack(alignment: .firstTextBaseline, spacing: Theme.Fathom.two) {
+      Image(systemName: locked ? "lock.fill" : "doc").font(.system(size: 10))
+        .foregroundStyle(locked ? Theme.amber : Theme.mist).frame(width: 14)
+        .accessibilityLabel(locked ? "Под замком" : "")
       VStack(alignment: .leading, spacing: Theme.Fathom.half) {
-        Text((item.path as NSString).abbreviatingWithTildeInPath).font(Theme.path)
+        Text((path as NSString).abbreviatingWithTildeInPath).font(Theme.path)
           .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
         ForEach(item.cautions ?? [], id: \.self) { caution in
           Label(caution, systemImage: "exclamationmark.triangle").font(Theme.note)
@@ -74,6 +103,6 @@ struct ApprovalCard: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, Theme.Fathom.one).help(
-      item.path)
+      path)
   }
 }

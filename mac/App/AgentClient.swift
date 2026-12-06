@@ -93,6 +93,7 @@ enum AgentClient {
     /// The owner's explicit choice. Each provider keeps its own default.
     let effort: String?
     let home: String
+    let source: String
     var environment: [String: String] {
       [
         "HOME": home, "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
@@ -101,7 +102,11 @@ enum AgentClient {
     }
   }
 
-  static func request<T: Decodable>(_ prompt: String, schema: String) async throws -> T {
+  /// `source` names the flow that asks, `review` or `operator`: the ledger keeps the cost
+  /// of every request under it.
+  static func request<T: Decodable>(_ prompt: String, schema: String, source: String)
+    async throws -> T
+  {
     let provider = Self.provider
     let fm = FileManager.default
     let home = fm.homeDirectoryForCurrentUser
@@ -115,7 +120,7 @@ enum AgentClient {
     let job = Job(
       binary: URL(fileURLWithPath: path), directory: dir,
       question: dir.appendingPathComponent("question.json"), model: model, schema: schema,
-      effort: setting("agentEffort"), home: home.path)
+      effort: setting("agentEffort"), home: home.path, source: source)
     try Data(prompt.utf8).write(to: job.question)
     let answer: Data
     do {
@@ -162,6 +167,11 @@ enum AgentClient {
     guard let reply = try? JSONSerialization.jsonObject(with: output) as? [String: Any] else {
       throw Refused(detail: "")
     }
+    // A refused request spent tokens too.
+    UsageLedger.append(
+      UsageLedger.line(
+        claude: reply, source: job.source, model: job.model, effort: job.effort ?? "medium"),
+      to: UsageLedger.home)
     if reply["is_error"] as? Bool != false {
       let status = (reply["api_error_status"] as? Int).map(String.init) ?? ""
       throw Refused(detail: (reply["result"] as? String ?? "") + " " + status)
@@ -197,12 +207,14 @@ enum AgentClient {
       args, using: job.binary, directory: job.directory, input: job.question,
       environment: job.environment)
     // Only a completed message can enter the notebook.
-    guard
-      String(decoding: events, as: UTF8.self).split(separator: "\n").contains(where: { line in
-        let event = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
-        return event?["type"] as? String == "turn.completed"
-      })
-    else { throw AppError("Codex не завершил ответ.") }
+    let completed = String(decoding: events, as: UTF8.self).split(separator: "\n").lazy
+      .compactMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+      .first { $0["type"] as? String == "turn.completed" }
+    guard let completed else { throw AppError("Codex не завершил ответ.") }
+    UsageLedger.append(
+      UsageLedger.line(
+        codex: completed, source: job.source, model: job.model, effort: job.effort ?? "low"),
+      to: UsageLedger.home)
     return (try? Data(contentsOf: last)) ?? Data()
   }
 }

@@ -11,7 +11,7 @@ enum SolOperator {
     {"type":"object","properties":{"summary":{"type":"string"},"decisions":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"action":{"type":"string","enum":["execute","suggest","hold"]},"reason":{"type":"string"}},"required":["id","action","reason"],"additionalProperties":false}}},"required":["summary","decisions"],"additionalProperties":false}
     """#
   static func reply(_ prompt: String) async throws -> AgentReply {
-    try await AgentClient.request(prompt, schema: schema)
+    try await AgentClient.request(prompt, schema: schema, source: "operator")
   }
   static func key(_ pick: Pick) -> String {
     SHA256.hash(data: Data((pick.id + "\u{0}" + pick.token).utf8)).map {

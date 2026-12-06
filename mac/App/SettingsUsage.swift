@@ -4,14 +4,21 @@ import SwiftUI
 struct UsageSettings: View {
   let ledger: URL
   @State private var usage: UsageLedger?
+  @State private var limits: String?
 
   var body: some View {
     Group {
+      if let limits {
+        Label(limits, systemImage: "gauge.with.needle").font(Theme.body).monospacedDigit()
+          .foregroundStyle(Theme.spray).frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.bottom, Theme.Fathom.five)
+          .help("Окна подписки по последнему ответу Claude Code в терминале проекта.")
+      }
       if let usage {
         if usage.entries.isEmpty {
           EmptyNote(
             title: "Расхода пока нет",
-            text: "Здесь появятся токены и стоимость диалогов с агентом в терминале проекта.",
+            text: "Здесь появятся токены и стоимость диалогов с агентом и его разборов.",
             icon: "chart.bar"
           )
           .frame(height: 320)
@@ -32,6 +39,8 @@ struct UsageSettings: View {
     .task {
       let ledger = ledger
       usage = await Task.detached(priority: .utility) { UsageLedger(ledger) }.value
+      limits = UsageLimits(ledger.deletingLastPathComponent().appendingPathComponent("limits.json"))?
+        .line()
     }
   }
   private func totals(_ usage: UsageLedger) -> some View {

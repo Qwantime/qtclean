@@ -114,7 +114,8 @@ extension NativeContracts {
       #"{"id":"m1","kind":"trash","tool":"trash","detail":"\#(paths.joined(separator: "\\n"))","note":"Старые кэши проекта.","unlock":true,"items":[\#(rows.joined(separator: ","))]}"#
         .utf8)
     let move = try JSONDecoder().decode(AgentAsk.self, from: moving)
-    guard let items = move.items, items.count == 12, items.filter(\.locked).count == 4,
+    guard let items = move.items, items.count == 12,
+      items.filter({ $0.locked == true }).count == 4,
       items[3].cautions == ["Изменён сегодня."], items[1].cautions == [],
       ApprovalCard.summary(items) == "Объектов: 12, под замком: 4"
     else { throw AppError("Строки запроса агента не прочитаны") }
