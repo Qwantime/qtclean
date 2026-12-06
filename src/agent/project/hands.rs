@@ -62,7 +62,8 @@ impl Desk {
             {
                 break reply.allow;
             }
-            if Instant::now() >= deadline {
+            // A closed terminal takes its desk away: nobody is left to answer.
+            if Instant::now() >= deadline || !self.selection.exists() {
                 break false;
             }
             thread::sleep(Duration::from_millis(120));
@@ -95,14 +96,14 @@ impl Desk {
         })
     }
     /// Moves one object to the Trash through the engine's checks, with a receipt.
-    pub(super) fn trash(&self, args: &Value, folder: &Path) -> io::Result<Value> {
+    pub(super) fn trash(&self, args: &Value, scan: &str, folder: &Path) -> io::Result<Value> {
         let path = Path::new(field(args, "path"));
         let unlock = args["unlock"] == true;
         let report = folder.join("last.json");
         let home = std::env::home_dir()
             .ok_or_else(|| invalid("Домашняя папка недоступна"))?
             .canonicalize()?;
-        let preview = owner::preview(&report, &self.scan, &[path.to_owned()], &home, unlock)?;
+        let preview = owner::preview(&report, scan, &[path.to_owned()], &home, unlock)?;
         let decision =
             serde_json::to_value(preview.first().ok_or_else(|| invalid("Нет решения"))?)?;
         let Some(token) = decision["token"].as_str() else {
@@ -128,9 +129,8 @@ impl Desk {
         if !allowed {
             return Ok(json!({"moved": false, "reason": "Владелец не подтвердил перенос."}));
         }
-        let outcome = serde_json::to_value(owner::recycle(
-            &report, &self.scan, path, &home, unlock, token,
-        )?)?;
+        let outcome =
+            serde_json::to_value(owner::recycle(&report, scan, path, &home, unlock, token)?)?;
         // The app reads this journal to hide the row and keep the Finder receipt.
         let mut journal = fs::OpenOptions::new()
             .create(true)
@@ -148,7 +148,7 @@ mod tests {
     fn desk(dir: &Path, access: &str) -> Desk {
         let file = dir.join("desk.json");
         fs::write(&file, json!({"access": access}).to_string()).unwrap();
-        Desk::new("p".into(), "s".into(), file)
+        Desk::new("p".into(), file)
     }
     /// Plays the app: answers the next request the way the owner would.
     fn owner_says(dir: &Path, allow: bool) -> thread::JoinHandle<Value> {

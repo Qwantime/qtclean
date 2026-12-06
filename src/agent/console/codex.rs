@@ -1,5 +1,5 @@
 //! Every question opens the Codex TUI in the terminal with the project server alone.
-use super::{Launch, Provider};
+use super::{Journal, Launch, Provider};
 use std::{io, path::PathBuf, process::Command};
 
 const MODEL: &str = "gpt-6.2-sol";
@@ -152,7 +152,8 @@ impl Codex {
 }
 
 impl Provider for Codex {
-    fn answer(&mut self, launch: &Launch, question: &str) -> io::Result<()> {
+    // The TUI owns the screen: only the question is known here.
+    fn answer(&mut self, launch: &Launch, question: &str, _: &mut Journal) -> io::Result<()> {
         let status = self.command(launch)?.arg("--").arg(question).status()?;
         if status.success() {
             println!("Диалог завершён. Введите вопрос для нового диалога.");

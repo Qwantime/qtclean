@@ -9,10 +9,10 @@ struct TerminalPanel: View {
   @Binding var draft: String?
   @State private var expanded = false
   @State private var folded = false
+  @State private var history = false
   @Environment(\.accessibilityReduceMotion) private var reduce
   private var workspace: ProjectTerminals.Workspace? {
-    guard let current = terminals.current, current.project == project.id,
-      current.scan == store.report?.scanId else { return nil }
+    guard let current = terminals.current, current.project == project.id else { return nil }
     return current
   }
 
@@ -37,6 +37,12 @@ struct TerminalPanel: View {
               .disabled(workspace == nil)
           }
           Button {
+            history = true
+          } label: {
+            Image(systemName: "text.bubble")
+          }
+          .help("Сохранённые диалоги проекта")
+          Button {
             withAnimation(reduce ? nil : .smooth(duration: 0.2)) { expanded.toggle() }
           } label: {
             Image(
@@ -55,8 +61,10 @@ struct TerminalPanel: View {
         .background(.white.opacity(0.055))
       if !folded {
         ZStack(alignment: .topLeading) {
-          if let workspace, terminals.problem == nil {
+          if let workspace {
+            // The screen stays under a notice: it holds the answer the owner came for.
             EmbeddedPane(pane: workspace.pane).id(workspace.socket)
+            if let problem = terminals.problem { notice(problem) }
           } else if let problem = terminals.problem {
             VStack(alignment: .leading, spacing: 6) {
               Text(problem).font(.callout).lineLimit(2)
@@ -79,8 +87,11 @@ struct TerminalPanel: View {
       in: RoundedRectangle(cornerRadius: 11)
     ).clipShape(RoundedRectangle(cornerRadius: 11))
       .padding(.horizontal, 20).padding(.bottom, 8)
-      .task(id: project.id + (store.report?.scanId ?? "")) {
+      .task(id: project.id + (store.report == nil ? "" : "+")) {
         await terminals.activate(project, store: store)
+      }
+      .sheet(isPresented: $history) {
+        DialogHistory(project: project, folder: store.folder)
       }
       .task(id: draft) {
         guard let question = draft else { return }
@@ -124,6 +135,22 @@ struct TerminalPanel: View {
   }
 }
 extension TerminalPanel {
+  /// The dialog ended or the pane is reconnecting. The last screen stays readable above.
+  fileprivate func notice(_ text: String) -> some View {
+    VStack {
+      Spacer(minLength: 0)
+      HStack(spacing: 10) {
+        Image(systemName: "info.circle")
+        Text(text).lineLimit(1)
+        Spacer()
+        Button("Диалоги") { history = true }
+        Button("Новый диалог") { Task { await terminals.restart(project, store: store) } }
+      }
+      .font(.caption.weight(.medium)).buttonStyle(.link).tint(.cyan)
+      .padding(.horizontal, 12).frame(height: 28)
+      .background(Color(red: 12 / 255, green: 22 / 255, blue: 36 / 255).opacity(0.94))
+    }
+  }
   /// The exact request, shown until the owner answers. No key answers it by accident.
   fileprivate func approval(_ ask: AgentAsk, _ workspace: ProjectTerminals.Workspace) -> some View {
     let trash = ask.kind == "trash"

@@ -87,12 +87,10 @@ enum Commands {
         local_paths: bool,
         #[arg(long)]
         report_dir: Option<PathBuf>,
-        #[arg(long, requires_all = ["project", "scan"])]
+        #[arg(long, requires = "project")]
         desk: Option<PathBuf>,
         #[arg(long, requires = "desk")]
         project: Option<String>,
-        #[arg(long, requires = "desk")]
-        scan: Option<String>,
     },
     /// Interactive project workspace in the embedded Qtbar PTY.
     ProjectConsole {
@@ -287,7 +285,6 @@ fn run() -> io::Result<()> {
             local_paths,
             report_dir,
             project,
-            scan,
             desk,
         } => qtclean::agent::serve(
             report_dir.unwrap_or_else(|| {
@@ -299,9 +296,8 @@ fn run() -> io::Result<()> {
             }),
             local_paths,
             project
-                .zip(scan)
                 .zip(desk)
-                .map(|((p, s), d)| qtclean::agent::Desk::new(p, s, d)),
+                .map(|(p, d)| qtclean::agent::Desk::new(p, d)),
         ),
         Commands::ProjectConsole {
             desk,

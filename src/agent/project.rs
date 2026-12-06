@@ -9,25 +9,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The terminal belongs to a project, not to one inventory: QtClean refreshes the report
+/// while a dialog goes on, and every call answers from the report that is on disk now.
 pub struct Desk {
     project: String,
-    scan: String,
     selection: PathBuf,
 }
 
 impl Desk {
-    pub fn new(project: String, scan: String, selection: PathBuf) -> Self {
-        Self {
-            project,
-            scan,
-            selection,
-        }
+    pub fn new(project: String, selection: PathBuf) -> Self {
+        Self { project, selection }
     }
 
     fn project<'a>(&self, report: &'a Value) -> io::Result<&'a Value> {
-        if report["scan_id"] != self.scan {
-            return Err(invalid("Отчёт изменился. Откройте терминал нового отчёта."));
-        }
         array(report, "projects")
             .iter()
             .find(|p| p["id"] == self.project)
@@ -109,6 +103,7 @@ impl Desk {
         folder: &Path,
     ) -> io::Result<Value> {
         let report = snap.report;
+        let scan = field(report, "scan_id");
         let p = self.project(report)?;
         let links = array(p, "links");
         let ids: HashSet<_> = links.iter().map(|l| field(l, "finding_id")).collect();
@@ -146,8 +141,10 @@ impl Desk {
             "selection" | "prepare_cleanup" => {
                 let mut live: Value =
                     serde_json::from_slice(&disk::small_file(&self.selection, 1024 * 1024)?)?;
-                if live["project"] != self.project || live["scan"] != self.scan {
-                    return Err(invalid("Выбор устарел"));
+                if live["project"] != self.project || live["scan"] != scan {
+                    return Err(invalid(
+                        "QtClean обновляет данные. Повторите запрос через несколько секунд.",
+                    ));
                 }
                 let key = live.as_object_mut().and_then(|m| m.remove("selectionKey"));
                 if name == "selection" {
@@ -205,7 +202,7 @@ impl Desk {
                     .canonicalize()?;
                 let mut found = serde_json::to_value(crate::owner::tails(
                     &folder.join("last.json"),
-                    &self.scan,
+                    scan,
                     &self.project,
                     &home,
                 )?)?;
@@ -218,17 +215,17 @@ impl Desk {
             }
             "docker" => serde_json::to_value(crate::scope::docker_candidates(
                 &folder.join("last.json"),
-                &self.scan,
+                scan,
                 &self.project,
             )?)?,
-            "trash" => self.trash(args, folder)?,
+            "trash" => self.trash(args, scan, folder)?,
             "propose_review" => {
                 row(id)?;
-                snap.propose(&json!({"scan_id":self.scan,"notes":[{"id":id,"project_id":self.project,"text":args["text"]}]}),folder)?
+                snap.propose(&json!({"scan_id":scan,"notes":[{"id":id,"project_id":self.project,"text":args["text"]}]}),folder)?
             }
             _ => return Err(invalid("Неизвестная операция проекта")),
         };
-        Ok(json!({"scan_id":self.scan,"result":data}))
+        Ok(json!({"scan_id":scan,"result":data}))
     }
 }
 
@@ -272,7 +269,7 @@ mod tests {
         fs::write(app.join("build.lock"), b"x").unwrap();
         let report =
             json!({"scan_id":"s","projects":[{"id":"p","path":root},{"id":"n","path":nested}]});
-        let desk = Desk::new("p".into(), "s".into(), root.join("unused"));
+        let desk = Desk::new("p".into(), root.join("unused"));
         let snap = Snapshot {
             report: &report,
             paths: true,
@@ -295,7 +292,7 @@ mod tests {
     fn private_project_scope_keeps_shared_owners_and_rejects_foreign_evidence() {
         let folder = tempfile::tempdir().unwrap();
         let selection = folder.path().join("desk.json");
-        let desk = Desk::new("p".into(), "s".into(), selection.clone());
+        let desk = Desk::new("p".into(), selection.clone());
         let report = json!({"scan_id":"s","projects":[
             {"id":"p","path":"/atlas","links":[{"finding_id":"v","relation":"bind"},{"finding_id":"v","relation":"compose"}]},
             {"id":"other","path":"/other","links":[{"finding_id":"foreign"},{"finding_id":"v"}]}],
@@ -344,9 +341,23 @@ mod tests {
             query("selection", json!({})).unwrap()["result"]["selectedCount"],
             1
         );
+        // QtClean refreshed the report while the dialog goes on. The same terminal answers
+        // from the new report, and a selection written for the old one waits to be rewritten.
+        let mut newer = report.clone();
+        newer["scan_id"] = json!("s2");
+        let snapshot = Snapshot {
+            report: &newer,
+            paths: true,
+        };
+        let page = desk
+            .query(&snapshot, "inventory", &json!({}), folder.path())
+            .unwrap();
+        assert_eq!(
+            (&page["scan_id"], &page["result"]["count"]),
+            (&json!("s2"), &json!(1))
+        );
         assert!(
-            Desk::new("p".into(), "old".into(), selection)
-                .query(&snapshot, "inventory", &json!({}), folder.path())
+            desk.query(&snapshot, "selection", &json!({}), folder.path())
                 .is_err()
         );
     }

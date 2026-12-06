@@ -84,15 +84,22 @@ final class ProjectTerminals: ObservableObject {
     journalLines[workspace.socket] = lines.count
   }
 
+  /// A terminal belongs to its project. A new inventory refreshes its desk, not the dialog.
   struct Workspace {
-    let scan, project: String
+    let project: String
     let dir: URL
     let socket: String
     let pane: QtbarPane
   }
+  /// Started dialogs kept while the owner looks at other projects. Each holds an agent process.
+  private static let kept = 4
   @Published private(set) var current: Workspace?
+  /// What stands in the way: the terminal could not open, its dialog ended, or the pane is
+  /// reconnecting. An open pane keeps its screen under the notice.
   @Published private(set) var problem: String?
   private var workspaces: [String: Workspace] = [:]
+  private var notices: [String: String] = [:]
+  private var recent: [String] = []
   private var opening: Set<String> = []
   private var desired: String?
   private var root: URL?
@@ -119,12 +126,13 @@ final class ProjectTerminals: ObservableObject {
   }
 
   func activate(_ project: Project, store: Store) async {
-    guard let report = store.report else { return }
-    let key = report.scanId + "/" + project.id
+    guard store.report != nil else { return }
+    let key = project.id
     desired = key
-    problem = nil
+    problem = notices[key]
     if let existing = workspaces[key] {
       current = existing
+      touch(key)
       return
     }
     current = nil
@@ -155,11 +163,14 @@ final class ProjectTerminals: ObservableObject {
         "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         "LANG": "en_US.UTF-8", "TERM": "xterm-256color", "COLORTERM": "truecolor",
         "TERM_PROGRAM": "QtbarTerminal", "TMPDIR": base.path,
+        // One line per event without session content: why a terminal ended can be read later.
+        "QTBAR_TERMINAL_HOST_LOG": Self.hostLog(fm).path,
       ]
       let manifest: [String: Any] = [
         "version": 1, "session_id": id, "title": project.name, "project_root": project.path,
         "runtime": agent.rawValue, "cwd": dir.path, "cols": 85, "rows": 10,
-        "scrollback_lines": 3000, "linger_seconds": 0, "theme": Self.theme, "env": environment,
+        // The screen outlives its program: the owner reads the last answer after the dialog ended.
+        "scrollback_lines": 6000, "linger_seconds": 3600, "theme": Self.theme, "env": environment,
         "argv": [
           resources.engine.path, "project-console", "--desk", desk.path, "--guide",
           resources.guide.path, "--report-dir", store.folder.path, "--parent", String(getpid()),
@@ -180,23 +191,26 @@ final class ProjectTerminals: ObservableObject {
       guard desired == key else { throw CancellationError() }
       guard let pane = QtbarPane(id: id, socket: reply.socket, projectPath: project.path)
       else { throw AppError("Не удалось подключиться к PTY проекта.") }
-      let workspace = Workspace(scan: report.scanId, project: project.id, dir: dir, socket: reply.socket, pane: pane)
+      let workspace = Workspace(project: project.id, dir: dir, socket: reply.socket, pane: pane)
       pane.stateChanged = { [weak self] issue in
-        guard let self, self.desired == key, issue != self.problem else { return }
-        self.problem = issue
+        guard let self, self.workspaces[key]?.socket == reply.socket else { return }
+        self.notices[key] = issue
+        if self.desired == key, issue != self.problem { self.problem = issue }
       }
       workspaces[key] = workspace
       current = workspace
       staging = nil
       liveSocket = nil
+      touch(key)
       sync(project, store: store)
+      // An untouched terminal opens again in a moment. A started dialog stays.
       for (other, slot) in workspaces
       where other != key
-        && (!other.hasPrefix(report.scanId + "/")
-          || !fm.fileExists(atPath: slot.dir.appendingPathComponent("desk.started").path))
+        && !fm.fileExists(atPath: slot.dir.appendingPathComponent("desk.started").path)
       {
         discard(other)
       }
+      for old in recent.dropLast(Self.kept) { discard(old) }
     } catch {
       if let liveSocket { QtbarPane.close(socket: liveSocket) }
       if let staging { try? FileManager.default.removeItem(at: staging) }
@@ -204,15 +218,27 @@ final class ProjectTerminals: ObservableObject {
     }
   }
 
+  private func touch(_ key: String) {
+    recent.removeAll { $0 == key }
+    recent.append(key)
+  }
+
+  private static func hostLog(_ fm: FileManager) -> URL {
+    let folder = fm.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("Logs/QtClean", isDirectory: true)
+    try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+    return folder.appendingPathComponent("terminal-host.log")
+  }
+
   func syncOpen(store: Store) {
     guard !workspaces.isEmpty else { return }
-    for project in store.index.projects { sync(project, store: store) }
+    for project in store.index.projects where workspaces[project.id] != nil {
+      sync(project, store: store)
+    }
   }
 
   func sync(_ project: Project, store: Store) {
-    guard let scan = store.report?.scanId, let slot = workspaces[scan + "/" + project.id] else {
-      return
-    }
+    guard store.report != nil, let slot = workspaces[project.id] else { return }
     do {
       let url = slot.dir.appendingPathComponent("desk.json")
       let data = try store.terminalContext(project)
@@ -222,7 +248,7 @@ final class ProjectTerminals: ObservableObject {
 
   func requestedReview(_ workspace: Workspace, project: Project, store: Store) {
     guard workspace.socket == current?.socket, workspace.project == project.id,
-      workspace.scan == store.report?.scanId, store.busy == nil, store.agentDraft == nil
+      store.busy == nil, store.agentDraft == nil
     else { return }
     let request = workspace.dir.appendingPathComponent("desk.review")
     guard let key = try? String(contentsOf: request, encoding: .utf8) else { return }
@@ -236,6 +262,8 @@ final class ProjectTerminals: ObservableObject {
   }
 
   private func discard(_ key: String) {
+    notices[key] = nil
+    recent.removeAll { $0 == key }
     guard let slot = workspaces.removeValue(forKey: key) else { return }
     slot.pane.stateChanged = nil
     slot.pane.detach()
@@ -243,8 +271,9 @@ final class ProjectTerminals: ObservableObject {
     try? FileManager.default.removeItem(at: slot.dir)
   }
 
+  /// Ends the project's dialog and opens a fresh terminal. The dialog stays in the journal.
   func restart(_ project: Project, store: Store) async {
-    if let key = desired { discard(key) }
+    discard(project.id)
     await activate(project, store: store)
   }
 

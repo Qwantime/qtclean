@@ -1,6 +1,6 @@
 //! One print-mode Claude Code process holds the whole conversation. The interactive TUI
 //! would stop at its folder trust dialog in every fresh terminal directory.
-use super::{Launch, Provider, clean_text, printable};
+use super::{Journal, Launch, Provider, clean_text, journal::Spent, printable};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -39,7 +39,7 @@ const READ_ONLY: &[&str] = &[
 const SERVER: &str = "qtclean";
 const MUTED: &str = "\x1b[38;2;163;182;199m";
 const RESET: &str = "\x1b[0m";
-const FRESH: &str = "Следующий вопрос начнёт новый диалог.";
+const FRESH: &str = "Диалог сохранён, следующий вопрос продолжит его.";
 // The stream is printed as it arrives. Nothing here renders Markdown.
 const PLAIN: &str = "Ответ печатается в терминале как обычный текст. Пиши без разметки Markdown.";
 
@@ -178,16 +178,19 @@ enum Delta {
 
 #[derive(Debug, PartialEq)]
 enum Ending {
-    Answered,
+    Answered(Spent),
     Refused(String),
     Closed,
     Stopped,
 }
 
-/// The visible side of a turn. It remembers whether the cursor stands inside a line.
+/// The visible side of a turn. It remembers whether the cursor stands inside a line, and
+/// keeps what was said and done for the journal.
 struct Transcript<W: Write> {
     out: W,
     midline: bool,
+    said: String,
+    steps: Vec<String>,
 }
 
 impl<W: Write> Transcript<W> {
@@ -195,6 +198,8 @@ impl<W: Write> Transcript<W> {
         Self {
             out,
             midline: false,
+            said: String::new(),
+            steps: Vec::new(),
         }
     }
 
@@ -207,12 +212,14 @@ impl<W: Write> Transcript<W> {
         if let Some(last) = shown.chars().last() {
             self.midline = last != '\n';
         }
+        self.said += &shown;
         self.out.write_all(shown.as_bytes())?;
         self.out.flush()
     }
 
     fn finish(&mut self) -> io::Result<()> {
         if std::mem::take(&mut self.midline) {
+            self.said.push('\n');
             self.out.write_all(b"\n")?;
         }
         self.out.flush()
@@ -222,6 +229,12 @@ impl<W: Write> Transcript<W> {
         self.finish()?;
         writeln!(self.out, "{text}")?;
         self.out.flush()
+    }
+
+    /// A tool call or a command, shown muted and remembered.
+    fn step(&mut self, text: &str) -> io::Result<()> {
+        self.steps.push(text.trim_start().to_owned());
+        self.line(&format!("{MUTED}{text}{RESET}"))
     }
 
     /// Renders one stream-json line. Returns how the turn ended once its result arrives.
@@ -244,7 +257,7 @@ impl<W: Write> Transcript<W> {
             } => {
                 let prefix = format!("mcp__{SERVER}__");
                 let tool = clean_text(name.strip_prefix(&prefix).unwrap_or(&name));
-                self.line(&format!("{MUTED}· {tool}{RESET}"))?;
+                self.step(&format!("· {tool}"))?;
             }
             // The owner sees what runs, including commands that need no approval.
             Message::Assistant { message } => {
@@ -259,13 +272,16 @@ impl<W: Write> Transcript<W> {
                     };
                     if let Some(text) = shown {
                         let first = text.lines().next().unwrap_or_default();
-                        self.line(&format!("{MUTED}  {}{RESET}", clean_text(first)))?;
+                        self.step(&format!("  {}", clean_text(first)))?;
                     }
                 }
             }
             Message::Result {
                 is_error: false, ..
-            } => return Ok(Some(Ending::Answered)),
+            } => {
+                let whole: Value = serde_json::from_slice(line).unwrap_or_default();
+                return Ok(Some(Ending::Answered(Spent::read(&whole))));
+            }
             Message::Result { result, .. } => {
                 let reason = result.as_str().unwrap_or_default();
                 return Ok(Some(Ending::Refused(reason.into())));
@@ -276,18 +292,46 @@ impl<W: Write> Transcript<W> {
     }
 }
 
-// The agent process a running turn may stop, and whether the owner asked for that.
+// The open conversation's process group, and whether the owner asked to stop a turn.
+// The agent is the leader of its own group: a signal that one of its commands aims at a
+// whole group cannot take the terminal down, and stopping the agent stops its commands.
 static AGENT: AtomicI32 = AtomicI32::new(0);
 static PRESSED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(unix)]
-extern "C" fn interrupt(_: libc::c_int) {
-    let again = PRESSED.swap(true, Ordering::SeqCst);
+fn signal_agent(signal: libc::c_int) {
     let pid = AGENT.load(Ordering::SeqCst);
     if pid > 0 {
-        let signal = if again { libc::SIGKILL } else { libc::SIGTERM };
         unsafe {
-            libc::kill(pid, signal);
+            libc::kill(-pid, signal);
+        }
+    }
+}
+
+#[cfg(unix)]
+extern "C" fn interrupt(_: libc::c_int) {
+    let again = PRESSED.swap(true, Ordering::SeqCst);
+    signal_agent(if again { libc::SIGKILL } else { libc::SIGTERM });
+}
+
+/// The terminal is closing. Its hangup reaches the console's group alone.
+#[cfg(unix)]
+extern "C" fn leave(signal: libc::c_int) {
+    signal_agent(libc::SIGTERM);
+    unsafe {
+        libc::signal(signal, libc::SIG_DFL);
+        libc::raise(signal);
+    }
+}
+
+/// Ctrl-C stops a running answer. At the prompt nothing runs, and the default action would
+/// end the console together with the answer the owner has not read yet.
+pub(super) fn guard() {
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGINT, libc::SIG_IGN);
+        for signal in [libc::SIGHUP, libc::SIGTERM] {
+            libc::signal(signal, leave as *const () as libc::sighandler_t);
         }
     }
 }
@@ -331,7 +375,10 @@ impl Conversation {
     fn start(launch: &Launch, model: &str, effort: &str) -> io::Result<Self> {
         let servers = servers(&launch.engine, &launch.mcp);
         let instructions = format!("{}\n{PLAIN}", launch.instructions);
-        let mut process = Command::new(executable()?)
+        let mut command = Command::new(executable()?);
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut process = command
             .current_dir(&launch.cwd)
             .args(arguments(
                 model,
@@ -352,6 +399,7 @@ impl Conversation {
             })?;
         let pipes = process.stdin.take().zip(process.stdout.take());
         let (questions, answers) = pipes.ok_or_else(|| io::Error::other("Нет канала Claude"))?;
+        AGENT.store(process.id() as i32, Ordering::SeqCst);
         Ok(Self {
             process,
             questions,
@@ -360,9 +408,7 @@ impl Conversation {
     }
 
     fn turn(&mut self, question: &str, page: &mut Transcript<impl Write>) -> Ending {
-        AGENT.store(self.process.id() as i32, Ordering::SeqCst);
         let ending = self.exchange(question, page);
-        AGENT.store(0, Ordering::SeqCst);
         match ending {
             _ if PRESSED.load(Ordering::SeqCst) => Ending::Stopped,
             Ok(ending) => ending,
@@ -393,6 +439,9 @@ impl Conversation {
 
     fn close(mut self) -> String {
         drop(self.questions);
+        #[cfg(unix)]
+        signal_agent(libc::SIGKILL);
+        AGENT.store(0, Ordering::SeqCst);
         let _ = self.process.kill();
         self.process
             .wait()
@@ -417,20 +466,25 @@ impl Claude {
 }
 
 impl Provider for Claude {
-    fn answer(&mut self, launch: &Launch, question: &str) -> io::Result<()> {
+    fn answer(&mut self, launch: &Launch, question: &str, journal: &mut Journal) -> io::Result<()> {
         let _watch = Watch::start();
-        let mut conversation = match self.conversation.take() {
-            Some(open) => open,
-            None => Conversation::start(launch, &self.model, &self.effort)?,
+        let (mut conversation, asked) = match self.conversation.take() {
+            Some(open) => (open, question.to_owned()),
+            None => (
+                Conversation::start(launch, &self.model, &self.effort)?,
+                journal.resumed(question),
+            ),
         };
         let mut page = Transcript::new(io::stdout().lock());
-        let ending = conversation.turn(question, &mut page);
-        if ending == Ending::Answered {
+        let ending = conversation.turn(&asked, &mut page);
+        journal.answer(&page.steps, &page.said);
+        if let Ending::Answered(spent) = ending {
             self.conversation = Some(conversation);
-            return page.finish();
+            journal.spent(&spent, &self.model, &self.effort);
+            return page.line(&format!("{MUTED}{}{RESET}", spent.line()));
         }
         let status = conversation.close();
-        page.line(&match ending {
+        let note = match ending {
             Ending::Refused(reason) => {
                 let reason = clean_text(reason.trim_end_matches('.'));
                 let cause = if reason.is_empty() {
@@ -446,7 +500,9 @@ impl Provider for Claude {
             _ => format!(
                 "Claude Code завершился ({status}), не закончив ответ. Запустите claude в Терминале и проверьте вход. {FRESH}"
             ),
-        })
+        };
+        journal.ended(&note);
+        page.line(&note)
     }
 }
 
@@ -542,7 +598,7 @@ mod tests {
             shown,
             format!("Смотрю связи\n{MUTED}· inventory{RESET}\n{MUTED}· Bash{RESET}\nГотово.\n")
         );
-        assert_eq!(endings, [Ending::Answered]);
+        assert_eq!(endings, [Ending::Answered(Spent::default())]);
     }
 
     #[test]

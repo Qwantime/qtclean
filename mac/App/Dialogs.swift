@@ -1,0 +1,140 @@
+import SwiftUI
+
+/// One dialog of a project terminal, read back from the journal the engine keeps in
+/// `Dialogs/<project>/`. The terminal may be long gone.
+struct SavedDialog: Identifiable {
+  struct Line: Identifiable {
+    enum Kind: String { case question, step, answer, usage, ended }
+    let id: Int
+    let kind: Kind
+    let text: String
+  }
+  let id: URL
+  let started: Date
+  let agent: String
+  let lines: [Line]
+  let tokens: Int
+  let cost: Double
+
+  var title: String {
+    lines.first { $0.kind == .question }?.text ?? "Диалог без вопросов"
+  }
+
+  init?(_ url: URL) {
+    guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+    var head: [String: Any]?
+    var lines: [Line] = []
+    var tokens = 0
+    var cost = 0.0
+    for (number, raw) in text.split(separator: "\n").enumerated() {
+      guard let row = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+        let kind = row["kind"] as? String
+      else { continue }
+      if kind == "dialog" {
+        head = row
+      } else if kind == "usage" {
+        let spent = ["input", "output", "cache_read", "cache_write"].reduce(0) {
+          $0 + (row[$1] as? Int ?? 0)
+        }
+        let price = row["cost_usd"] as? Double ?? 0
+        tokens += spent
+        cost += price
+        lines.append(.init(id: number, kind: .usage, text: Self.usage(spent, price, row)))
+      } else if let kind = Line.Kind(rawValue: kind), let said = row["text"] as? String {
+        lines.append(.init(id: number, kind: kind, text: said))
+      }
+    }
+    guard let head, let at = head["at"] as? Double else { return nil }
+    id = url
+    started = Date(timeIntervalSince1970: at)
+    agent = head["agent"] as? String ?? ""
+    self.lines = lines
+    self.tokens = tokens
+    self.cost = cost
+  }
+
+  private static func usage(_ tokens: Int, _ cost: Double, _ row: [String: Any]) -> String {
+    let seconds = ((row["millis"] as? Int ?? 0) + 999) / 1000
+    let model = row["model"] as? String ?? ""
+    return "\(model) · \(seconds) с · токены \(tokens.formatted()) · ≈ $\(cost.formatted(.number.precision(.fractionLength(3))))"
+  }
+
+  /// Newest first.
+  static func all(in folder: URL, project: String) -> [SavedDialog] {
+    let home = folder.appendingPathComponent("Dialogs/\(project)", isDirectory: true)
+    let files = (try? FileManager.default.contentsOfDirectory(
+      at: home, includingPropertiesForKeys: nil)) ?? []
+    return files.filter { $0.pathExtension == "jsonl" }.compactMap(SavedDialog.init)
+      .sorted { $0.started > $1.started }
+  }
+}
+
+/// The owner reads what the agent answered and did, also after the terminal closed.
+struct DialogHistory: View {
+  let project: Project
+  let folder: URL
+  @State private var dialogs: [SavedDialog] = []
+  @State private var chosen: URL?
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack {
+        Text("Диалоги · \(project.name)").font(.headline)
+        Spacer()
+        Button("Готово") { dismiss() }.keyboardShortcut(.defaultAction)
+      }.padding(14)
+      Divider()
+      if dialogs.isEmpty {
+        ContentUnavailableView(
+          "Диалогов пока нет", systemImage: "text.bubble",
+          description: Text("Задайте вопрос в терминале проекта. Ответы сохраняются здесь."))
+      } else {
+        HStack(spacing: 0) {
+          List(dialogs, selection: $chosen) { dialog in
+            VStack(alignment: .leading, spacing: 3) {
+              Text(dialog.title).lineLimit(2).font(.callout)
+              Text(
+                "\(dialog.started.formatted(date: .abbreviated, time: .shortened)) · \(dialog.tokens.formatted()) ток."
+              ).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }.padding(.vertical, 2).tag(dialog.id)
+          }.frame(width: 250)
+          Divider()
+          if let dialog = dialogs.first(where: { $0.id == chosen }) {
+            transcript(dialog)
+          } else {
+            Spacer()
+          }
+        }
+      }
+    }
+    .frame(width: 860, height: 560)
+    .task {
+      dialogs = SavedDialog.all(in: folder, project: project.id)
+      chosen = dialogs.first?.id
+    }
+  }
+
+  private func transcript(_ dialog: SavedDialog) -> some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 8) {
+        ForEach(dialog.lines) { line in
+          switch line.kind {
+          case .question:
+            Text("› " + line.text).font(.callout.weight(.semibold)).padding(.top, 8)
+          case .step:
+            Text(line.text).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+          case .answer:
+            Text(line.text.trimmingCharacters(in: .whitespacesAndNewlines)).font(.callout)
+          case .usage:
+            Text(line.text).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+          case .ended:
+            Label(line.text, systemImage: "exclamationmark.triangle").font(.caption)
+              .foregroundStyle(.orange)
+          }
+        }
+      }
+      .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(16)
+    }
+  }
+}

@@ -232,6 +232,12 @@ final class Store: ObservableObject {
     }
     return true
   }
+  /// A project's leftovers without what already left during this inventory.
+  func weight(_ project: Project) -> Int64 {
+    let ids = index.ids(in: project)
+    return finished.isDisjoint(with: ids)
+      ? index.weights[project.id, default: 0] : index.weight(ids.subtracting(finished))
+  }
   func canSelect(_ pick: Pick) -> Bool {
     guard ownerAllows(pick) else { return false }
     if case .project(let p, let token) = pick.source {
@@ -480,6 +486,14 @@ final class Store: ObservableObject {
   func recordAgentMove(_ move: Outcome.Transfer) {
     finished.insert(move.source)
     picks.removeValue(forKey: move.source)
+    // The lists show findings by id. A finding at the moved path or inside it left with it.
+    for item in report?.findings ?? [] {
+      guard let path = item.path, path == move.source || path.hasPrefix(move.source + "/") else {
+        continue
+      }
+      finished.insert(item.id)
+      picks.removeValue(forKey: item.id)
+    }
     history.append(
       .init(
         id: move.source, name: (move.source as NSString).lastPathComponent,

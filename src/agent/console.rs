@@ -1,7 +1,9 @@
 //! The PTY opens locally. Only the first submitted question starts an agent conversation.
 mod claude;
 mod codex;
+mod journal;
 use super::{field, invalid};
+use journal::Journal;
 use serde_json::Value;
 use std::{
     fs, io,
@@ -46,8 +48,6 @@ impl Launch {
             &text(report_dir, "Недоступный путь отчёта")?,
             "--project",
             field(info, "project"),
-            "--scan",
-            field(info, "scan"),
             "--desk",
             &text(desk, "Недоступный путь выбора")?,
         ];
@@ -70,7 +70,7 @@ impl Launch {
 
 trait Provider {
     /// Answers one question in the terminal. An error says what the owner can fix.
-    fn answer(&mut self, launch: &Launch, question: &str) -> io::Result<()>;
+    fn answer(&mut self, launch: &Launch, question: &str, journal: &mut Journal) -> io::Result<()>;
 }
 
 fn printable(c: char) -> bool {
@@ -168,10 +168,14 @@ pub fn run(
         );
     }
     println!("\x1b[38;2;163;182;199mВведите вопрос о проекте и нажмите Return.\x1b[0m");
-    let mut provider: Box<dyn Provider> = match agent {
-        Agent::Claude => Box::new(claude::Claude::new(model, effort)),
-        Agent::Codex => Box::new(codex::Codex::new(model, effort)),
+    let (mut provider, name): (Box<dyn Provider>, _) = match agent {
+        Agent::Claude => {
+            claude::guard();
+            (Box::new(claude::Claude::new(model, effort)), "claude")
+        }
+        Agent::Codex => (Box::new(codex::Codex::new(model, effort)), "codex"),
     };
+    let mut journal = Journal::new(report_dir, &info, name);
     while let Some(line) = question()? {
         let q = line.trim();
         if q.is_empty() {
@@ -179,10 +183,13 @@ pub fn run(
         }
         let info = read()?;
         fs::write(desk.with_extension("started"), b"1")?;
+        journal.question(q);
         let result = Launch::prepare(desk, guide, report_dir, &info)
-            .and_then(|launch| provider.answer(&launch, q));
+            .and_then(|launch| provider.answer(&launch, q, &mut journal));
         if let Err(error) = result {
-            println!("{} Попробуйте ещё раз.", clean_text(&error.to_string()));
+            let note = format!("{} Попробуйте ещё раз.", clean_text(&error.to_string()));
+            journal.ended(&note);
+            println!("{note}");
         }
     }
     Ok(())

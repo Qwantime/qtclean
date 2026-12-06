@@ -15,20 +15,24 @@ use tempfile::TempDir;
 const STUB: &str = r#"#!/bin/bash
 printf '%s\n' "$PWD" >> "$0.starts"
 printf '%s\n' "$@" > "$0.args"
+ps -o pgid= -p $$ > "$0.group"
+ps -o pgid= -p $PPID > "$0.console-group"
 say() {
   printf '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"%s"}}}\n' "$1"
 }
 turn=0
 while IFS= read -r line; do
   turn=$((turn + 1))
+  printf '%s\n' "$line" >> "$0.asked"
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"s"}'
-  case "$line" in
+  # A restarted process gets the earlier dialog first. Only the new question counts.
+  case "${line##*Новый вопрос владельца:}" in
     *inventory*)
       say 'Смотрю'
       printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"t","name":"mcp__qtclean__inventory","input":{}}}}'
       printf '%s\n' '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"{}"}]}}'
       say "Ход $turn"
-      printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"done"}' ;;
+      printf '%s\n' '{"type":"result","subtype":"success","is_error":false,"result":"done","duration_ms":1200,"num_turns":2,"total_cost_usd":7,"model_usage_since_last_result":{"m":{"inputTokens":10,"outputTokens":20,"cacheReadInputTokens":300,"costUSD":0.004}}}' ;;
     *refuse*)
       printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}' ;;
     *vanish*)
@@ -42,7 +46,7 @@ while IFS= read -r line; do
 done
 "#;
 
-const FRESH: &str = "Следующий вопрос начнёт новый диалог.";
+const FRESH: &str = "Диалог сохранён, следующий вопрос продолжит его.";
 
 struct Terminal {
     _temp: TempDir,
@@ -123,7 +127,9 @@ fn claude_conversation_streams_survives_failures_and_restarts() {
 
     assert!(shown.contains("atlas_pg  ·  42 ГБ"), "{shown}");
     assert!(
-        shown.contains("Смотрю\n\u{1b}[38;2;163;182;199m· inventory\u{1b}[0m\nХод 1\n"),
+        shown.contains(
+            "Смотрю\n\u{1b}[38;2;163;182;199m· inventory\u{1b}[0m\nХод 1\n\u{1b}[38;2;163;182;199m2 с · токены 330 (из кэша 300) · ≈ $0.004\u{1b}[0m\n"
+        ),
         "{shown}"
     );
     // The second answer comes from the same process. Every failure starts a new one.
@@ -139,6 +145,35 @@ fn claude_conversation_streams_survives_failures_and_restarts() {
     assert!(terminal.desk.with_extension("started").exists());
 
     let text = |name: &str| fs::read_to_string(root.join(name)).unwrap();
+    // The owner can read the dialog after the terminal is gone, and every answered turn is
+    // in the usage ledger. A process started after a failure is told what was said before.
+    let dialogs = root.join("Dialogs/p");
+    let saved = fs::read_dir(&dialogs).unwrap().next().unwrap().unwrap();
+    let saved = fs::read_to_string(saved.path()).unwrap();
+    let kinds = |kind: &str| saved.matches(&format!("\"kind\":\"{kind}\"")).count();
+    assert_eq!(
+        (
+            kinds("dialog"),
+            kinds("question"),
+            kinds("usage"),
+            kinds("ended")
+        ),
+        (1, 7, 4, 3),
+        "{saved}"
+    );
+    assert!(saved.contains(r#""text":"· inventory""#) && saved.contains("Ход 2"));
+    assert_eq!(text("usage.jsonl").lines().count(), 4);
+    let asked = text("claude.asked");
+    let asked: Vec<_> = asked.lines().collect();
+    assert_eq!(asked.len(), 7);
+    assert!(!asked[1].contains("перезапущен") && !asked[4].contains("перезапущен"));
+    assert!(
+        asked[3].contains("Процесс агента был перезапущен")
+            && asked[3].contains(r"Владелец: inventory again\nАгент: Смотрю\nХод 2")
+            && asked[3].contains(r"Новый вопрос владельца:\ninventory"),
+        "{}",
+        asked[3]
+    );
     let cwd = terminal.desk.parent().unwrap().to_str().unwrap();
     assert_eq!(text("claude.starts").lines().collect::<Vec<_>>(), [cwd; 4]);
     let args = text("claude.args");
@@ -155,6 +190,11 @@ fn claude_conversation_streams_survives_failures_and_restarts() {
             "Ответ печатается в терминале как обычный текст. Пиши без разметки Markdown."
         ]
     );
+    // The agent leads its own process group, apart from the terminal's.
+    assert_ne!(
+        text("claude.group").trim(),
+        text("claude.console-group").trim()
+    );
     let servers: Value = serde_json::from_str(after("--mcp-config")).unwrap();
     let server = &servers["mcpServers"]["qtclean"];
     assert_eq!(
@@ -169,8 +209,6 @@ fn claude_conversation_streams_survives_failures_and_restarts() {
             root,
             "--project",
             "p",
-            "--scan",
-            "s",
             "--desk",
             terminal.desk
         ])
@@ -183,4 +221,46 @@ fn a_missing_claude_cli_is_explained_at_the_prompt() {
     let shown = terminal.ask(&terminal.root.join("absent"), &[], &["привет", "ещё раз"]);
     let note = "Claude Code не найден. Установите Claude Code и войдите: запустите claude в Терминале. Попробуйте ещё раз.";
     assert_eq!(shown.matches(note).count(), 2, "{shown}");
+}
+
+/// Ctrl-C at the prompt, where no answer is running, must not end the console: the screen
+/// with the last answer would go with it.
+#[test]
+fn an_interrupt_at_the_idle_prompt_leaves_the_console_running() {
+    use std::io::{BufRead, BufReader, Read};
+    let terminal = Terminal::new();
+    let stub = terminal.root.join("claude");
+    fs::write(&stub, STUB).unwrap();
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut console = Command::new(env!("CARGO_BIN_EXE_qtclean"))
+        .args(["project-console", "--parent", "0", "--desk"])
+        .arg(&terminal.desk)
+        .arg("--guide")
+        .arg(terminal.root.join("guide.md"))
+        .arg("--report-dir")
+        .arg(&terminal.root)
+        .env("HOME", &terminal.root)
+        .env("QTCLEAN_CLAUDE", &stub)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut screen = BufReader::new(console.stdout.take().unwrap());
+    let mut line = String::new();
+    while !line.contains("Введите вопрос") {
+        line.clear();
+        assert!(screen.read_line(&mut line).unwrap() > 0);
+    }
+    for _ in 0..2 {
+        unsafe { libc::kill(console.id() as i32, libc::SIGINT) };
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    let mut typed = console.stdin.take().unwrap();
+    typed.write_all("inventory\n".as_bytes()).unwrap();
+    drop(typed);
+    let mut rest = String::new();
+    screen.read_to_string(&mut rest).unwrap();
+    assert!(console.wait().unwrap().success());
+    assert!(rest.contains("Ход 1"), "{rest}");
 }

@@ -244,14 +244,7 @@ struct InventoryIndex {
       let ids = Set(project.links.map(\.findingId))
       memberships[project.id] = ids
       for id in ids { owners[id, default: []].append(project) }
-      let rows = ids.compactMap { items[$0] }
-      let folders = rows.compactMap(\.path)
-      weights[project.id] = rows.reduce(0) { sum, row in
-        let nested = row.path.map { path in
-          folders.contains { path != $0 && path.hasPrefix($0 + "/") }
-        }
-        return nested == true ? sum : sum + (row.bytes ?? 0)
-      }
+      weights[project.id] = weight(ids)
     }
     projects = unsorted.sorted {
       let a = weights[$0.id, default: 0]
@@ -260,6 +253,16 @@ struct InventoryIndex {
     }
   }
   func ids(in project: Project) -> Set<String> { memberships[project.id] ?? [] }
+  func weight(_ ids: Set<String>) -> Int64 {
+    let rows = ids.compactMap { items[$0] }
+    let folders = rows.compactMap(\.path)
+    return rows.reduce(0) { sum, row in
+      let nested = row.path.map { path in
+        folders.contains { path != $0 && path.hasPrefix($0 + "/") }
+      }
+      return nested == true ? sum : sum + (row.bytes ?? 0)
+    }
+  }
   func related(to item: Finding) -> [Finding] {
     let children =
       item.rule == "docker-vm"

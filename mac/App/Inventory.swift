@@ -313,7 +313,7 @@ struct Inventory: View {
           ) { p in
             navRow(
               p.name, icon: "folder", to: .project(p.id), tip: p.shortPath,
-              weight: store.index.weights[p.id])
+              weight: store.weight(p))
           }
           if projects.isEmpty {
             Text("После полной проверки").font(.caption).foregroundStyle(.secondary).padding(9)

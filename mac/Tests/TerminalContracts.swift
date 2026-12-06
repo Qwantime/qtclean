@@ -111,10 +111,49 @@ func testProjectTerminalAndChoices(folder: URL, live: Bool) async throws {
     print(
       "The live embedded agent returned the synthetic filename and selected leaf through project MCP.")
   }
+  // A new inventory refreshes the desk. The terminal and its dialog stay.
+  store.report = Report(
+    schema: 1, revision: "test", scanId: "s2", scannedAt: 1_750_000_100,
+    findings: [build, deps, volume], warnings: [], projects: [p])
+  await store.terminals.activate(p, store: store)
+  precondition(store.terminals.current?.socket == slot.socket)
+  var deskScan: String?
+  for _ in 0..<30 where deskScan != "s2" {
+    try await Task.sleep(for: .milliseconds(50))
+    let desk = try JSONSerialization.jsonObject(
+      with: Data(contentsOf: slot.dir.appendingPathComponent("desk.json")))
+    deskScan = (desk as? [String: Any])?["scan"] as? String
+  }
+  precondition(deskScan == "s2", "Терминал не получил новую проверку")
+  func press(_ typed: String, plain: String, code: UInt16) {
+    let key = NSEvent.keyEvent(
+      with: .keyDown, location: .zero, modifierFlags: [.control], timestamp: 0,
+      windowNumber: terminalWindow.windowNumber, context: nil, characters: typed,
+      charactersIgnoringModifiers: plain, isARepeat: false, keyCode: code)!
+    native.view.keyDown(with: key)
+  }
+  // Ctrl-C at the idle prompt used to end the console and take the screen with the answer.
+  press("\u{03}", plain: "c", code: 8)
+  try await Task.sleep(for: .milliseconds(700))
+  precondition(
+    store.terminals.problem == nil && native.attached, "Ctrl-C на пустой строке завершил терминал")
+  // The program ends (Ctrl-D). Its last screen stays under a notice that offers a new dialog.
+  press("\u{04}", plain: "d", code: 2)
+  for _ in 0..<50 where store.terminals.problem == nil {
+    try await Task.sleep(for: .milliseconds(100))
+  }
+  precondition(store.terminals.problem == "Сессия завершена")
+  precondition(
+    store.terminals.current?.socket == slot.socket && native.screenText.contains("atlas_pg"),
+    "Экран пропал вместе с программой")
   try await NativeContracts.render(
     Inventory(store: store, destination: .project(p.id)),
     to: folder.appendingPathComponent("project-terminal.png"), appearance: .darkAqua,
     size: NSSize(width: 1160, height: 740))
+  await store.terminals.restart(p, store: store)
+  precondition(
+    store.terminals.problem == nil && store.terminals.current != nil
+      && store.terminals.current?.socket != slot.socket, "Новый диалог не открылся")
   store.terminals.closeAll()
   for _ in 0..<20 where fm.fileExists(atPath: slot.socket) {
     try await Task.sleep(for: .milliseconds(100))
