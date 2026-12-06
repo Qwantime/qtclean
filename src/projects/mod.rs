@@ -1,3 +1,5 @@
+#[cfg(unix)]
+pub mod files;
 pub(crate) mod libraries;
 pub mod owner;
 pub mod retire;

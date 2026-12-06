@@ -7,6 +7,8 @@ mod docker;
 mod host;
 pub mod model;
 mod projects;
+#[cfg(unix)]
+pub use projects::files;
 pub use projects::{owner, retire, scope, tails};
 pub mod scan;
 pub mod timeline;

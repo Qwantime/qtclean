@@ -65,6 +65,37 @@ enum Commands {
     },
     /// Find leftovers named after a project in standard per-user locations.
     Tails(ProjectScope),
+    /// The largest files under the given folders. Application data, bundles and Git
+    /// internals are not searched.
+    Large {
+        #[arg(long, required = true)]
+        root: Vec<PathBuf>,
+        #[arg(long, default_value_t = 50)]
+        min_mb: u64,
+        #[arg(long, default_value_t = 500)]
+        limit: usize,
+    },
+    /// Files with identical content under the given folders, proven by SHA-256.
+    Duplicates {
+        #[arg(long, required = true)]
+        root: Vec<PathBuf>,
+        #[arg(long, default_value_t = 1)]
+        min_mb: u64,
+        #[arg(long, default_value_t = 300)]
+        limit: usize,
+    },
+    /// Check whether the owner's own files can move to the Trash.
+    FilePreview {
+        #[arg(long, required = true)]
+        path: Vec<PathBuf>,
+    },
+    /// Recheck one of the owner's own files and move it to the native Trash.
+    RecycleFile {
+        #[arg(long)]
+        path: PathBuf,
+        #[arg(long)]
+        confirm: String,
+    },
     /// Inspect backup file metadata and prove identical sibling archives locally.
     InspectBackups {
         #[arg(long)]
@@ -281,6 +312,30 @@ fn run() -> io::Result<()> {
             unlock,
             &confirm,
         )?),
+        Commands::Large {
+            root,
+            min_mb,
+            limit,
+        } => print(&qtclean::files::large(
+            &home,
+            &root,
+            min_mb * 1_000_000,
+            limit,
+        )),
+        Commands::Duplicates {
+            root,
+            min_mb,
+            limit,
+        } => print(&qtclean::files::duplicates(
+            &home,
+            &root,
+            min_mb * 1_000_000,
+            limit,
+        )),
+        Commands::FilePreview { path } => print(&qtclean::files::preview(&home, &path)?),
+        Commands::RecycleFile { path, confirm } => {
+            print(&qtclean::files::recycle(&home, &path, &confirm)?)
+        }
         Commands::Tails(s) => print(&qtclean::owner::tails(
             &s.report, &s.scan, &s.project, &home,
         )?),

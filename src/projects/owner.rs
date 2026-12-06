@@ -123,6 +123,14 @@ fn is_tracked(tracked: &HashSet<(u64, u64)>, path: &Path) -> bool {
     identity(path).is_none_or(|id| tracked.contains(&id))
 }
 
+/// Whether Git tracks this very entry. Outside a repository nothing is tracked.
+pub(crate) fn tracked(path: &Path) -> io::Result<bool> {
+    let Some(parent) = path.parent() else {
+        return Ok(false);
+    };
+    Ok(tracked_children(parent)?.is_some_and(|ids| is_tracked(&ids, path)))
+}
+
 /// A Git directory under any name, such as the `.bare` of a worktree layout.
 fn git_directory(dir: &Path) -> bool {
     dir.join("HEAD").is_file() && dir.join("objects").is_dir() && dir.join("refs").is_dir()
