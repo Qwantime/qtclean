@@ -40,13 +40,16 @@ struct QtCleanApp: App {
                     if url.scheme == "qtclean", url.host == "inventory" { NSApp.activate(ignoringOtherApps: true) }
                 }
         }
+        // The top bar of the window stands where the title bar was.
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1160, height: 740)
         .commands {
             CommandMenu("Проверка") {
-                Button("Проверить Mac") { store.scan() }.keyboardShortcut("r").disabled(store.busy != nil)
-                Button("Область проверки…") { store.scope() }.disabled(store.busy != nil)
+                Button("Проверить Mac") { store.quick = false; store.scan() }.keyboardShortcut("r").disabled(store.busy != nil)
+                Button("Быстрая сводка") { store.quick = true; store.scan() }.disabled(store.busy != nil)
             }
         }
+        Settings { SettingsView(store: store) }
         MenuBarExtra("QtClean", systemImage: "externaldrive.badge.checkmark") { MenuContents(store: store) }
     }
 }
@@ -55,7 +58,7 @@ private struct MenuContents: View {
     @Environment(\.openWindow) private var open
     var body: some View {
         if let report = store.report {
-            Text("Последняя проверка: \(report.date.formatted(date: .abbreviated, time: .shortened))")
+            Text("Последняя проверка: \(report.date.stamp)")
             Text("Находок: \(report.findings.count)")
             Divider()
         }

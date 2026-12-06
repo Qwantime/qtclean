@@ -287,13 +287,11 @@ final class ProjectTerminals: ObservableObject {
     }
   }
 
+  /// The terminal is an inset of the same water and speaks in the theme's signals.
   private static let theme: [String: Any] = [
-    "foreground": "#E5EFF7", "background": "#162537", "cursor": "#88D2E7",
-    "cursor_text": "#162537", "selection_background": "#385674", "selection_foreground": "#F0F6FC",
-    "palette": [
-      "#162537", "#F38D90", "#86CFAC", "#E6C183", "#82B6FA", "#C5A2E3", "#88D2E7", "#DFEAF1",
-      "#849BAF", "#FFADAB", "#A3E8C2", "#F6D9A7", "#A4C9FF", "#E0C2F9", "#B0ECF8", "#FFFFFF",
-    ],
+    "foreground": Theme.foam.web, "background": Theme.trench.web, "cursor": Theme.current.web,
+    "cursor_text": Theme.trench.web, "selection_background": Theme.crest.web,
+    "selection_foreground": Theme.foam.web, "palette": Theme.ansi.map(\.web),
     "font_family": "Menlo", "font_size": 13, "line_height": 1.12, "cursor_style": "bar",
     "cursor_blink": false, "padding_x": 15, "padding_y": 8, "opacity": 1.0, "blur": 0,
   ]

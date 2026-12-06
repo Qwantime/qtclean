@@ -39,156 +39,62 @@ struct ProjectProposalView: View {
       )
     }
     ScrollView {
-      VStack(alignment: .leading, spacing: 20) {
-        VStack(alignment: .leading, spacing: 11) {
-          HStack {
-            Label("Предложение очистки", systemImage: "checklist").font(.headline).foregroundStyle(
-              Surface.teal)
-            Spacer()
-            Button("Найти ещё с \(AgentClient.name)…") { store.prepareAgent(project: project) }.disabled(
-              store.busy != nil)
-          }
-          if let offer {
-            Text(fits.isEmpty ? "Нет готовых действий" : Finding.format(total))
-              .font(.system(size: 32, weight: .semibold, design: .rounded)).monospacedDigit()
-            if fits.isEmpty {
-              Text(
-                offer.issues.isEmpty
-                  ? "Ядро не нашло объектов для точечной очистки по выбранным правилам."
-                  : "Готовых действий пока нет. Ниже указано, что требует разбора."
-              ).foregroundStyle(.secondary)
-            } else {
-              HStack(spacing: 14) {
-                InventoryControl(
-                  kind: .proposal(fits.allSatisfy { store.picks[$0.id] != nil }),
-                  title: fits.allSatisfy { store.picks[$0.id] != nil }
-                    ? "Снять выбор" : "Выбрать предложение", identifier: "choose-proposal",
-                  enabled: store.busy == nil
-                ) { store.toggleAll(fits) }
-                Text("\(fits.count) \(numberWord(fits.count,"объект","объекта","объектов"))")
-                  .foregroundStyle(.secondary)
-              }
-            }
-          } else if let error {
-            Text(error).foregroundStyle(.secondary)
-          } else {
-            HStack {
-              ProgressView().controlSize(.small)
-              Text("Проверяем сигнатуры и поколения файлов…")
-            }.foregroundStyle(.secondary)
-          }
-        }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
-          .background(Surface.teal.opacity(0.075), in: RoundedRectangle(cornerRadius: 12))
+      VStack(alignment: .leading, spacing: Theme.Fathom.four) {
+        summary(fits, total: total)
         ForEach(groups, id: \.key) { group in
-          if let item = store.index.items[group.key] {
-            VStack(alignment: .leading, spacing: 6) {
-              HStack {
-                Button {
-                  withAnimation(reduceMotion ? nil : .smooth(duration: 0.2)) {
-                    if !expanded.insert(group.key).inserted { expanded.remove(group.key) }
-                  }
-                } label: {
-                  HStack {
-                    Image(
-                      systemName: expanded.contains(group.key) ? "chevron.down" : "chevron.right"
-                    ).frame(width: 13)
-                    Text(item.title).fontWeight(.semibold)
-                    Text(String(group.value.count)).foregroundStyle(.secondary)
-                  }
-                }.buttonStyle(.plain)
-                Spacer()
-                Text(Finding.format(group.value.compactMap(\.pick.bytes).reduce(0, +)))
-                  .monospacedDigit()
-                Button {
-                  inspect(item)
-                } label: {
-                  Image(systemName: "info.circle")
-                }.buttonStyle(.plain).accessibilityLabel("Разобрать " + item.title)
-              }
-              if let first = group.value.first {
-                Text(first.reason).font(.callout).foregroundStyle(.secondary).lineLimit(2).padding(
-                  .leading, 21)
-              }
-              if expanded.contains(group.key) {
-                HStack {
-                  Spacer()
-                  OrderPicker(order: $order)
-                }
-                ForEach(
-                  group.value.sorted {
-                    order.before(date($0), date($1), $0.pick.bytes, $1.pick.bytes, $0.id, $1.id)
-                  }
-                ) { option in
-                  HStack {
-                    InventoryControl(
-                      kind: .checkbox(store.picks[option.id] != nil),
-                      title: "Выбрать " + option.pick.name, identifier: "choose-" + option.id,
-                      enabled: store.busy == nil
-                    ) { store.toggle(option.pick) }
-                    VStack(alignment: .leading) {
-                      Text(option.pick.name).lineLimit(2)
-                      Text(Assessment.date(date(option))).font(.caption).foregroundStyle(.secondary)
-                      Text(option.pick.detail).font(.caption).foregroundStyle(.secondary).lineLimit(
-                        1
-                      ).truncationMode(.middle)
-                    }
-                    Spacer()
-                    Text(option.pick.bytes.map(Finding.format) ?? "—").monospacedDigit()
-                  }.padding(.vertical, 3)
-                }.padding(.leading, 20)
-              }
-            }
-            Divider()
-          }
+          if let item = store.index.items[group.key] { section(item, group.value) }
         }
         if !docker.isEmpty {
           VStack(alignment: .leading, spacing: 6) {
             HStack {
-              Label("Docker проекта", systemImage: "square.3.layers.3d").font(.headline)
+              Label("Docker проекта", systemImage: Category.docker.icon).font(Theme.lead)
               Spacer()
-              Button("Проверить с \(AgentClient.name)") { store.prepareAgent(project: project, dockerOnly: true) }
-                .disabled(store.busy != nil)
+              Button("Проверить с \(AgentClient.name)") {
+                store.prepareAgent(project: project, dockerOnly: true)
+              }
+              .buttonStyle(.quiet).disabled(store.busy != nil)
             }
             let volumes = docker.filter { $0.rule == "docker-volume" }
             let shared = docker.filter { (store.index.owners[$0.id]?.count ?? 0) > 1 }
             Text("\(docker.count) связей · томов \(volumes.count) · общих объектов \(shared.count)")
-              .foregroundStyle(.secondary)
+              .font(Theme.body).foregroundStyle(Theme.spray)
             if let largest = volumes.max(by: { ($0.bytes ?? 0) < ($1.bytes ?? 0) }) {
               Button {
                 inspect(largest)
               } label: {
                 Label(largest.title + "  ·  " + largest.size, systemImage: "externaldrive")
-              }.buttonStyle(.link)
+              }.buttonStyle(.inline)
             }
           }
-          Divider()
+          Seam()
         }
         if let issue = offer?.issues.first {
-          Label(issue, systemImage: "info.circle").font(.callout).foregroundStyle(.secondary)
+          Label(issue, systemImage: "info.circle").font(Theme.body).foregroundStyle(Theme.spray)
         }
         HStack {
           Label("Связи и рабочие данные", systemImage: "point.3.connected.trianglepath.dotted")
-            .font(.headline)
+            .font(Theme.lead)
           Spacer()
-          Button("Посмотреть \(linked.count)") { links() }
+          Button("Посмотреть \(linked.count)") { links() }.buttonStyle(.quiet)
         }
         if let item = linked.first(where: { $0.hasBackupInventory }) {
           Button {
             inspect(item)
           } label: {
             Label("Разобрать резервные копии · " + item.size, systemImage: "doc.on.doc")
-          }.buttonStyle(.link)
+          }.buttonStyle(.inline)
         }
-        Divider()
+        Seam()
         VStack(alignment: .leading, spacing: 5) {
           HStack {
-            Label("Проект целиком", systemImage: "folder").font(.headline)
+            Label("Проект целиком", systemImage: "folder").font(Theme.lead)
             Spacer()
             if let chosen = store.picks["project/" + project.id] {
-              Button("Снять выбор папки") { store.toggle(chosen) }.disabled(store.busy != nil)
+              Button("Снять выбор папки") { store.toggle(chosen) }.buttonStyle(.quiet)
+                .disabled(store.busy != nil)
             } else {
-              Button("Проверить и выбрать") { store.checkRoot(project) }.disabled(
-                store.busy != nil || store.projectHasHold(project))
+              Button("Проверить и выбрать") { store.checkRoot(project) }.buttonStyle(.quiet)
+                .disabled(store.busy != nil || store.projectHasHold(project))
             }
           }
           Text(
@@ -197,10 +103,10 @@ struct ProjectProposalView: View {
               : store.rootPreviews[project.id]?.reason
                 ?? "Проверить возможность переместить основную папку в Корзину."
           )
-          .font(.callout).foregroundStyle(.secondary)
+          .font(Theme.body).foregroundStyle(Theme.spray)
         }
-      }.padding(.horizontal, 24).padding(.vertical, 10).padding(.bottom, 20).frame(
-        maxWidth: 1040, alignment: .leading)
+      }.padding(.horizontal, Theme.Fathom.six).padding(.vertical, Theme.Fathom.four)
+        .padding(.bottom, 20).frame(maxWidth: 1040, alignment: .leading)
     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .task(id: "\(project.id)/\(store.report?.scanId ?? "")/\(store.days)") {
         error = nil
@@ -208,6 +114,113 @@ struct ProjectProposalView: View {
           self.error = error.localizedDescription
         }
       }
+  }
+  /// What the engine suggests for the whole project and the one press that selects it.
+  private func summary(_ fits: [Pick], total: Int64) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack {
+        SectionLabel("Предложение очистки")
+        Spacer()
+        Button("Найти ещё с \(AgentClient.name)…") { store.prepareAgent(project: project) }
+          .buttonStyle(.quiet).disabled(store.busy != nil)
+      }
+      if let offer {
+        if fits.isEmpty {
+          Text("Нет готовых действий").font(Theme.heading)
+          Text(
+            offer.issues.isEmpty
+              ? "Ядро не нашло объектов для точечной очистки по выбранным правилам."
+              : "Готовых действий пока нет. Ниже указано, что требует разбора."
+          ).font(Theme.body).foregroundStyle(Theme.spray)
+        } else {
+          Sounding(bytes: total, size: 34, tint: Theme.shell)
+          HStack(spacing: 14) {
+            InventoryControl(
+              kind: .proposal(fits.allSatisfy { store.picks[$0.id] != nil }),
+              title: fits.allSatisfy { store.picks[$0.id] != nil }
+                ? "Снять выбор" : "Выбрать предложение", identifier: "choose-proposal",
+              enabled: store.busy == nil
+            ) { store.toggleAll(fits) }
+            .fixedSize()
+            Text("\(fits.count) \(numberWord(fits.count,"объект","объекта","объектов"))")
+              .font(Theme.body).foregroundStyle(Theme.spray)
+          }
+        }
+      } else if let error {
+        Text(error).font(Theme.body).foregroundStyle(Theme.spray)
+      } else {
+        HStack {
+          ProgressView().controlSize(.small)
+          Text("Проверяем сигнатуры и поколения файлов…")
+        }.font(Theme.body).foregroundStyle(Theme.spray)
+      }
+    }.padding(Theme.Fathom.four).frame(maxWidth: .infinity, alignment: .leading)
+      .background(Theme.swell.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Radius.slab))
+      .overlay { RoundedRectangle(cornerRadius: Theme.Radius.slab).strokeBorder(Theme.rim) }
+  }
+  /// The suggestions under one finding: its reason, and each object when unfolded.
+  private func section(_ item: Finding, _ options: [OfferItem]) -> some View {
+    let open = expanded.contains(item.id)
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack {
+        Button {
+          withAnimation(reduceMotion ? nil : Theme.Motion.ebb) {
+            if !expanded.insert(item.id).inserted { expanded.remove(item.id) }
+          }
+        } label: {
+          HStack(spacing: Theme.Fathom.two) {
+            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+              .foregroundStyle(Theme.mist).rotationEffect(.degrees(open ? 90 : 0)).frame(width: 13)
+            Text(item.title).font(Theme.strong)
+            Text(String(options.count)).font(Theme.sounding(11, .medium))
+              .foregroundStyle(Theme.mist)
+          }
+          .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        Spacer()
+        Text(Finding.format(options.compactMap(\.pick.bytes).reduce(0, +)))
+          .font(Theme.sounding(13))
+        Button {
+          inspect(item)
+        } label: {
+          Image(systemName: "info.circle")
+        }.buttonStyle(.icon).accessibilityLabel("Разобрать " + item.title)
+      }
+      if let first = options.first {
+        Text(first.reason).font(Theme.body).foregroundStyle(Theme.spray).lineLimit(2)
+          .padding(.leading, 21)
+      }
+      if open {
+        HStack {
+          Spacer()
+          OrderPicker(order: $order)
+        }
+        ForEach(
+          options.sorted {
+            order.before(date($0), date($1), $0.pick.bytes, $1.pick.bytes, $0.id, $1.id)
+          }
+        ) { option in
+          HStack(spacing: Theme.Fathom.two) {
+            InventoryControl(
+              kind: .checkbox(store.picks[option.id] != nil),
+              title: "Выбрать " + option.pick.name, identifier: "choose-" + option.id,
+              enabled: store.busy == nil
+            ) { store.toggle(option.pick) }
+            .fixedSize()
+            VStack(alignment: .leading, spacing: 2) {
+              Text(option.pick.name).font(Theme.body).lineLimit(2)
+              Text(option.pick.detail).font(Theme.note).foregroundStyle(Theme.mist).lineLimit(1)
+                .truncationMode(.middle)
+            }
+            Spacer()
+            Measure(size: option.pick.bytes.map(Finding.format) ?? "—", date: date(option))
+          }
+          .padding(.horizontal, Theme.Fathom.two).frame(minHeight: 40)
+          .rowGround(chosen: store.picks[option.id] != nil)
+        }.padding(.leading, 13)
+      }
+      Seam()
+    }
   }
 }
 
@@ -232,39 +245,45 @@ struct ProjectDockerList: View {
       return (p, rows, volumes.compactMap(\.bytes).reduce(0, +))
     }.sorted { ($0.2, $0.0.path) > ($1.2, $1.0.path) }
     ScrollView {
-      VStack(alignment: .leading, spacing: 12) {
-        Text("Ресурсы по проектам").font(.title2.weight(.semibold))
+      VStack(alignment: .leading, spacing: 0) {
+        SectionLabel("Ресурсы по проектам").padding(.horizontal, Theme.Fathom.two)
         Text(
           "Откройте проект, чтобы проверить его ресурсы с \(AgentClient.name). Объём справа учитывает только собственные тома проекта."
-        ).foregroundStyle(.secondary)
+        ).font(Theme.body).foregroundStyle(Theme.spray).padding(.top, Theme.Fathom.one)
+          .padding(.bottom, Theme.Fathom.two).padding(.horizontal, Theme.Fathom.two)
         ForEach(groups, id: \.0.id) { group in
           Button {
             open(group.0)
           } label: {
-            HStack(spacing: 12) {
-              Image(systemName: "folder").foregroundStyle(Surface.teal)
-              VStack(alignment: .leading, spacing: 3) {
-                Text(group.0.name).font(.headline)
-                Text(group.0.shortPath + " · связей \(group.1.count)").font(.caption)
-                  .foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+              Tile(icon: "folder", tint: Category.workspace.tone)
+              VStack(alignment: .leading, spacing: 2) {
+                Text(group.0.name).font(Theme.strong)
+                Text(group.0.shortPath + " · связей \(group.1.count)").font(Theme.note)
+                  .foregroundStyle(Theme.mist).lineLimit(1).truncationMode(.middle)
               }
               Spacer()
-              Text(Finding.format(group.2)).monospacedDigit()
-              Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6).contentShape(
-              Rectangle())
-          }.buttonStyle(.plain)
-          Divider()
+              Text(Finding.format(group.2)).font(Theme.sounding(13))
+              Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(Theme.murk)
+            }
+            .padding(.horizontal, Theme.Fathom.two).frame(minHeight: Theme.Size.row)
+            .contentShape(Rectangle())
+          }.buttonStyle(.plain).rowGround()
+          Seam().padding(.leading, 46)
         }
         if groups.isEmpty {
-          Text("Подтверждённых привязок к проектам в отчёте нет.").foregroundStyle(.secondary)
+          Text("Подтверждённых привязок к проектам в отчёте нет.").font(Theme.body)
+            .foregroundStyle(Theme.mist).padding(.vertical, Theme.Fathom.two)
         }
-        Label("Общие между проектами · \(shared.count)", systemImage: "person.2").font(.headline)
-        Label("Без подтверждённого проекта · \(unowned.count)", systemImage: "link.badge.plus")
-          .font(.headline)
-        Text("Эти объекты доступны в техническом составе.").font(.callout).foregroundStyle(
-          .secondary)
-      }.padding(.horizontal, 24).padding(.vertical, 12)
+        VStack(alignment: .leading, spacing: 6) {
+          Label("Общие между проектами · \(shared.count)", systemImage: "person.2")
+          Label("Без подтверждённого проекта · \(unowned.count)", systemImage: "link.badge.plus")
+          Text("Эти объекты доступны в техническом составе.").font(Theme.note)
+            .foregroundStyle(Theme.mist)
+        }
+        .font(Theme.strong).padding(.top, Theme.Fathom.four).padding(.horizontal, Theme.Fathom.two)
+      }.padding(.horizontal, Theme.Fathom.four).padding(.vertical, Theme.Fathom.three)
     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
   }
 }

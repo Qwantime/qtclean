@@ -22,22 +22,22 @@ struct OwnerControl: View {
           kind: .checkbox(selected), title: "Выбрать " + name, identifier: "choose-" + path,
           enabled: store.busy == nil
         ) {
-          withAnimation(reduce ? nil : .snappy(duration: 0.22)) { store.toggle(pick) }
+          withAnimation(reduce ? nil : Theme.Motion.hover) { store.toggle(pick) }
         }
         .fixedSize()
       } else if let option, option.locked, option.token == nil {
         Button {
           asking = true
         } label: {
-          Image(systemName: "lock.fill").font(.system(size: 12))
+          Image(systemName: "lock.fill").font(.system(size: 11))
         }
-        .buttonStyle(.plain).foregroundStyle(.secondary).disabled(store.busy != nil)
+        .buttonStyle(.plain).foregroundStyle(Theme.spray).disabled(store.busy != nil)
         .help("Защищённые данные. Нажмите, чтобы снять замок с этого объекта.")
         .accessibilityLabel("Снять замок с " + name)
         .popover(isPresented: $asking, arrowEdge: .bottom) { unlockPrompt(option) }
       } else {
         Image(systemName: option == nil ? "circle.dotted" : "minus.circle")
-          .font(.system(size: 12)).foregroundStyle(.tertiary)
+          .font(.system(size: 11)).foregroundStyle(Theme.murk)
           .help(
             option == nil
               ? "Проверяем варианты…"
@@ -49,25 +49,27 @@ struct OwnerControl: View {
 
   private func unlockPrompt(_ option: OwnerOption) -> some View {
     VStack(alignment: .leading, spacing: 10) {
-      Label("Снять замок с «\(name)»?", systemImage: "lock.open").font(.headline)
+      Label("Снять замок с «\(name)»?", systemImage: "lock.open").font(Theme.lead)
       Text(
         "Здесь лежат данные, которые приложение бережёт: копии, базы или материалы восстановления. После снятия замка объект можно выбрать и отправить в Корзину. Замок снимается только с него."
       )
-      .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      .font(Theme.body).foregroundStyle(Theme.spray).fixedSize(horizontal: false, vertical: true)
       ForEach(option.cautions, id: \.self) { note in
-        Label(note, systemImage: "exclamationmark.triangle").font(.caption)
-          .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        Label(note, systemImage: "exclamationmark.triangle").font(Theme.note)
+          .foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
       }
       HStack {
         Spacer()
-        Button("Оставить под замком") { asking = false }.keyboardShortcut(.cancelAction)
+        Button("Оставить под замком") { asking = false }.buttonStyle(.quiet)
+          .keyboardShortcut(.cancelAction)
         Button("Снять замок") {
           asking = false
           store.unlock(path)
         }
+        .buttonStyle(.quiet)
       }
     }
-    .padding(16).frame(width: 340)
+    .padding(Theme.Fathom.four).frame(width: 340).popoverGround()
   }
 }
 
@@ -76,11 +78,13 @@ private struct CautionMark: View {
   let option: OwnerOption?
   var body: some View {
     if let option, option.token != nil, option.locked {
-      Label("Замок снят", systemImage: "lock.open").labelStyle(.iconOnly).font(.caption2)
-        .foregroundStyle(.orange).help("Замок снят вами для этого объекта.")
+      Label("Замок снят", systemImage: "lock.open").labelStyle(.iconOnly)
+        .font(.system(size: 10)).foregroundStyle(Theme.amber)
+        .help("Замок снят вами для этого объекта.")
     }
     if let notes = option?.cautions, !notes.isEmpty {
-      Image(systemName: "exclamationmark.triangle").font(.caption2).foregroundStyle(.orange)
+      Image(systemName: "exclamationmark.triangle").font(.system(size: 10))
+        .foregroundStyle(Theme.amber)
         .help(notes.joined(separator: "\n")).accessibilityLabel(notes.joined(separator: ". "))
     }
   }
@@ -103,53 +107,50 @@ struct OwnerFolder: View {
     let folder = FileManager.default.fileExists(atPath: path, isDirectory: &directory)
       && directory.boolValue
     let open = folder && unfolded.contains(path)
+    let chosen = store.picks[path] != nil
     VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 8) {
+      HStack(spacing: Theme.Fathom.two) {
         OwnerControl(store: store, parent: item, path: path, name: item.title, bytes: item.bytes)
         Button {
           guard folder else { return inspect() }
-          withAnimation(reduce ? nil : .smooth(duration: 0.24)) {
+          withAnimation(reduce ? nil : Theme.Motion.ebb) {
             unfolded.formSymmetricDifference([path])
           }
         } label: {
           HStack(spacing: 10) {
-            Image(systemName: item.group.icon).font(.system(size: 13, weight: .medium))
-              .foregroundStyle(Surface.tone(item.group)).frame(width: 28, height: 28)
-              .background(
-                Surface.tone(item.group).opacity(0.12), in: RoundedRectangle(cornerRadius: 7))
-            VStack(alignment: .leading, spacing: 3) {
-              HStack(spacing: 5) {
-                Text(item.title).font(.body.weight(.medium)).lineLimit(1).truncationMode(.middle)
+            Tile(icon: item.group.icon, tint: item.group.tone)
+            VStack(alignment: .leading, spacing: 2) {
+              HStack(spacing: 6) {
+                Text(item.title).font(Theme.strong).lineLimit(1).truncationMode(.middle)
                 CautionMark(option: store.ownerOptions[path])
                 if let mark = store.notebook.entries[item.id]?.mark {
-                  Label(mark.label, systemImage: mark.icon).font(.caption)
-                    .foregroundStyle(mark.tint)
+                  Label(mark.label, systemImage: mark.icon).font(Theme.label)
+                    .foregroundStyle(mark.tint).lineLimit(1)
                 }
               }
-              Text(relation ?? item.shortPath ?? item.group.label).font(.caption)
-                .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+              Text(relation ?? item.shortPath ?? item.group.label).font(Theme.note)
+                .foregroundStyle(chosen ? Theme.spray : Theme.mist).lineLimit(1)
+                .truncationMode(.middle)
             }
             Spacer(minLength: 6)
-            Text(store.finished.contains(path) ? "В Корзине" : item.size)
-              .font(.callout.monospacedDigit().weight(.medium)).lineLimit(1)
-            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
-              .foregroundStyle(.tertiary).rotationEffect(.degrees(open ? 90 : 0))
-              .opacity(folder ? 1 : 0)
+            Measure(
+              size: store.finished.contains(path) ? "В Корзине" : item.size,
+              date: store.assessment(item)?.at)
+            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+              .foregroundStyle(Theme.murk).rotationEffect(.degrees(open ? 90 : 0))
+              .opacity(folder ? 1 : 0).frame(width: 10)
           }
           .contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(store.finished.contains(path))
         .accessibilityLabel(item.title + ", " + item.size)
         .accessibilityHint(folder ? (open ? "Свернуть состав" : "Показать состав") : "Сведения")
-        Button(action: inspect) {
-          Image(systemName: "info.circle").foregroundStyle(.secondary)
-        }
-        .buttonStyle(.plain).help("Основания и связи").accessibilityLabel("Сведения о " + item.title)
+        Button(action: inspect) { Image(systemName: "info.circle") }
+          .buttonStyle(.icon).help("Основания и связи")
+          .accessibilityLabel("Сведения о " + item.title)
       }
-      .padding(.horizontal, 7).padding(.vertical, 7)
-      .background(
-        store.picks[path] != nil ? Surface.teal.opacity(0.13) : .clear,
-        in: RoundedRectangle(cornerRadius: 7))
+      .padding(.horizontal, Theme.Fathom.two).frame(minHeight: Theme.Size.row)
+      .rowGround(chosen: chosen)
       if open && !store.finished.contains(path) {
         FolderContents(
           store: store, parent: item, path: path, depth: 1, unfolded: $unfolded
@@ -182,36 +183,35 @@ struct FolderContents: View {
           FolderEntryRow(
             store: store, parent: parent, entry: entry, depth: depth, unfolded: $unfolded
           )
-            .transition(
-              .asymmetric(
-                insertion: .opacity, removal: .opacity.combined(with: .move(edge: .leading))))
+          .transition(
+            reduce ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
         }
         if rows.isEmpty { note("Папка пуста.") }
         if listing.limited { note("Показаны первые 2000 объектов.") }
       } else if let issue {
-        HStack(spacing: 8) {
-          Text(issue).font(.caption).foregroundStyle(.secondary)
+        HStack(spacing: Theme.Fathom.two) {
+          Text(issue).font(Theme.note).foregroundStyle(Theme.spray)
           Button("Повторить") {
             self.issue = nil
             Task { await load(reload: true) }
           }
-          .buttonStyle(.link).font(.caption)
+          .buttonStyle(.inline).font(Theme.note)
         }
         .padding(.vertical, 7).padding(.leading, indent)
       } else {
-        HStack(spacing: 8) {
+        HStack(spacing: Theme.Fathom.two) {
           ProgressView().controlSize(.small)
-          Text("Считаем размеры…").font(.caption).foregroundStyle(.secondary)
+          Text("Считаем размеры…").font(Theme.note).foregroundStyle(Theme.spray)
         }
         .padding(.vertical, 7).padding(.leading, indent)
       }
     }
-    .animation(reduce ? nil : .smooth(duration: 0.24), value: store.finished.count)
+    .animation(reduce ? nil : Theme.Motion.ebb, value: store.finished.count)
     .task(id: path) { await load(reload: false) }
   }
   private var indent: CGFloat { CGFloat(depth) * 22 + 15 }
   private func note(_ text: String) -> some View {
-    Text(text).font(.caption).foregroundStyle(.secondary).padding(.vertical, 6)
+    Text(text).font(Theme.note).foregroundStyle(Theme.mist).padding(.vertical, 6)
       .padding(.leading, indent)
   }
   private func load(reload: Bool) async {
@@ -239,36 +239,36 @@ private struct FolderEntryRow: View {
   var body: some View {
     let folder = entry.kind == "directory"
     let open = unfolded.contains(entry.path)
+    let chosen = store.picks[entry.path] != nil
     VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 8) {
+      HStack(spacing: Theme.Fathom.two) {
         OwnerControl(
           store: store, parent: parent, path: entry.path, name: entry.name, bytes: entry.bytes)
-        HStack(spacing: 8) {
-          Image(systemName: icon).font(.system(size: 12)).foregroundStyle(.secondary)
+        HStack(spacing: Theme.Fathom.two) {
+          Image(systemName: icon).font(.system(size: 11)).foregroundStyle(Theme.mist)
             .frame(width: 18)
-          Text(entry.name).font(.callout).lineLimit(1).truncationMode(.middle)
+          Text(entry.name).font(Theme.body).lineLimit(1).truncationMode(.middle)
           CautionMark(option: store.ownerOptions[entry.path])
           Spacer(minLength: 6)
-          Text(Assessment.date(entry.modified)).font(.caption.monospacedDigit())
-            .foregroundStyle(.tertiary)
-          Text(entry.size).font(.callout.monospacedDigit()).frame(minWidth: 76, alignment: .trailing)
+          Text(Assessment.date(entry.modified)).font(Theme.note).monospacedDigit()
+            .foregroundStyle(chosen ? Theme.spray : Theme.mist)
+          Text(entry.size).font(Theme.sounding(13, .medium))
+            .frame(minWidth: 76, alignment: .trailing)
           Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
-            .foregroundStyle(.tertiary).rotationEffect(.degrees(open ? 90 : 0))
+            .foregroundStyle(Theme.murk).rotationEffect(.degrees(open ? 90 : 0))
             .opacity(folder ? 1 : 0)
         }
         .contentShape(Rectangle())
         .onTapGesture {
           guard folder else { return }
-          withAnimation(reduce ? nil : .smooth(duration: 0.22)) {
+          withAnimation(reduce ? nil : Theme.Motion.ebb) {
             unfolded.formSymmetricDifference([entry.path])
           }
         }
         .help(store.ownerOptions[entry.path]?.reason ?? entry.path)
       }
-      .padding(.vertical, 5).padding(.leading, CGFloat(depth) * 22).padding(.trailing, 30)
-      .background(
-        store.picks[entry.path] != nil ? Surface.teal.opacity(0.11) : .clear,
-        in: RoundedRectangle(cornerRadius: 6))
+      .frame(minHeight: 32).padding(.leading, CGFloat(depth) * 22).padding(.trailing, 36)
+      .rowGround(chosen: chosen, radius: 6)
       if open {
         FolderContents(
           store: store, parent: parent, path: entry.path, depth: depth + 1, unfolded: $unfolded

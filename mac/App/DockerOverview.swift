@@ -7,89 +7,103 @@ struct DockerOverview: View {
   @State private var query = ""
   var body: some View {
     ScrollView {
-      VStack(alignment: .leading, spacing: 9) {
+      VStack(alignment: .leading, spacing: Theme.Fathom.three) {
         if dockerSummary.isEmpty {
-          ContentUnavailableView(
-            "Нет сводки Docker", systemImage: "shippingbox",
-            description: Text("Запустите локальный движок и выполните полную проверку."))
+          EmptyNote(
+            title: "Нет сводки Docker",
+            text: "Запустите локальный движок и выполните полную проверку.", icon: "shippingbox")
         } else {
-          LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 9) {
+          let largest = max(1, dockerSummary.compactMap(\.bytes).max() ?? 1)
+          LazyVGrid(
+            columns: [
+              GridItem(.flexible(), spacing: Theme.Fathom.three), GridItem(.flexible()),
+            ], spacing: Theme.Fathom.three
+          ) {
             ForEach(dockerSummary) { group in
               let children = (group.related ?? []).compactMap { store.index.items[$0] }
               let selectable = children.compactMap(Pick.init).filter(store.canSelect).count
-              let color = dockerColor(group.rule)
               Button {
                 open(group.rule, nil)
               } label: {
                 VStack(alignment: .leading, spacing: 7) {
-                  HStack(spacing: 7) {
-                    Image(systemName: dockerIcon(group.rule)).foregroundStyle(color).frame(
-                      width: 23, height: 23
-                    )
-                    .background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
-                    Text(group.title).font(.headline).lineLimit(1)
+                  HStack(spacing: Theme.Fathom.two) {
+                    Tile(icon: dockerIcon(group.rule), tint: Category.docker.tone, size: 24)
+                    Text(group.title).font(Theme.strong).lineLimit(1)
                     Spacer()
-                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                      .foregroundStyle(Theme.murk)
                   }
-                  Text(group.size).font(.system(size: 22, weight: .medium, design: .rounded))
-                    .monospacedDigit()
+                  HStack(alignment: .firstTextBaseline, spacing: 3) {
+                    if group.partial { Text("≥").font(Theme.sounding(13)) }
+                    Sounding(bytes: group.bytes, size: 20)
+                  }
                   Text(
                     group.related == nil
                       ? (group.evidence.first ?? "Требуется полная проверка")
                       : "\(children.count) \(numberWord(children.count,"объект","объекта","объектов"))"
                         + (selectable > 0 ? " · к выбору \(selectable)" : " · для просмотра")
-                  ).font(.caption).foregroundStyle(.secondary)
-                  GeometryReader { geo in
-                    Capsule().fill(.primary.opacity(0.065)).overlay(alignment: .leading) {
-                      Capsule().fill(color.opacity(0.70)).frame(
-                        width: max(
-                          2,
-                          geo.size.width * CGFloat(group.bytes ?? 0)
-                            / CGFloat(max(1, dockerSummary.compactMap(\.bytes).max() ?? 1))))
-                    }
-                  }.frame(height: 3)
-                }.padding(12).background(Surface.panel, in: RoundedRectangle(cornerRadius: 10))
-                  .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Surface.line) }
+                  ).font(Theme.note).foregroundStyle(Theme.spray).lineLimit(1)
+                  // The group's share of the largest group, as a level.
+                  Capsule().fill(Theme.trench).frame(height: 3).overlay(alignment: .leading) {
+                    Capsule().fill(Theme.sand).frame(height: 3)
+                      .scaleEffect(
+                        x: max(0.01, Double(group.bytes ?? 0) / Double(largest)), y: 1,
+                        anchor: .leading)
+                  }
+                }
+                .padding(Theme.Fathom.three)
+                .background(
+                  Theme.swell.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Radius.slab)
+                )
+                .overlay {
+                  RoundedRectangle(cornerRadius: Theme.Radius.slab).strokeBorder(Theme.seam)
+                }
+                .contentShape(Rectangle())
               }.buttonStyle(.plain)
             }
           }
           let volumes = (dockerSummary.first { $0.rule == "docker-volumes" }?.related ?? [])
             .compactMap { store.index.items[$0] }.sorted { ($0.bytes ?? 0) > ($1.bytes ?? 0) }
           if !volumes.isEmpty {
-            Text("Крупные тома").font(.headline).padding(.top, 6)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150))], alignment: .leading, spacing: 8)
-            {
+            SectionLabel("Крупные тома").padding(.top, Theme.Fathom.two)
+            VStack(spacing: 0) {
               ForEach(Array(volumes.prefix(3))) { f in
                 Button {
                   open("docker-volumes", f.id)
                 } label: {
-                  VStack(alignment: .leading, spacing: 4) {
-                    Label(f.size, systemImage: "externaldrive").font(.callout.weight(.semibold))
-                      .foregroundStyle(.purple)
-                    Text(f.title).font(.caption).lineLimit(1).truncationMode(.middle)
-                    Text(
-                      store.index.owners[f.id]?.map(\.name).joined(separator: ", ")
-                        ?? "Проект не определён"
-                    )
-                    .font(.caption).lineLimit(1).foregroundStyle(.secondary)
-                  }.frame(maxWidth: .infinity, alignment: .leading).padding(8).background(
-                    .primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 7))
-                }.buttonStyle(.plain).help(f.title)
+                  HStack(spacing: 10) {
+                    Tile(icon: "externaldrive", tint: Category.docker.tone)
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text(f.title).font(Theme.strong).lineLimit(1).truncationMode(.middle)
+                      Text(
+                        store.index.owners[f.id]?.map(\.name).joined(separator: ", ")
+                          ?? "Проект не определён"
+                      )
+                      .font(Theme.note).lineLimit(1).foregroundStyle(Theme.mist)
+                    }
+                    Spacer()
+                    Text(f.size).font(Theme.sounding(13))
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                      .foregroundStyle(Theme.murk)
+                  }
+                  .padding(.horizontal, Theme.Fathom.two).frame(minHeight: Theme.Size.row)
+                  .contentShape(Rectangle())
+                }.buttonStyle(.plain).rowGround().help(f.title)
+                Seam().padding(.leading, 46)
               }
             }
           }
           Text("Размеры категорий рассчитаны Docker. Образы и кэш могут использовать общие слои.")
-            .font(.caption).foregroundStyle(.secondary).padding(.top, 3)
+            .font(Theme.note).foregroundStyle(Theme.mist)
           let candidates = (store.report?.findings ?? []).filter {
             $0.group == .docker && $0.action != nil && !store.finished.contains($0.id)
           }.compactMap { CleanupOption(object: $0) }
           if !candidates.isEmpty {
             HStack {
-              Text("Объекты для проверки · \(candidates.count)").font(.headline)
+              SectionLabel("Объекты для проверки · \(candidates.count)")
               Spacer()
-              TextField("Найти образ или слой", text: $query).textFieldStyle(.roundedBorder).frame(
-                maxWidth: 215)
-            }.padding(.top, 8)
+              SearchInset(hint: "Найти образ или слой", text: $query).frame(maxWidth: 230)
+            }.padding(.top, Theme.Fathom.two)
             LazyVStack(spacing: 0) {
               ForEach(
                 candidates.filter {
@@ -104,22 +118,14 @@ struct DockerOverview: View {
                       row.parent.rule == "docker-cache" ? "docker-build" : "docker-images",
                       row.parent.id)
                   })
-                Divider().padding(.leading, 40)
+                Seam().padding(.leading, 46)
               }
             }
           }
 
         }
-      }.padding(.horizontal, 19).padding(.bottom, 14)
+      }.padding(.horizontal, 20).padding(.bottom, 14)
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
-  }
-  private func dockerColor(_ id: String) -> Color {
-    switch id {
-    case "docker-volumes": .purple
-    case "docker-images": .blue
-    case "docker-build": .orange
-    default: .teal
-    }
   }
   private func dockerIcon(_ id: String) -> String {
     switch id {

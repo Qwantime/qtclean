@@ -3,16 +3,22 @@ import UniformTypeIdentifiers
 
 /// Scope, rule catalog and the files exchanged with an external agent.
 extension Store {
-  func scope() {
+  /// Adds project folders to the scope of the next check.
+  func addRoots() {
     let panel = NSOpenPanel()
     panel.canChooseFiles = false
     panel.canChooseDirectories = true
     panel.allowsMultipleSelection = true
-    panel.prompt = "Выбрать"
+    panel.prompt = "Добавить"
     if panel.runModal() == .OK {
-      roots = panel.urls.map(\.path)
+      roots += panel.urls.map(\.path).filter { !roots.contains($0) }
       preferences.set(roots, forKey: "roots")
     }
+  }
+  /// Without its last folder the scope is the standard one again.
+  func removeRoot(_ path: String) {
+    roots.removeAll { $0 == path }
+    if roots.isEmpty { defaultScope() } else { preferences.set(roots, forKey: "roots") }
   }
   func defaultScope() {
     roots = []

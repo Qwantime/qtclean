@@ -3,10 +3,10 @@ import SwiftUI
 extension OwnerMark {
   var tint: Color {
     switch self {
-    case .keep: .green
-    case .verify: .orange
-    case .later: .secondary
-    case .discard: .pink
+    case .keep: Theme.kelp
+    case .verify: Theme.amber
+    case .later: Theme.spray
+    case .discard: Theme.coral
     }
   }
 }
@@ -30,11 +30,11 @@ struct MarkMenu: View {
       }
     } label: {
       if compact {
-        Image(systemName: current?.icon ?? "tag").foregroundStyle(current?.tint ?? .secondary)
+        Image(systemName: current?.icon ?? "tag").foregroundStyle(current?.tint ?? Theme.spray)
       } else {
         Label(current?.label ?? "Пометить", systemImage: current?.icon ?? "tag")
       }
-    }.fixedSize().controlSize(.small).disabled(store.busy != nil)
+    }.quietMenu().disabled(store.busy != nil)
       .accessibilityLabel(current.map { "Пометка · " + $0.label } ?? "Поставить пометку")
       .help(current?.label ?? "Пометить")
   }
@@ -68,10 +68,10 @@ struct ReviewPanel: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack(spacing: 7) {
-        Image(systemName: "bubble.left.and.text.bubble.right.fill").foregroundStyle(Surface.teal)
-        Text("\(AgentClient.name) · \(AgentClient.model)").font(.headline)
+        Image(systemName: "bubble.left.and.text.bubble.right.fill").foregroundStyle(Theme.current)
+        Text("\(AgentClient.name) · \(AgentClient.model)").font(Theme.lead)
         Spacer()
-        Text("Codex").font(.caption).foregroundStyle(.secondary)
+        Text("Codex").font(Theme.note).foregroundStyle(Theme.spray)
       }
       if let turn = entry?.turns.last {
         if (entry?.turns.count ?? 0) > 1 {
@@ -80,26 +80,28 @@ struct ReviewPanel: View {
           ) {
             ForEach(Array((entry?.turns.dropLast() ?? []).enumerated()), id: \.offset) { _, past in
               reply(past)
-              Divider()
+              Seam()
             }
-          }.font(.caption).tint(.secondary)
+          }.font(Theme.note).foregroundStyle(Theme.spray)
         }
         reply(turn)
       }
       TextField(
-        entry?.turns.isEmpty == false ? "Уточнить по ответу…" : "Что это и можно ли убрать?",
-        text: $question, axis: .vertical
+        "", text: $question,
+        prompt: Text(
+          entry?.turns.isEmpty == false ? "Уточнить по ответу…" : "Что это и можно ли убрать?"
+        ).foregroundStyle(Theme.mist), axis: .vertical
       )
-      .textFieldStyle(.plain).lineLimit(1...3).padding(9)
-      .background(.background, in: RoundedRectangle(cornerRadius: 7))
-      .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Surface.line) }
+      .textFieldStyle(.plain).font(Theme.body).lineLimit(1...3).padding(9)
+      .background(Theme.trench, in: RoundedRectangle(cornerRadius: Theme.Radius.stone))
+      .overlay { RoundedRectangle(cornerRadius: Theme.Radius.stone).strokeBorder(Theme.seam) }
       .onSubmit(ask).accessibilityLabel("Вопрос \(AgentClient.name) об этой находке")
       if waiting {
         HStack(spacing: 7) {
           ProgressView().controlSize(.small)
-          Text("\(AgentClient.name) изучает сведения…").font(.callout)
+          Text("\(AgentClient.name) изучает сведения…").font(Theme.body)
           Spacer()
-          Button("Отменить") { store.notebook.cancel(target) }.buttonStyle(.link)
+          Button("Отменить") { store.notebook.cancel(target) }.buttonStyle(.inline)
         }
       } else {
         InventoryControl(
@@ -109,36 +111,39 @@ struct ReviewPanel: View {
           .help("Отправить вопрос и сведения о выбранном объекте через вашу подписку \(AgentClient.name)")
       }
       if let error = store.notebook.errors[target.key] {
-        Label(error, systemImage: "exclamationmark.circle").font(.caption)
-          .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+        Label(error, systemImage: "exclamationmark.circle").font(Theme.note)
+          .foregroundStyle(Theme.amber).fixedSize(horizontal: false, vertical: true)
       } else if entry?.turns.isEmpty != false && !waiting {
         Text("Через вашу подписку \(AgentClient.name). В запрос входят имена, размеры и связи проекта.")
-          .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          .font(Theme.note).foregroundStyle(Theme.spray).fixedSize(horizontal: false, vertical: true)
       }
-    }.padding(12).background(Surface.teal.opacity(0.065), in: RoundedRectangle(cornerRadius: 10))
-      .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(Surface.teal.opacity(0.20)) }
-      .animation(reduce ? nil : .smooth(duration: 0.22), value: waiting)
+    }.padding(14)
+      .background(Theme.swell.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Radius.slab))
+      .overlay {
+        RoundedRectangle(cornerRadius: Theme.Radius.slab).strokeBorder(Theme.current.opacity(0.22))
+      }
+      .animation(reduce ? nil : Theme.Motion.ebb, value: waiting)
       .onChange(of: entry?.turns.last?.date) { _, _ in question = "" }
   }
   @ViewBuilder private func reply(_ turn: ReviewTurn) -> some View {
     VStack(alignment: .leading, spacing: 6) {
       if turn.question != SolClient.firstQuestion {
-        Text(turn.question).font(.callout.weight(.semibold)).textSelection(.enabled)
+        Text(turn.question).font(Theme.strong).textSelection(.enabled)
       }
       if turn.scan != store.report?.scanId {
-        Label("Из прошлой проверки", systemImage: "clock.arrow.circlepath").font(.caption)
-          .foregroundStyle(.secondary)
+        Label("Из прошлой проверки", systemImage: "clock.arrow.circlepath").font(Theme.note)
+          .foregroundStyle(Theme.spray)
       }
-      Text(turn.answer.assessment).font(.body).lineSpacing(3)
+      Text(turn.answer.assessment).font(Theme.body).lineSpacing(3)
       ForEach(Array(turn.answer.reasons.prefix(4).enumerated()), id: \.offset) { _, reason in
         HStack(alignment: .firstTextBaseline, spacing: 5) {
-          Image(systemName: "circle.fill").font(.system(size: 4)).foregroundStyle(.secondary)
-          Text(reason).font(.callout).lineSpacing(3)
+          Image(systemName: "circle.fill").font(.system(size: 4)).foregroundStyle(Theme.spray)
+          Text(reason).font(Theme.body).lineSpacing(3)
         }
       }
-      Text(turn.answer.nextStep).font(.callout.weight(.medium))
+      Text(turn.answer.nextStep).font(Theme.strong)
     }.frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
-      .fixedSize(horizontal: false, vertical: true)
+      .foregroundStyle(Theme.foam).fixedSize(horizontal: false, vertical: true)
   }
 }
 
@@ -158,15 +163,15 @@ struct BackupContents: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       HStack {
-        Label("Файлы резервных копий", systemImage: "doc.on.doc").font(.headline)
+        Label("Файлы резервных копий", systemImage: "doc.on.doc").font(Theme.lead)
         Spacer()
         if let count = store.backupInventories[item.id]?.files.count {
-          Text("\(count)").font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+          Text("\(count)").font(Theme.sounding(13, .medium)).foregroundStyle(Theme.spray)
           Button {
             Task { await store.inspectBackups(item, reload: true) }
           } label: {
             Image(systemName: "arrow.clockwise")
-          }.buttonStyle(.plain).help("Заново сверить файлы и копии").accessibilityLabel(
+          }.buttonStyle(.icon).help("Заново сверить файлы и копии").accessibilityLabel(
             "Обновить состав")
         }
       }
@@ -186,13 +191,22 @@ struct BackupContents: View {
             $1.bytes, $0.relative, $1.relative)
         }
         HStack {
-          Picker("Тип файлов", selection: $scope) {
-            Text("Все файлы").tag(Scope.all)
-            if !copies.isEmpty { Text("Точные копии · \(copies.count)").tag(Scope.copies) }
-            ForEach(types.keys.sorted(), id: \.self) { role in
-              Text("\(role) · \(types[role]?.count ?? 0)").tag(Scope.role(role))
+          Menu {
+            Button("Все файлы") { scope = .all }
+            if !copies.isEmpty {
+              Button("Точные копии · \(copies.count)") { scope = .copies }
             }
-          }.labelsHidden().controlSize(.small).fixedSize()
+            ForEach(types.keys.sorted(), id: \.self) { role in
+              Button("\(role) · \(types[role]?.count ?? 0)") { scope = .role(role) }
+            }
+          } label: {
+            switch scope {
+            case .all: Text("Все файлы")
+            case .copies: Text("Точные копии")
+            case .role(let role): Text(role)
+            }
+          }
+          .quietMenu().accessibilityLabel("Тип файлов")
           Spacer()
           OrderPicker(order: $order)
         }
@@ -203,43 +217,43 @@ struct BackupContents: View {
             Label(
               "Точные копии · \(copies.count) · "
                 + Finding.format(copies.reduce(0) { $0 + $1.bytes }), systemImage: "doc.on.doc")
-          }.buttonStyle(.link).font(.callout)
+          }.buttonStyle(.inline).font(Theme.body)
         }
         if list.partial || list.hashesLimited {
           Text(
             list.partial
               ? "Показана доступная часть каталога." : "Часть файлов не проверена на совпадение."
           )
-          .font(.caption).foregroundStyle(.secondary)
+          .font(Theme.note).foregroundStyle(Theme.spray)
         }
-        if expanded {
-          TextField("Найти файл или тип", text: $query).textFieldStyle(.roundedBorder)
-        }
+        if expanded { SearchInset(hint: "Найти файл или тип", text: $query) }
         ForEach(expanded ? files : Array(files.prefix(5))) { file in
           fileRow(file)
         }
         if files.isEmpty {
-          Text("Файлов по этому запросу нет.").font(.callout).foregroundStyle(.secondary)
+          Text("Файлов по этому запросу нет.").font(Theme.body).foregroundStyle(Theme.spray)
         }
         if files.count > 5 || expanded {
           Button(expanded ? "Свернуть список" : "Показать все файлы (\(files.count))") {
-            withAnimation(reduce ? nil : .smooth(duration: 0.22)) {
+            withAnimation(reduce ? nil : Theme.Motion.ebb) {
               expanded.toggle()
               query = ""
             }
-          }.buttonStyle(.link)
+          }.buttonStyle(.inline)
         }
       } else if let error = store.backupErrors[item.id] {
-        Text(error).foregroundStyle(.secondary).font(.callout)
+        Text(error).foregroundStyle(Theme.spray).font(Theme.body)
         Button("Проверить ещё раз") { Task { await store.inspectBackups(item, reload: true) } }
+          .buttonStyle(.quiet)
       } else {
         HStack {
           ProgressView().controlSize(.small)
-          Text("Сверяем архивы по SHA‑256…").font(.callout)
+          Text("Сверяем архивы по SHA‑256…").font(Theme.body)
         }
       }
-    }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-      .background(Surface.panel.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+    }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
+      .background(Theme.swell.opacity(0.55), in: RoundedRectangle(cornerRadius: Theme.Radius.slab))
+      .overlay { RoundedRectangle(cornerRadius: Theme.Radius.slab).strokeBorder(Theme.seam) }
   }
   private func fileRow(_ file: BackupInventory.File) -> some View {
     let target = ReviewTarget(item, file)
@@ -253,32 +267,31 @@ struct BackupContents: View {
         ) { store.toggle(pick) }
         .fixedSize()
       } else {
-        Image(systemName: "doc").font(.caption).foregroundStyle(.secondary).frame(
+        Image(systemName: "doc").font(.system(size: 11)).foregroundStyle(Theme.spray).frame(
           width: 18, height: 19)
       }
       Button {
-        withAnimation(reduce ? nil : .smooth(duration: 0.2)) { focusKey = target.key }
+        withAnimation(reduce ? nil : Theme.Motion.ebb) { focusKey = target.key }
       } label: {
         VStack(alignment: .leading, spacing: 3) {
-          Text(file.relative).font(.callout.weight(.medium)).lineLimit(2).truncationMode(.middle)
+          Text(file.relative).font(Theme.strong).lineLimit(2).truncationMode(.middle)
           HStack(spacing: 6) {
             if let fact = file.assessment, file.duplicate == nil { StatusLabel(assessment: fact) }
-            Text(Assessment.date(file.modified)).font(.caption.monospacedDigit()).foregroundStyle(
-              .secondary)
+            Text(Assessment.date(file.modified)).font(Theme.note).monospacedDigit()
+              .foregroundStyle(Theme.spray)
           }
           HStack(spacing: 5) {
             Text(file.duplicate != nil ? "Точная копия" : file.role)
-              .foregroundStyle(file.duplicate != nil ? Surface.teal : .secondary)
-            Text(Finding.format(file.bytes)).foregroundStyle(.secondary)
-          }.font(.caption.monospacedDigit())
+              .foregroundStyle(file.duplicate != nil ? Theme.kelp : Theme.spray)
+            Text(Finding.format(file.bytes)).foregroundStyle(Theme.spray)
+          }.font(Theme.note).monospacedDigit()
           if let keeper = file.duplicate?.retained {
-            Text("Останется \(keeper)").font(.caption).foregroundStyle(.secondary).textSelection(
-              .enabled)
+            Text("Останется \(keeper)").font(Theme.note).foregroundStyle(Theme.spray)
+              .textSelection(.enabled)
           }
         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
       }.buttonStyle(.plain).help("Открыть разбор файла")
       MarkMenu(store: store, target: target, compact: true)
-    }.padding(6).background(
-      active ? Surface.teal.opacity(0.13) : .clear, in: RoundedRectangle(cornerRadius: 5))
+    }.padding(6).rowGround(chosen: active, radius: 6)
   }
 }

@@ -19,9 +19,11 @@ struct TerminalPanel: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 9) {
-        Image(systemName: "terminal").foregroundStyle(Color(red: 0.55, green: 0.83, blue: 0.92))
-        Text("Терминал проекта").font(.headline)
-        Text("\(AgentClient.name) · \(AgentClient.model) · \(AgentClient.effort)").font(.caption.monospaced()).foregroundStyle(.white.opacity(0.69))
+        Image(systemName: "terminal").font(.system(size: 12, weight: .medium))
+          .foregroundStyle(Theme.current)
+        Text("Терминал проекта").font(Theme.strong)
+        Text("\(AgentClient.name) · \(AgentClient.model) · \(AgentClient.effort)")
+          .font(Theme.path).foregroundStyle(Theme.mist).lineLimit(1)
         Spacer()
         if !folded {
           if !compact {
@@ -33,32 +35,38 @@ struct TerminalPanel: View {
                 docker
                 ? "Какие тома Docker связаны с проектом, кто ими пользуется и что можно уменьшить?"
                 : "Что сейчас выбрано, почему это можно очистить и что останется?"
-            }.font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.86))
-              .disabled(workspace == nil)
+            }
+            .buttonStyle(.plain).font(Theme.strong)
+            .foregroundStyle(workspace == nil ? Theme.murk : Theme.current)
+            .disabled(workspace == nil)
           }
           Button {
             history = true
           } label: {
             Image(systemName: "text.bubble")
           }
-          .help("Сохранённые диалоги проекта")
+          .buttonStyle(.icon).help("Сохранённые диалоги проекта")
+          .accessibilityLabel("Сохранённые диалоги проекта")
           Button {
-            withAnimation(reduce ? nil : .smooth(duration: 0.2)) { expanded.toggle() }
+            withAnimation(reduce ? nil : Theme.Motion.ebb) { expanded.toggle() }
           } label: {
             Image(
               systemName: expanded
                 ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
           }
-          .help(expanded ? "Уменьшить терминал" : "Развернуть терминал")
+          .buttonStyle(.icon).help(expanded ? "Уменьшить терминал" : "Развернуть терминал")
+          .accessibilityLabel(expanded ? "Уменьшить терминал" : "Развернуть терминал")
         }
         Button {
-          withAnimation(reduce ? nil : .smooth(duration: 0.2)) { folded.toggle() }
+          withAnimation(reduce ? nil : Theme.Motion.ebb) { folded.toggle() }
         } label: {
           Image(systemName: folded ? "chevron.down" : "chevron.up")
         }
-        .help(folded ? "Показать терминал" : "Свернуть терминал")
-      }.buttonStyle(.plain).padding(.horizontal, 14).frame(height: 31)
-        .background(.white.opacity(0.055))
+        .buttonStyle(.icon).help(folded ? "Показать терминал" : "Свернуть терминал")
+        .accessibilityLabel(folded ? "Показать терминал" : "Свернуть терминал")
+      }
+      .padding(.leading, 14).padding(.trailing, 6).frame(height: 32)
+      .background(Theme.abyss.opacity(0.6))
       if !folded {
         ZStack(alignment: .topLeading) {
           if let workspace {
@@ -67,26 +75,26 @@ struct TerminalPanel: View {
             if let problem = terminals.problem { notice(problem) }
           } else if let problem = terminals.problem {
             VStack(alignment: .leading, spacing: 6) {
-              Text(problem).font(.callout).lineLimit(2)
+              Text(problem).font(Theme.body).foregroundStyle(Theme.spray).lineLimit(2)
               Button("Подключить снова") { Task { await terminals.restart(project, store: store) } }
-                .buttonStyle(.link).tint(.cyan)
+                .buttonStyle(.inline)
             }.padding(12)
           } else {
             HStack {
               ProgressView().controlSize(.small)
               Text("Подключение к проекту…")
             }
-            .font(.callout).padding(12)
+            .font(Theme.body).foregroundStyle(Theme.spray).padding(12)
           }
         }.frame(maxWidth: .infinity, alignment: .topLeading)
           .frame(height: expanded ? (compact ? 212 : 345) : (compact ? 84 : 114))
       }
       if let workspace, let ask = terminals.ask { approval(ask, workspace) }
-    }.foregroundStyle(.white).background(
-      Color(red: 22 / 255, green: 37 / 255, blue: 55 / 255),
-      in: RoundedRectangle(cornerRadius: 11)
-    ).clipShape(RoundedRectangle(cornerRadius: 11))
-      .padding(.horizontal, 20).padding(.bottom, 8)
+    }
+    .background(Theme.trench, in: RoundedRectangle(cornerRadius: Theme.Radius.slab))
+    .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.slab))
+    .overlay(RoundedRectangle(cornerRadius: Theme.Radius.slab).strokeBorder(Theme.rim))
+    .padding(.horizontal, 20).padding(.vertical, Theme.Fathom.two)
       .task(id: project.id + (store.report == nil ? "" : "+")) {
         await terminals.activate(project, store: store)
       }
@@ -114,7 +122,7 @@ struct TerminalPanel: View {
         while !Task.isCancelled {
           if !inConversation, FileManager.default.fileExists(atPath: started.path) {
             inConversation = true
-            withAnimation(reduce ? nil : .smooth(duration: 0.24)) { expanded = true }
+            withAnimation(reduce ? nil : Theme.Motion.ebb) { expanded = true }
           }
           if inConversation {
             terminals.pollAsk(workspace)
@@ -140,15 +148,15 @@ extension TerminalPanel {
     VStack {
       Spacer(minLength: 0)
       HStack(spacing: 10) {
-        Image(systemName: "info.circle")
+        Image(systemName: "info.circle").foregroundStyle(Theme.amber)
         Text(text).lineLimit(1)
         Spacer()
         Button("Диалоги") { history = true }
         Button("Новый диалог") { Task { await terminals.restart(project, store: store) } }
       }
-      .font(.caption.weight(.medium)).buttonStyle(.link).tint(.cyan)
+      .font(Theme.label).buttonStyle(.inline)
       .padding(.horizontal, 12).frame(height: 28)
-      .background(Color(red: 12 / 255, green: 22 / 255, blue: 36 / 255).opacity(0.94))
+      .background(Theme.abyss.opacity(0.94))
     }
   }
   /// The exact request, shown until the owner answers. No key answers it by accident.
@@ -158,34 +166,36 @@ extension TerminalPanel {
       Label(
         trash ? "Агент просит убрать в Корзину" : "Агент просит выполнить команду",
         systemImage: trash ? "trash" : "terminal"
-      ).font(.callout.weight(.semibold))
+      ).font(Theme.strong).foregroundStyle(Theme.amber)
       ScrollView {
-        Text(ask.detail).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+        Text(ask.detail).font(Theme.path).textSelection(.enabled)
           .frame(maxWidth: .infinity, alignment: .leading)
       }.frame(maxHeight: 92)
       if let note = ask.note, !note.isEmpty {
-        Text(note).font(.caption).foregroundStyle(.white.opacity(0.75))
+        Text(note).font(Theme.note).foregroundStyle(Theme.spray)
       }
       if ask.unlock == true {
         Label("Объект под замком. Агент снимет замок для этого переноса.", systemImage: "lock.open")
-          .font(.caption).foregroundStyle(.orange)
+          .font(Theme.note).foregroundStyle(Theme.amber)
       }
       ForEach(ask.cautions ?? [], id: \.self) { caution in
-        Label(caution, systemImage: "exclamationmark.triangle").font(.caption)
-          .foregroundStyle(.orange)
+        Label(caution, systemImage: "exclamationmark.triangle").font(Theme.note)
+          .foregroundStyle(Theme.amber)
       }
       HStack(spacing: 10) {
-        Button("Отклонить") { terminals.answer(workspace, allow: false) }
+        Button("Отклонить") { terminals.answer(workspace, allow: false) }.buttonStyle(.quiet)
         Spacer()
         Button("Разрешать до конца диалога") {
           terminals.answer(workspace, allow: true, forConversation: true)
         }
+        .buttonStyle(.quiet)
         Button(trash ? "В Корзину" : "Разрешить") { terminals.answer(workspace, allow: true) }
-          .buttonStyle(.borderedProminent).tint(Surface.teal)
-      }.buttonStyle(.bordered).controlSize(.regular)
+          .buttonStyle(.pill)
+      }
     }
-    .padding(12).background(Color.orange.opacity(0.14))
-    .transition(.opacity.combined(with: .move(edge: .bottom)))
+    .padding(12).background(Theme.amber.opacity(0.10))
+    .overlay(alignment: .top) { Rectangle().fill(Theme.amber.opacity(0.45)).frame(height: 1) }
+    .transition(reduce ? .opacity : .opacity.combined(with: .move(edge: .bottom)))
   }
 }
 private struct EmbeddedPane: NSViewRepresentable {

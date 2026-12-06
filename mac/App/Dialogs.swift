@@ -78,28 +78,36 @@ struct DialogHistory: View {
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    VStack(spacing: 0) {
-      HStack {
-        Text("Диалоги · \(project.name)").font(.headline)
-        Spacer()
-        Button("Готово") { dismiss() }.keyboardShortcut(.defaultAction)
-      }.padding(14)
-      Divider()
+    SheetFrame(title: "Диалоги · \(project.name)") {
       if dialogs.isEmpty {
-        ContentUnavailableView(
-          "Диалогов пока нет", systemImage: "text.bubble",
-          description: Text("Задайте вопрос в терминале проекта. Ответы сохраняются здесь."))
+        EmptyNote(
+          title: "Диалогов пока нет",
+          text: "Задайте вопрос в терминале проекта. Ответы сохраняются здесь.",
+          icon: "text.bubble")
       } else {
         HStack(spacing: 0) {
-          List(dialogs, selection: $chosen) { dialog in
-            VStack(alignment: .leading, spacing: 3) {
-              Text(dialog.title).lineLimit(2).font(.callout)
-              Text(
-                "\(dialog.started.formatted(date: .abbreviated, time: .shortened)) · \(dialog.tokens.formatted()) ток."
-              ).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            }.padding(.vertical, 2).tag(dialog.id)
-          }.frame(width: 250)
-          Divider()
+          ScrollView {
+            LazyVStack(spacing: 1) {
+              ForEach(dialogs) { dialog in
+                Button {
+                  chosen = dialog.id
+                } label: {
+                  VStack(alignment: .leading, spacing: 3) {
+                    Text(dialog.title).font(Theme.body).lineLimit(2)
+                      .multilineTextAlignment(.leading)
+                    Text("\(dialog.started.stamp) · \(dialog.tokens.formatted()) ток.")
+                      .font(Theme.note).monospacedDigit().foregroundStyle(Theme.spray)
+                  }
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                  .padding(.horizontal, 10).padding(.vertical, 7).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).rowGround(chosen: dialog.id == chosen)
+                .accessibilityAddTraits(dialog.id == chosen ? .isSelected : [])
+              }
+            }
+            .padding(Theme.Fathom.two)
+          }
+          .frame(width: 260).background(Theme.abyss.opacity(0.45))
           if let dialog = dialogs.first(where: { $0.id == chosen }) {
             transcript(dialog)
           } else {
@@ -107,6 +115,9 @@ struct DialogHistory: View {
           }
         }
       }
+    } actions: {
+      Spacer()
+      Button("Готово") { dismiss() }.buttonStyle(.quiet).keyboardShortcut(.defaultAction)
     }
     .frame(width: 860, height: 560)
     .task {
@@ -121,16 +132,18 @@ struct DialogHistory: View {
         ForEach(dialog.lines) { line in
           switch line.kind {
           case .question:
-            Text("› " + line.text).font(.callout.weight(.semibold)).padding(.top, 8)
+            Text("› " + line.text).font(Theme.strong).foregroundStyle(Theme.current)
+              .padding(.top, 8)
           case .step:
-            Text(line.text).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
+            Text(line.text).font(Theme.path).foregroundStyle(Theme.mist)
           case .answer:
-            Text(line.text.trimmingCharacters(in: .whitespacesAndNewlines)).font(.callout)
+            Text(line.text.trimmingCharacters(in: .whitespacesAndNewlines)).font(Theme.body)
+              .lineSpacing(3)
           case .usage:
-            Text(line.text).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+            Text(line.text).font(Theme.note).monospacedDigit().foregroundStyle(Theme.mist)
           case .ended:
-            Label(line.text, systemImage: "exclamationmark.triangle").font(.caption)
-              .foregroundStyle(.orange)
+            Label(line.text, systemImage: "exclamationmark.triangle").font(Theme.note)
+              .foregroundStyle(Theme.amber)
           }
         }
       }

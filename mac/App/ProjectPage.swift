@@ -1,102 +1,137 @@
 import SwiftUI
 
+/// What matters about a project: its name and place, how much it left behind and how much
+/// of that can go now. Under it, the project's pages.
 struct ProjectHeader: View {
   @ObservedObject var store: Store
   let project: Project
   let associations: Set<String>
   @Binding var nav: Navigation
+  @Namespace private var underline
+  @Environment(\.accessibilityReduceMotion) private var reduce
 
+  /// The engine's suggestions the owner may select as they stand.
+  private var ready: Int64? {
+    guard let offer = store.offers[project.id], offer.days == store.days else { return nil }
+    return offer.items.filter { $0.suggested && store.canSelect($0.pick) }
+      .compactMap(\.pick.bytes).reduce(0, +)
+  }
   var body: some View {
-    HStack(spacing: 10) {
-      Image(systemName: "folder.fill").font(.system(size: 24, weight: .medium)).foregroundStyle(
-        Surface.teal)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(project.name).font(.system(size: 24, weight: .semibold, design: .rounded)).lineLimit(
-          1)
-        Text(project.shortPath).font(.system(.caption, design: .monospaced)).foregroundStyle(
-          .secondary
-        )
-        .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-      }
-      Spacer()
-      if nav.tab != .links {
-        Button("К проекту") {
-          nav.tab = .links
-          nav.session = nil
-          nav.facet = nil
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(alignment: .center, spacing: Theme.Fathom.six) {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(project.name).font(Theme.title).tracking(Theme.tightening).lineLimit(1)
+          Text(project.shortPath).font(Theme.path).foregroundStyle(Theme.mist).lineLimit(1)
+            .truncationMode(.middle).textSelection(.enabled)
         }
+        Spacer(minLength: Theme.Fathom.two)
+        figure("хвосты", store.weight(project), Theme.sand)
+        figure("можно убрать сейчас", ready, Theme.shell)
       }
-      Menu {
-        Button("Показать в Finder") { reveal(project.path) }
-        ForEach([ProjectTab.links, .proposal, .cleanup, .sessions], id: \.self) { mode in
-          Button(mode.rawValue) {
-            nav.tab = mode
-            nav.facet = nil
-            nav.session = nil
-            nav.candidatesOnly = false
-            nav.query = ""
+      .padding(.horizontal, Theme.Fathom.six).padding(.top, 14).padding(.bottom, 6)
+      HStack(spacing: 18) {
+        ForEach([ProjectTab.links, .proposal, .cleanup, .sessions], id: \.self) { tab in
+          let active = nav.tab == tab
+          Button {
+            withAnimation(reduce ? nil : Theme.Motion.glide) {
+              nav.tab = tab
+              nav.facet = nil
+              nav.session = nil
+              nav.candidatesOnly = false
+              nav.query = ""
+            }
+          } label: {
+            Text(tab.rawValue).font(Theme.strong).foregroundStyle(active ? Theme.foam : Theme.mist)
+              .frame(height: 34)
+              .overlay(alignment: .bottom) {
+                if active {
+                  Rectangle().fill(Theme.current).frame(height: 2)
+                    .matchedGeometryEffect(id: "tab", in: underline)
+                }
+              }
+              .contentShape(Rectangle())
           }
+          .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
         }
-        Divider()
-        Button("Проверить Docker с \(AgentClient.name)…") {
-          store.prepareAgent(project: project, dockerOnly: true)
+        Spacer()
+        Menu {
+          Button("Показать в Finder") { reveal(project.path) }
+          Divider()
+          Button("Проверить Docker с \(AgentClient.name)…") {
+            store.prepareAgent(project: project, dockerOnly: true)
+          }
+          .disabled(
+            store.busy != nil || !associations.contains { store.index.items[$0]?.group == .docker })
+          Button("Найти хвосты вне папки…") {
+            store.prepareAgent(project: project, outside: true)
+          }
+          .disabled(store.busy != nil)
+          Button("Проверить проект целиком…") { store.checkRoot(project) }
+            .disabled(store.busy != nil || store.projectHasHold(project))
+        } label: {
+          Image(systemName: "ellipsis")
         }
-        .disabled(
-          store.busy != nil || !associations.contains { store.index.items[$0]?.group == .docker })
-        Button("Найти хвосты вне папки…") {
-          store.prepareAgent(project: project, outside: true)
-        }
-        .disabled(store.busy != nil)
-        Button("Проверить проект целиком…") { store.checkRoot(project) }
-          .disabled(store.busy != nil || store.projectHasHold(project))
-      } label: {
-        Image(systemName: "ellipsis.circle")
-      }.menuStyle(.borderlessButton)
-        .fixedSize().accessibilityLabel("Действия проекта")
-    }.padding(.horizontal, 21).padding(.vertical, 10)
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().tint(Theme.spray)
+        .help("Действия проекта").accessibilityLabel("Действия проекта")
+      }
+      .padding(.horizontal, Theme.Fathom.six)
+      .overlay(alignment: .bottom) { Seam() }
+    }
+    .task(id: "\(project.id)/\(store.report?.scanId ?? "")/\(store.days)") {
+      _ = try? await store.loadOffer(project)
+    }
+  }
+  private func figure(_ caption: String, _ bytes: Int64?, _ tint: Color) -> some View {
+    VStack(alignment: .trailing, spacing: 0) {
+      Sounding(bytes: bytes, size: 20, tint: tint)
+      Text(caption).font(Theme.note).foregroundStyle(Theme.mist).lineLimit(1)
+    }
+    .fixedSize()
   }
 }
 
 struct PlaceHeader: View {
   @ObservedObject var store: Store
-  let destination: Destination
-  let title: String
+  let place: Place
   @Binding var nav: Navigation
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 9) {
-      HStack(alignment: .center, spacing: 10) {
-        Image(
-          systemName: destination == .docker
-            ? "square.3.layers.3d" : destination == .triage ? "tag" : "externaldrive.fill"
-        )
-        .font(.system(size: 21, weight: .medium)).foregroundStyle(
-          destination == .docker ? .blue : Surface.teal)
-        Text(title).font(.system(size: 29, weight: .semibold, design: .rounded)).lineLimit(1)
-          .truncationMode(.middle)
-        Spacer()
-        if destination == .docker {
-          Button(nav.dockerDetails ? "По проектам" : "Технический состав") {
-            nav.dockerDetails.toggle()
-            nav.dockerKind = nil
-            nav.query = ""
-            nav.candidatesOnly = false
+    let docker = place.destination == .docker
+    HStack(alignment: .center, spacing: Theme.Fathom.three) {
+      Tile(
+        icon: place.page.icon, tint: docker ? Category.docker.tone : Theme.current, size: 36)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(place.title).font(Theme.title).tracking(Theme.tightening).lineLimit(1)
+        Group {
+          if docker {
+            if let file = store.report?.findings.first(where: { $0.rule == "docker-vm" }) {
+              Text("\(file.size) на диске Mac · образ виртуальной машины")
+            } else {
+              Text("Объекты локального движка")
+            }
+          } else if place.destination != .triage, let report = store.report {
+            Text(report.date.stamp)
           }
         }
+        .font(Theme.note).foregroundStyle(Theme.mist).lineLimit(1)
       }
-      if destination == .docker {
-        if let file = store.report?.findings.first(where: { $0.rule == "docker-vm" }) {
-          Text("\(file.size) на диске Mac · образ виртуальной машины").font(.callout)
-            .foregroundStyle(.secondary)
-        } else {
-          Text("Объекты локального движка").foregroundStyle(.secondary)
-        }
-      } else if destination != .triage, let report = store.report {
-        Text(report.date.formatted(date: .abbreviated, time: .shortened)).font(.callout)
-          .foregroundStyle(.secondary)
+      Spacer(minLength: Theme.Fathom.two)
+      if docker {
+        Segments(
+          label: "Вид Docker",
+          options: [(false, "По проектам"), (true, "Технический состав")],
+          selection: Binding(
+            get: { nav.dockerDetails },
+            set: {
+              nav.dockerDetails = $0
+              nav.dockerKind = nil
+              nav.query = ""
+              nav.candidatesOnly = false
+            }))
       }
-    }.padding(.horizontal, 24).padding(.vertical, 16).frame(
-      maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(.horizontal, Theme.Fathom.six).padding(.vertical, 14)
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 
@@ -106,41 +141,50 @@ struct SessionList: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      SearchField(hint: "Поиск по папке или ID сессии", text: $nav.query)
+      SearchInset(hint: "Поиск по папке или ID сессии", text: $nav.query)
+        .padding(.horizontal, 20).padding(.vertical, Theme.Fathom.two)
+      Seam()
       let list = (project?.sessions ?? []).filter {
         nav.query.isEmpty || $0.cwd.localizedCaseInsensitiveContains(nav.query)
           || $0.id.localizedCaseInsensitiveContains(nav.query)
       }
       if list.isEmpty {
-        emptyState("Сессий не найдено", "Здесь появляются сессии с рабочей папкой в этом проекте.")
+        EmptyNote(
+          title: "Сессий не найдено",
+          text: "Здесь появляются сессии с рабочей папкой в этом проекте.", icon: "terminal")
       } else {
         ScrollView {
-          LazyVStack(spacing: 1) {
-            ForEach(list) { s in
+          LazyVStack(spacing: 0) {
+            ForEach(list) { session in
               Button {
-                nav.session = s.id
+                nav.session = session.id
                 nav.selection = nil
                 nav.query = ""
               } label: {
                 HStack(spacing: 10) {
-                  Image(systemName: "terminal").foregroundStyle(Color.indigo)
-                  VStack(alignment: .leading, spacing: 4) {
-                    Text(s.label).font(.body.weight(.medium))
-                    Text((s.cwd as NSString).abbreviatingWithTildeInPath).font(.caption).lineLimit(
-                      1
-                    ).truncationMode(.middle).foregroundStyle(.secondary)
+                  Tile(icon: Category.agents.icon, tint: Category.agents.tone)
+                  VStack(alignment: .leading, spacing: 2) {
+                    Text(session.label).font(Theme.strong)
+                    Text((session.cwd as NSString).abbreviatingWithTildeInPath).font(Theme.note)
+                      .lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.mist)
                   }
                   Spacer()
-                  Text(s.date.formatted(date: .abbreviated, time: .shortened)).font(.caption)
-                    .foregroundStyle(.secondary)
-                  Image(systemName: "chevron.right").font(.caption)
-                }.padding(.horizontal, 12).padding(.vertical, 8).contentShape(Rectangle())
-              }.buttonStyle(.plain)
-              Divider()
+                  Text(session.date.stamp).font(Theme.note).monospacedDigit()
+                    .foregroundStyle(Theme.mist)
+                  Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Theme.murk)
+                }
+                .padding(.horizontal, 10).frame(minHeight: Theme.Size.row)
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain).rowGround()
+              Seam().padding(.leading, 48)
             }
-          }.padding(.horizontal, 13)
+          }
+          .padding(.horizontal, 10)
         }
       }
-    }.frame(maxHeight: .infinity)
+    }
+    .frame(maxHeight: .infinity)
   }
 }

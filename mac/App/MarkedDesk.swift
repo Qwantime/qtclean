@@ -29,54 +29,58 @@ struct MarkedDesk: View {
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      HStack {
-        TextField("Найти проект или файл", text: $query).textFieldStyle(.roundedBorder)
+      HStack(spacing: Theme.Fathom.two) {
+        SearchInset(hint: "Найти проект или файл", text: $query)
         OrderPicker(order: $order)
-        Picker("Пометка", selection: $filter) {
-          Text("Все записи").tag(Optional<OwnerMark>.none)
-          ForEach(OwnerMark.allCases) { mark in Text(mark.label).tag(Optional(mark)) }
-        }.labelsHidden().fixedSize()
-      }.padding(.horizontal, 18).padding(.vertical, 8)
-      Divider()
+        Menu {
+          Button("Все записи") { filter = nil }
+          ForEach(OwnerMark.allCases) { mark in Button(mark.label) { filter = mark } }
+        } label: {
+          Text(filter?.label ?? "Все записи")
+        }
+        .quietMenu().accessibilityLabel("Пометка")
+      }.padding(.horizontal, 20).padding(.vertical, Theme.Fathom.two)
+      Seam()
       if entries.isEmpty {
-        ContentUnavailableView(
-          "Пока нет записей", systemImage: "tag",
-          description: Text(
-            filter == nil && query.isEmpty
-              ? "Задайте \(AgentClient.name) вопрос в карточке находки или поставьте свою пометку."
-              : "Попробуйте другую пометку или строку поиска.")
-        )
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        EmptyNote(
+          title: "Пока нет записей",
+          text: filter == nil && query.isEmpty
+            ? "Задайте \(AgentClient.name) вопрос в карточке находки или поставьте свою пометку."
+            : "Попробуйте другую пометку или строку поиска.", icon: "tag")
       } else {
         ScrollView {
           LazyVStack(spacing: 0) {
             ForEach(entries) { entry in
               if let item = store.index.items[entry.target.finding] {
-                HStack(spacing: 9) {
-                  Image(systemName: entry.mark?.icon ?? "text.bubble").foregroundStyle(
-                    entry.mark?.tint ?? Surface.teal)
+                HStack(spacing: 10) {
+                  Tile(
+                    icon: entry.mark?.icon ?? "text.bubble",
+                    tint: entry.mark?.tint ?? Theme.current)
                   Button {
                     open(entry, item)
                   } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                      Text(entry.target.relative ?? item.title).lineLimit(2).truncationMode(.middle)
+                    VStack(alignment: .leading, spacing: 2) {
+                      Text(entry.target.relative ?? item.title).font(Theme.strong).lineLimit(2)
+                        .truncationMode(.middle)
                       Text(
                         [
                           store.index.owners[item.id]?.first?.name ?? item.group.label,
                           entry.mark?.label ?? "Диалог с \(AgentClient.name)",
                         ].joined(separator: " · ")
                       )
-                      .font(.caption).foregroundStyle(.secondary)
+                      .font(Theme.note).foregroundStyle(Theme.mist)
                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                   }.buttonStyle(.plain)
+                  Text(Assessment.date(date(entry))).font(Theme.note).monospacedDigit()
+                    .foregroundStyle(Theme.mist)
                   MarkMenu(store: store, target: entry.target, compact: true)
-                  Text(Assessment.date(date(entry))).font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                }.padding(.horizontal, 12).padding(.vertical, 10)
-                Divider()
+                }
+                .padding(.horizontal, Theme.Fathom.two).frame(minHeight: Theme.Size.row)
+                .rowGround()
+                Seam().padding(.leading, 46)
               }
             }
-          }.padding(.horizontal, 8)
+          }.padding(.horizontal, 10)
         }.frame(maxHeight: .infinity)
       }
     }

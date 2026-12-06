@@ -12,53 +12,54 @@ struct AgentOperationSheet: View {
     )
   }
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Label("Проверка с \(AgentClient.name)", systemImage: "text.bubble").font(.title2.weight(.semibold))
+    SheetFrame(title: "Проверка с \(AgentClient.name)") {
       ScrollView {
-        VStack(alignment: .leading, spacing: 12) {
-          Text(draft.summary).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 0) {
+          Text(draft.summary).font(Theme.body).lineSpacing(3).textSelection(.enabled)
+            .padding(.horizontal, 20).padding(.vertical, Theme.Fathom.three)
           ForEach(draft.lines) { line in
-            Divider()
-            HStack(alignment: .top) {
-              if line.decision == "hold" {
-                Image(systemName: "lock").foregroundStyle(.secondary).frame(width: 18)
-              } else {
-                Toggle(
-                  "",
-                  isOn: Binding(
-                    get: { chosen.contains(line.id) },
-                    set: { yes in if yes { chosen.insert(line.id) } else { chosen.remove(line.id) }
-                    })
-                ).labelsHidden().toggleStyle(.checkbox).accessibilityLabel(
-                  "Выбрать " + line.pick.name)
+            Seam().padding(.leading, 20)
+            HStack(alignment: .top, spacing: 10) {
+              Group {
+                if line.decision == "hold" {
+                  Image(systemName: "lock").font(.system(size: 11)).foregroundStyle(Theme.murk)
+                } else {
+                  InventoryControl(
+                    kind: .checkbox(chosen.contains(line.id)), title: "Выбрать " + line.pick.name,
+                    identifier: "agent-" + line.id, enabled: true
+                  ) { chosen.formSymmetricDifference([line.id]) }
+                  .fixedSize()
+                }
               }
-              VStack(alignment: .leading, spacing: 4) {
-                Text(line.pick.name).font(.headline)
-                Text(line.pick.detail).font(.caption.monospaced()).textSelection(.enabled)
+              .frame(width: 22, height: 18)
+              VStack(alignment: .leading, spacing: 3) {
+                Text(line.pick.name).font(Theme.strong)
+                Text(line.pick.detail).font(Theme.path).foregroundStyle(Theme.mist)
+                  .textSelection(.enabled)
                 Text(
                   line.decision == "hold"
                     ? "Оставить · " + line.reason
                     : (line.wasSelected ? "" : "Дополнительный объект · ") + line.reason
-                ).font(.callout).foregroundStyle(.secondary)
+                ).font(Theme.body).foregroundStyle(Theme.spray)
               }
               Spacer()
-              Text(line.pick.bytes.map(Finding.format) ?? "—").monospacedDigit()
+              Text(line.pick.bytes.map(Finding.format) ?? "—").font(Theme.sounding(13))
             }
+            .padding(.horizontal, 20).padding(.vertical, 9)
           }
         }.frame(maxWidth: .infinity, alignment: .leading)
       }
-      Divider()
-      HStack {
-        Button("Закрыть") { store.agentDraft = nil }.keyboardShortcut(.cancelAction)
-        Spacer()
-        if !draft.lines.isEmpty {
-          Button("В мой выбор") { store.acceptAgent(draft, chosen: chosen, execute: false) }
-            .disabled(chosen.isEmpty)
-          Button("Поручить \(AgentClient.name) · \(chosen.count)") {
-            store.acceptAgent(draft, chosen: chosen, execute: true)
-          }.disabled(chosen.isEmpty).buttonStyle(.borderedProminent)
-        }
+    } actions: {
+      Button("Закрыть") { store.agentDraft = nil }.buttonStyle(.quiet)
+        .keyboardShortcut(.cancelAction)
+      Spacer()
+      if !draft.lines.isEmpty {
+        Button("В мой выбор") { store.acceptAgent(draft, chosen: chosen, execute: false) }
+          .buttonStyle(.quiet).disabled(chosen.isEmpty)
+        Button("Поручить \(AgentClient.name) · \(chosen.count)") {
+          store.acceptAgent(draft, chosen: chosen, execute: true)
+        }.buttonStyle(.pill).disabled(chosen.isEmpty)
       }
-    }.padding(22).frame(minWidth: 570, idealWidth: 660, minHeight: 380, idealHeight: 520)
+    }.frame(minWidth: 570, idealWidth: 660, minHeight: 380, idealHeight: 520)
   }
 }

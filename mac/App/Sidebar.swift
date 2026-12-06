@@ -5,74 +5,113 @@ struct Sidebar: View {
   let current: Destination
   let go: (Destination) -> Void
   @State private var projectQuery = ""
-  @Namespace private var navigation
+  @Namespace private var selection
 
   var body: some View {
     let projects = store.index.projects
+    let heaviest = projects.map(store.weight).max() ?? 0
     VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 10) {
-        Image(systemName: "square.stack.3d.up.fill").font(.title2).foregroundStyle(Surface.teal)
-        Text("QtClean").font(.system(size: 19, weight: .semibold, design: .rounded))
-      }.padding(.horizontal, 16).padding(.vertical, 17)
-      HStack(spacing: 6) {
-        Image(systemName: "magnifyingglass")
-        TextField("Найти проект", text: $projectQuery).textFieldStyle(.plain).accessibilityLabel(
-          "Найти проект")
-      }.font(.callout).foregroundStyle(.secondary).padding(7).background(
-        .primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 7)
-      ).padding(.horizontal, 11)
-      Text("Проекты").font(.caption.weight(.semibold)).foregroundStyle(.secondary).padding(
-        .horizontal, 16
-      ).padding(.top, 16).padding(.bottom, 5)
+      HStack(spacing: 9) {
+        Mark(size: 24)
+        Text("QtClean").font(.system(size: 16, weight: .semibold, design: .rounded))
+      }
+      // The window buttons sit in the corner above the mark.
+      .padding(.horizontal, Theme.Fathom.four).padding(.top, 40).padding(.bottom, 14)
+      pageRow(.home).padding(.horizontal, Theme.Fathom.two)
+      HStack {
+        SectionLabel("Проекты")
+        Spacer()
+        if !projects.isEmpty {
+          Text("\(projects.count)").font(Theme.sounding(11, .medium)).foregroundStyle(Theme.murk)
+        }
+      }
+      .padding(.horizontal, Theme.Fathom.four).padding(.top, 18).padding(.bottom, 7)
+      SearchInset(hint: "Найти проект", text: $projectQuery)
+        .padding(.horizontal, 10).padding(.bottom, 6)
       ScrollView {
-        LazyVStack(spacing: 2) {
+        LazyVStack(spacing: 1) {
           ForEach(
             projects.filter {
               projectQuery.isEmpty || $0.shortPath.localizedCaseInsensitiveContains(projectQuery)
             }
-          ) { p in
-            navRow(
-              p.name, icon: "folder", to: .project(p.id), tip: p.shortPath,
-              weight: store.weight(p))
+          ) { project in
+            let weight = store.weight(project)
+            SidebarRow(
+              active: current == .project(project.id), selection: selection,
+              tip: project.shortPath, action: { go(.project(project.id)) }
+            ) { active in
+              VStack(spacing: 3) {
+                HStack(spacing: Theme.Fathom.two) {
+                  Text(project.name).font(active ? Theme.strong : Theme.body).lineLimit(1)
+                    .foregroundStyle(active ? Theme.foam : Theme.spray)
+                  Spacer(minLength: Theme.Fathom.one)
+                  if weight > 0 {
+                    Text(Finding.format(weight)).font(Theme.sounding(11, .medium)).lineLimit(1)
+                      .foregroundStyle(active ? Theme.spray : Theme.mist).layoutPriority(1)
+                  }
+                }
+                // The project's level: its leftovers against the heaviest project.
+                Capsule().fill(Theme.sand.opacity(active ? 0.95 : 0.6))
+                  .frame(height: 1.5)
+                  .scaleEffect(
+                    x: weight > 0 ? max(0.012, Double(weight) / Double(heaviest)) : 0, y: 1,
+                    anchor: .leading)
+              }
+              .padding(.top, 7).padding(.bottom, 5)
+            }
           }
           if projects.isEmpty {
-            Text("После полной проверки").font(.caption).foregroundStyle(.secondary).padding(9)
+            Text("Появятся после полной проверки").font(Theme.note).foregroundStyle(Theme.mist)
+              .frame(maxWidth: .infinity, alignment: .leading).padding(Theme.Fathom.two)
           }
-        }.padding(.horizontal, 8)
+        }
+        .padding(.horizontal, Theme.Fathom.two)
       }
-      Divider().padding(.vertical, 8)
-      VStack(spacing: 2) {
-        navRow("Мой разбор", icon: "tag", to: .triage)
-        navRow("Docker", icon: "square.3.layers.3d", to: .docker)
-        navRow("Общие хранилища", icon: "externaldrive", to: .shared)
-        navRow("Все находки", icon: "list.bullet.rectangle", to: .all)
-      }.padding(.horizontal, 8).padding(.bottom, 10)
-    }.background(.regularMaterial)
+      Seam().padding(.vertical, 6)
+      VStack(spacing: 1) { ForEach(Page.fixed, id: \.destination) { pageRow($0) } }
+        .padding(.horizontal, Theme.Fathom.two).padding(.bottom, 10)
+    }
+    .background(Theme.abyss)
   }
-  private func navRow(
-    _ title: String, icon: String, to dest: Destination, tip: String? = nil, weight: Int64? = nil
-  ) -> some View {
-    let active = dest == current
-    return Button {
-      go(dest)
-    } label: {
-      HStack(spacing: 8) {
-        Image(systemName: icon).foregroundStyle(active ? Surface.teal : Color.secondary).frame(
-          width: 17)
-        Text(title).lineLimit(1).font(.callout.weight(active ? .semibold : .regular))
-        Spacer(minLength: 4)
-        if let weight, weight > 0 {
-          Text(ByteCountFormatter.string(fromByteCount: weight, countStyle: .file))
-            .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
-            .layoutPriority(1)
-        }
-      }.padding(.horizontal, 8).frame(height: 32).contentShape(Rectangle()).background {
-        if active {
-          RoundedRectangle(cornerRadius: 7).fill(Surface.teal.opacity(0.17)).matchedGeometryEffect(
-            id: "sidebar-selection", in: navigation)
-        }
+  private func pageRow(_ page: Page) -> some View {
+    SidebarRow(
+      active: current == page.destination, selection: selection, tip: page.title,
+      action: { go(page.destination) }
+    ) { active in
+      HStack(spacing: Theme.Fathom.two) {
+        Image(systemName: page.icon).font(.system(size: 12, weight: .medium))
+          .foregroundStyle(active ? Theme.current : Theme.mist).frame(width: 18)
+        Text(page.title).font(active ? Theme.strong : Theme.body).lineLimit(1)
+          .foregroundStyle(active ? Theme.foam : Theme.spray)
+        Spacer(minLength: 0)
       }
+      .frame(height: 30)
+    }
+  }
+}
 
-    }.buttonStyle(.plain).help(tip ?? title).accessibilityAddTraits(active ? .isSelected : [])
+/// One destination. The selection slides between rows as one piece of raised water.
+private struct SidebarRow<Label: View>: View {
+  let active: Bool
+  let selection: Namespace.ID
+  let tip: String
+  let action: () -> Void
+  @ViewBuilder let label: (Bool) -> Label
+  @State private var hovering = false
+
+  var body: some View {
+    Button(action: action) {
+      label(active).padding(.horizontal, Theme.Fathom.two).contentShape(Rectangle())
+        .background {
+          if active {
+            RoundedRectangle(cornerRadius: Theme.Radius.stone).fill(Theme.swell)
+              .matchedGeometryEffect(id: "selection", in: selection)
+          } else if hovering {
+            RoundedRectangle(cornerRadius: Theme.Radius.stone).fill(Theme.swell.opacity(0.5))
+          }
+        }
+    }
+    .buttonStyle(.plain).help(tip).accessibilityAddTraits(active ? .isSelected : [])
+    .onHover { hovering = $0 }
   }
 }

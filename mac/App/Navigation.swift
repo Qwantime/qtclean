@@ -1,8 +1,22 @@
 import Foundation
 
 enum Destination: Hashable {
+  case home
   case project(String)
-  case docker, shared, all, triage
+  case docker, shared, triage, all
+}
+/// A fixed page of the sidebar.
+struct Page {
+  let destination: Destination
+  let title, icon: String
+  static let home = Page(destination: .home, title: "Обзор", icon: "water.waves")
+  /// The pages under the project list, in their order. A new page is one more line here.
+  static let fixed = [
+    Page(destination: .docker, title: "Docker", icon: "square.3.layers.3d"),
+    Page(destination: .shared, title: "Общие хранилища", icon: "externaldrive"),
+    Page(destination: .triage, title: "Мой разбор", icon: "tag"),
+    Page(destination: .all, title: "Все находки", icon: "list.bullet.rectangle"),
+  ]
 }
 enum ProjectTab: String, CaseIterable {
   case proposal = "Предложение"
@@ -23,6 +37,8 @@ struct Navigation {
   var dockerKind: String?
   var facet: Category?
   var candidatesOnly = false
+  /// Only builds and dependencies nothing touched for more than thirty days.
+  var staleOnly = false
   var query = ""
 
   var tab: ProjectTab {
@@ -52,14 +68,17 @@ struct Place {
     return nil
   }
   var thread: Project.Session? { project?.sessions.first { $0.id == nav.session } }
-  var title: String {
-    if let project { return project.name }
-    return switch destination {
-    case .triage: "Мой разбор"
-    case .docker: "Docker"
-    case .shared: "Общие хранилища"
-    default: "Все находки"
+  var page: Page { Page.fixed.first { $0.destination == destination } ?? .home }
+  var title: String { project?.name ?? page.title }
+  /// The way from the sidebar to what is on screen.
+  var crumbs: [String] {
+    var trail = project.map { ["Проекты", $0.name] } ?? [page.title]
+    if let thread { trail += ["Сессии", thread.label] }
+    if let group = dockerSummary.first(where: { $0.rule == nav.dockerKind }) {
+      trail.append(group.title)
     }
+    if let item = nav.selection.flatMap({ store.index.items[$0] }) { trail.append(item.title) }
+    return trail
   }
   var dockerSummary: [Finding] {
     let order = ["docker-volumes", "docker-images", "docker-build", "docker-containers"]
@@ -71,6 +90,16 @@ struct Place {
       store.suggestions.values.filter { $0.projectId == project.id }.map(\.id))
   }
   var scopedRows: [Finding] {
+    reach.filter {
+      (nav.facet == nil || $0.group == nav.facet) && (!nav.staleOnly || store.isStale($0))
+    }
+  }
+  /// How many rows of each kind the page holds before the kind filter.
+  var kinds: [Category: Int] {
+    Dictionary(grouping: reach, by: \.group).mapValues(\.count)
+  }
+  /// Everything the page reaches, before the owner narrows it.
+  private var reach: [Finding] {
     let report = store.report?.findings ?? []
     let base: [Finding]
     switch destination {
@@ -94,9 +123,9 @@ struct Place {
     case .shared:
       base = report.filter { store.index.owners[$0.id] == nil && $0.group != .docker }
     case .all: base = report
-    case .triage: return []
+    case .triage, .home: return []
     }
-    return base.filter { nav.facet == nil || $0.group == nav.facet }
+    return base
   }
   var rows: [Finding] {
     scopedRows.filter { item in

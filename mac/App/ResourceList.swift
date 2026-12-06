@@ -1,38 +1,14 @@
 import SwiftUI
 
-struct SearchField: View {
-  let hint: String
-  @Binding var text: String
-
-  var body: some View {
-    HStack {
-      Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-      TextField(hint, text: $text).textFieldStyle(.plain).accessibilityLabel(hint)
-      if !text.isEmpty {
-        Button {
-          text = ""
-        } label: {
-          Image(systemName: "xmark.circle.fill")
-        }.buttonStyle(.plain).foregroundStyle(.secondary)
-      }
-    }.padding(.horizontal, 9).frame(height: 28).background(
-      .primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6)
-    ).padding(.horizontal, 18).padding(.vertical, 5)
-  }
-}
-
-@MainActor func emptyState(_ title: String, _ text: String) -> some View {
-  ContentUnavailableView(title, systemImage: "tray", description: Text(text)).frame(
-    maxWidth: .infinity, maxHeight: .infinity)
-}
-
 /// The rows of a project, a session, a Docker group or the whole report.
 struct ResourceList: View {
   @ObservedObject var store: Store
   let place: Place
+  let wide: Bool
   @Binding var nav: Navigation
   @Binding var order: InventoryOrder
   @Binding var unfolded: Set<String>
+  @Environment(\.accessibilityReduceMotion) private var reduce
 
   var body: some View {
     let project = place.project
@@ -40,71 +16,25 @@ struct ResourceList: View {
     let list = place.rows.filter { !store.finished.contains($0.id) }
     VStack(alignment: .leading, spacing: 0) {
       if let thread = place.thread {
-        Button {
+        back("Сессии   /   " + thread.label) {
           nav.session = nil
           nav.selection = nil
           nav.focusKey = nil
           nav.query = ""
-        } label: {
-          Label("Сессии   /   " + thread.label, systemImage: "chevron.left")
-        }.buttonStyle(.plain).padding(.horizontal, 19)
+        }
       } else if place.destination == .docker,
         let group = place.dockerSummary.first(where: { $0.rule == nav.dockerKind })
       {
-        Button {
+        back("Docker   /   \(group.title) · \(group.size)") {
           nav.dockerKind = nil
           nav.selection = nil
           nav.focusKey = nil
           nav.query = ""
           nav.candidatesOnly = false
-        } label: {
-          Label("Docker   /   \(group.title) · \(group.size)", systemImage: "chevron.left")
-        }.buttonStyle(.plain).padding(.horizontal, 19)
-      }
-      HStack(spacing: 8) {
-        if let project, nav.tab == .links {
-          let offer = store.offers[project.id].flatMap { $0.days == store.days ? $0 : nil }
-          let parentIDs = Set(scopedRows.map(\.id))
-          let choices = (offer?.items ?? []).filter {
-            parentIDs.contains($0.pick.parentID) && store.canSelect($0.pick)
-          }
-          Picker("Объекты проекта", selection: $nav.candidatesOnly) {
-            Text("Все связи · \(scopedRows.count)").tag(false)
-            Text(offer == nil ? "Можно очистить" : "Можно очистить · \(choices.count)").tag(true)
-          }.pickerStyle(.segmented).labelsHidden().fixedSize()
-          let suggested = choices.filter { $0.suggested }.map(\.pick)
-          if !suggested.isEmpty && !nav.candidatesOnly && nav.query.isEmpty {
-            let all = suggested.allSatisfy { store.picks[$0.id] != nil }
-            InventoryControl(
-              kind: .proposal(all),
-              title: all
-                ? "Снять выбор"
-                : "Выбрать · " + Finding.format(suggested.compactMap(\.bytes).reduce(0, +)),
-              identifier: "choose-proposal", enabled: store.busy == nil
-            ) { store.toggleAll(suggested) }.fixedSize()
-          }
-          Spacer()
-          Menu {
-            Button("Все типы") { nav.facet = nil }
-            ForEach(Category.allCases) { group in
-              let n = place.associations.filter { store.index.items[$0]?.group == group }.count
-              if n > 0 { Button("\(group.label) · \(n)") { nav.facet = group } }
-            }
-          } label: {
-            Label(nav.facet?.label ?? "Тип", systemImage: "line.3.horizontal.decrease")
-          }
-          .fixedSize().controlSize(.small)
-        } else {
-          Toggle("Можно очистить", isOn: $nav.candidatesOnly).toggleStyle(.checkbox).font(.callout)
-          if !nav.candidatesOnly {
-            Text("\(list.count)").foregroundStyle(.secondary).monospacedDigit()
-          }
-          Spacer()
         }
-        OrderPicker(order: $order)
-      }.padding(.horizontal, 20).padding(.vertical, 5)
-      SearchField(hint: "Найти название или путь", text: $nav.query)
-      Divider()
+      }
+      toolbar(project, scopedRows)
+      Seam()
       if nav.candidatesOnly {
         AvailableActions(
           store: store, project: project, parents: scopedRows, query: nav.query, order: order,
@@ -115,40 +45,119 @@ struct ResourceList: View {
             nav.facet = nil
           })
       } else if list.isEmpty {
-        emptyState(
-          "Нет подходящих объектов",
-          project != nil && nav.tab == .cleanup
+        EmptyNote(
+          title: "Нет подходящих объектов",
+          text: project != nil && nav.tab == .cleanup
             ? "Откройте «Все связи» для просмотра рабочих данных проекта."
             : "Измените фильтр или область проверки.")
       } else {
         ScrollView {
           LazyVStack(spacing: 0) {
             ForEach(list) { item in
-              if item.cleanup != nil {
-                InspectableFolder(store: store, item: item, inspect: { nav.inspect(item) })
-              } else if let option = CleanupOption(object: item), option.pick != nil {
-                CleanupOptionRow(store: store, option: option, info: { nav.inspect(item) })
-              } else if item.ownerDecides {
-                OwnerFolder(
-                  store: store, item: item,
-                  relation: place.relation(for: item) ?? place.relativePath(item),
-                  unfolded: $unfolded
-                ) { nav.inspect(item) }
-              } else {
-                ResourceRow(
-                  store: store, item: item, selected: item.id == nav.selection,
-                  relation: place.relation(for: item) ?? place.relativePath(item)
-                ) { nav.inspect(item) }
+              VStack(spacing: 0) {
+                row(item)
+                Seam().padding(.leading, 46)
               }
-              Divider().padding(.leading, 46)
+              .transition(reduce ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
             }
-          }.padding(.horizontal, 10)
-        }.frame(maxHeight: .infinity)
+          }
+          .padding(.horizontal, 10).padding(.vertical, Theme.Fathom.one)
+          .animation(reduce ? nil : Theme.Motion.ebb, value: store.finished.count)
+        }
+        .frame(maxHeight: .infinity)
       }
-    }.frame(maxHeight: .infinity)
-      .task(id: "\(place.destination)/\(store.report?.scanId ?? "")/\(store.days)") {
-        await store.loadOwnerOptions(scopedRows)
-        if let project, nav.tab == .links { _ = try? await store.loadOffer(project) }
+    }
+    .frame(maxHeight: .infinity)
+    .task(id: "\(place.destination)/\(store.report?.scanId ?? "")/\(store.days)") {
+      await store.loadOwnerOptions(scopedRows)
+      if let project, nav.tab == .links { _ = try? await store.loadOffer(project) }
+    }
+  }
+  @ViewBuilder private func row(_ item: Finding) -> some View {
+    let relation = place.relation(for: item) ?? place.relativePath(item)
+    if item.cleanup != nil {
+      InspectableFolder(store: store, item: item, inspect: { nav.inspect(item) })
+    } else if let option = CleanupOption(object: item), option.pick != nil {
+      CleanupOptionRow(store: store, option: option, info: { nav.inspect(item) })
+    } else if item.ownerDecides {
+      OwnerFolder(store: store, item: item, relation: relation, unfolded: $unfolded) {
+        nav.inspect(item)
       }
+    } else {
+      ResourceRow(
+        store: store, item: item, selected: item.id == nav.selection, relation: relation
+      ) { nav.inspect(item) }
+    }
+  }
+  private func back(_ title: String, _ action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      Label(title, systemImage: "chevron.left").font(Theme.strong).foregroundStyle(Theme.spray)
+    }
+    .buttonStyle(.plain).padding(.horizontal, 20).padding(.top, Theme.Fathom.two)
+  }
+  /// Search and the filters. One line in a wide window, two in a narrow one.
+  @ViewBuilder private func toolbar(_ project: Project?, _ scopedRows: [Finding]) -> some View {
+    let offer = project.flatMap { store.offers[$0.id] }.flatMap {
+      $0.days == store.days ? $0 : nil
+    }
+    let parentIDs = Set(scopedRows.map(\.id))
+    let choices = (offer?.items ?? []).filter {
+      parentIDs.contains($0.pick.parentID) && store.canSelect($0.pick)
+    }
+    let suggested = nav.tab == .links ? choices.filter { $0.suggested }.map(\.pick) : []
+    let search = SearchInset(hint: "Найти название или путь", text: $nav.query)
+    let filters = HStack(spacing: Theme.Fathom.two) {
+      Segments(
+        label: "Объекты",
+        options: [
+          (false, "Все · \(scopedRows.count)"),
+          (true, offer == nil ? "Можно очистить" : "Можно очистить · \(choices.count)"),
+        ], selection: $nav.candidatesOnly)
+      if !suggested.isEmpty && !nav.candidatesOnly && nav.query.isEmpty {
+        let all = suggested.allSatisfy { store.picks[$0.id] != nil }
+        InventoryControl(
+          kind: .proposal(all),
+          title: all
+            ? "Снять выбор"
+            : "Выбрать · " + Finding.format(suggested.compactMap(\.bytes).reduce(0, +)),
+          identifier: "choose-proposal", enabled: store.busy == nil
+        ) { store.toggleAll(suggested) }.fixedSize()
+      }
+      Spacer(minLength: 0)
+      if nav.staleOnly {
+        Button {
+          nav.staleOnly = false
+        } label: {
+          Label("Больше 30 дней", systemImage: "xmark")
+        }
+        .buttonStyle(.quiet).help("Показаны сборки и зависимости без изменений больше 30 дней")
+      }
+      Menu {
+        Button("Все типы") { nav.facet = nil }
+        ForEach(Category.allCases) { group in
+          if let count = place.kinds[group] {
+            Button("\(group.label) · \(count)") { nav.facet = group }
+          }
+        }
+      } label: {
+        Label(nav.facet?.label ?? "Тип", systemImage: "line.3.horizontal.decrease")
+      }
+      .quietMenu()
+      OrderPicker(order: $order)
+    }
+    Group {
+      if wide {
+        HStack(spacing: Theme.Fathom.two) {
+          search.frame(width: 240)
+          filters
+        }
+      } else {
+        VStack(spacing: Theme.Fathom.two) {
+          filters
+          search
+        }
+      }
+    }
+    .padding(.horizontal, 20).padding(.vertical, Theme.Fathom.two)
   }
 }

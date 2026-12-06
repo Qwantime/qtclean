@@ -22,7 +22,7 @@ extension Store {
   var selectionEffects: String {
     let counts = Dictionary(grouping: picks.values, by: \.method).mapValues(\.count)
     if counts.count == 1 {
-      if counts[.trash] != nil { return "Можно вернуть из Корзины" }
+      if counts[.trash] != nil { return "Можно восстановить из Корзины" }
       if counts[.docker] != nil { return "Docker удалит выбранные объекты сразу" }
       return "Git сохранит ветку и её коммиты"
     }

@@ -38,52 +38,51 @@ struct AvailableActions: View {
         let rows = visible
         if rows.isEmpty {
           VStack(spacing: 9) {
-            Image(systemName: "checkmark.shield").font(.title2).foregroundStyle(Surface.teal)
-            Text(query.isEmpty ? "Доступных действий нет" : "Совпадений нет").font(.headline)
+            Image(systemName: "checkmark.shield").font(.system(size: 26, weight: .light))
+              .foregroundStyle(Theme.kelp)
+            Text(query.isEmpty ? "Доступных действий нет" : "Совпадений нет").font(Theme.lead)
             Text(
               result.issues.first
                 ?? (query.isEmpty
                   ? "По выбранным правилам ядро не подтвердило ни одного объекта для очистки."
                   : "Попробуйте другое имя или путь.")
             )
-            .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-            Button("Показать все связи", action: showAll).buttonStyle(.link)
+            .font(Theme.body).foregroundStyle(Theme.mist).multilineTextAlignment(.center)
+            Button("Показать все связи", action: showAll).buttonStyle(.inline)
           }.padding(12).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
           ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
-              Text(
+              SectionLabel(
                 "\(rows.count) \(numberWord(rows.count,"объект","объекта","объектов")) · \(Finding.format(rows.compactMap(\.pick.bytes).reduce(0,+)))"
               )
-              .font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.vertical, 7)
+              .padding(.horizontal, Theme.Fathom.two).padding(.vertical, Theme.Fathom.two)
               if let issue = result.issues.first {
-                Text(issue).font(.caption).foregroundStyle(.secondary)
+                Text(issue).font(Theme.note).foregroundStyle(Theme.amber)
+                  .padding(.horizontal, Theme.Fathom.two).padding(.bottom, Theme.Fathom.one)
               }
               ForEach(rows) { action in
                 let pick = action.pick
+                let chosen = store.picks[pick.id] != nil
                 HStack(spacing: 10) {
                   InventoryControl(
-                    kind: .checkbox(store.picks[pick.id] != nil),
+                    kind: .checkbox(chosen),
                     title: "Выбрать " + pick.name, identifier: "choose-" + pick.id,
                     enabled: store.busy == nil
-                  ) { store.toggle(pick) }.fixedSize()
+                  ) { store.toggle(pick) }.fixedSize().frame(width: 22)
                   Button {
                     store.toggle(pick)
                   } label: {
                     HStack {
-                      VStack(alignment: .leading, spacing: 3) {
-                        Text(pick.name).font(.body.weight(.medium)).lineLimit(1).truncationMode(
-                          .middle)
-                        Text(action.reason).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        Text(
-                          [date(action).map { Assessment.date($0) }, pick.detail].compactMap { $0 }
-                            .joined(separator: " · ")
-                        )
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(
-                          .middle)
+                      VStack(alignment: .leading, spacing: 2) {
+                        Text(pick.name).font(Theme.strong).lineLimit(1).truncationMode(.middle)
+                        Text(action.reason).font(Theme.note).foregroundStyle(Theme.spray)
+                          .lineLimit(1)
+                        Text(pick.detail).font(Theme.note).lineLimit(1).truncationMode(.middle)
+                          .foregroundStyle(chosen ? Theme.spray : Theme.mist)
                       }
                       Spacer()
-                      Text(pick.bytes.map(Finding.format) ?? "—").monospacedDigit()
+                      Measure(size: pick.bytes.map(Finding.format) ?? "—", date: date(action))
                     }.contentShape(Rectangle())
                   }.buttonStyle(.plain).disabled(store.busy != nil)
                   if let parent = store.index.items[pick.parentID] {
@@ -92,20 +91,23 @@ struct AvailableActions: View {
                     } label: {
                       Image(systemName: "info.circle")
                     }
-                    .buttonStyle(.plain).help("Основания и связи")
+                    .buttonStyle(.icon).help("Основания и связи")
+                    .accessibilityLabel("Сведения о " + parent.title)
                   }
-                }.padding(.vertical, 8)
-                Divider()
+                }
+                .padding(.horizontal, Theme.Fathom.two).padding(.vertical, 6)
+                .frame(minHeight: Theme.Size.row).rowGround(chosen: chosen)
+                Seam().padding(.leading, 40)
               }
-            }.padding(.horizontal, 20)
+            }.padding(.horizontal, 10)
           }
         }
       } else if let failure {
-        Text(failure).foregroundStyle(.secondary).padding()
+        Text(failure).font(Theme.body).foregroundStyle(Theme.spray).padding()
       } else {
         HStack {
           ProgressView().controlSize(.small)
-          Text("Проверяем отдельные объекты…")
+          Text("Проверяем отдельные объекты…").font(Theme.body).foregroundStyle(Theme.spray)
         }.padding()
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)

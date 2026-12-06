@@ -1,112 +1,85 @@
-import AppKit
 import SwiftUI
 
+/// Where the owner is, how fresh the report is and the one way to refresh it.
 struct TopBar: View {
   @ObservedObject var store: Store
-  let project: Project?
-  @Binding var showHistory: Bool
+  let crumbs: [String]
 
   var body: some View {
     HStack(spacing: 10) {
-      Text(project == nil ? "Хранилище" : "Проекты").font(.callout.weight(.medium)).foregroundStyle(
-        .secondary)
-      Spacer()
-      if store.busy != nil { ProgressView().controlSize(.small) }
-      if store.canCancel {
-        Button("Остановить") { store.cancel() }
-      } else {
-        Menu {
-          Button("Полная проверка") {
-            store.quick = false
-            store.scan()
+      HStack(spacing: 6) {
+        ForEach(Array(crumbs.enumerated()), id: \.offset) { step, crumb in
+          if step > 0 {
+            Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
+              .foregroundStyle(Theme.murk)
           }
-          Button("Быстрая сводка") {
-            store.quick = true
-            store.scan()
-          }
-        } label: {
-          Label("Проверить", systemImage: "arrow.clockwise")
-        } primaryAction: {
-          store.quick = false
-          store.scan()
+          Text(crumb).font(Theme.strong).lineLimit(1).truncationMode(.middle)
+            .foregroundStyle(step == crumbs.count - 1 ? Theme.foam : Theme.mist)
+            .layoutPriority(step == crumbs.count - 1 ? 1 : 0)
         }
-        .fixedSize().disabled(store.busy != nil)
       }
+      Spacer(minLength: Theme.Fathom.two)
       if store.pendingCount > 0 {
         Button {
           store.staged()
         } label: {
-          Label(String(store.pendingCount), systemImage: "text.bubble.fill").foregroundStyle(
-            Surface.teal)
+          Label(String(store.pendingCount), systemImage: "text.bubble.fill")
+            .foregroundStyle(Theme.current)
         }
-        .help("Разобрать предложения агента").accessibilityLabel(
-          "Предложения агента · " + String(store.pendingCount)
-        ).disabled(store.busy != nil)
+        .buttonStyle(.quiet).help("Разобрать предложения агента")
+        .accessibilityLabel("Предложения агента · " + String(store.pendingCount))
+        .disabled(store.busy != nil)
       }
-      Menu {
-        Menu("Агент · \(AgentClient.name) \(AgentClient.model)") {
-          ForEach(["opus", "sonnet", "haiku"], id: \.self) { model in
-            Button("Claude · " + model) { chooseAgent(.claude, model: model) }
-          }
-          Divider()
-          Button("Codex · " + AgentProvider.codex.defaultModel) { chooseAgent(.codex, model: nil) }
+      FreshnessChip(store: store)
+      if store.canCancel {
+        Button("Остановить") { store.cancel() }.buttonStyle(.quiet)
+      } else {
+        Button {
+          store.quick = false
+          store.scan()
+        } label: {
+          Label("Проверить", systemImage: "arrow.clockwise")
         }
-        Menu("Усилие агента · \(AgentClient.effort)") {
-          ForEach(["low", "medium", "high", "xhigh"], id: \.self) { level in
-            Button(level) { tuneAgent("agentEffort", level, restart: true) }
-          }
-        }
-        Menu("Доступ агента · \(AgentClient.accessLabel)") {
-          Button("Только чтение") { tuneAgent("agentAccess", "read", restart: false) }
-          Button("С подтверждением каждого изменения") {
-            tuneAgent("agentAccess", "ask", restart: false)
-          }
-          Button("Без подтверждений") { tuneAgent("agentAccess", "full", restart: false) }
-        }
-        Button("Предложения агента…") { store.staged() }
-        Menu("Обмен данными") {
-          Button("Экспорт без путей…") { store.exportBrief(includeBranches: false) }
-          Button("Экспорт с путями и ветками…") { store.exportBrief(includeBranches: true) }
-          Button("Импорт пометок…") { store.importNotes() }
-          Divider()
-          Button("MCP для внешнего агента…") { store.copyMCP(paths: false) }
-          Button("MCP с локальными путями…") { store.copyMCP(paths: true) }
-        }
-        Divider()
-        Button(
-          DiskAccess.granted
-            ? "Полный доступ к диску · выдан" : "Выдать полный доступ к диску…"
-        ) { DiskAccess.openSettings() }
-        Button("Выбрать папки проектов…") { store.scope() }
-        Button("Стандартные папки") { store.defaultScope() }
-        Divider()
-        Button("Подключить каталог правил…") { store.catalog() }
-        if store.rules != nil { Button("Встроенные правила") { store.defaultCatalog() } }
-        if !store.history.isEmpty { Button("Журнал последней очистки…") { showHistory = true } }
-        if let receipt = store.receipt, !receipt.moved.isEmpty {
-          Button("Показать последнее перемещение") {
-            NSWorkspace.shared.activateFileViewerSelecting(
-              receipt.moved.compactMap { $0.trash.map { URL(fileURLWithPath: $0) } })
-          }
-        }
-      } label: {
-        Image(systemName: "slider.horizontal.3")
-      }.fixedSize().help("Параметры").accessibilityLabel("Параметры").disabled(store.busy != nil)
-    }.padding(.horizontal, 18).frame(height: 42)
+        .buttonStyle(.quiet).disabled(store.busy != nil)
+        .help("Полная проверка · ⌘R. Быстрая сводка есть в меню «Проверка».")
+      }
+    }
+    .padding(.horizontal, 20).frame(height: Theme.Size.bar)
+    .overlay(alignment: .bottom) { Seam() }
   }
-  /// The headless client reads these settings on every request. An open terminal keeps its
-  /// agent, so the current project's terminal starts again with the new one.
-  private func chooseAgent(_ provider: AgentProvider, model: String?) {
-    let defaults = UserDefaults.standard
-    defaults.set(provider.rawValue, forKey: "agentProvider")
-    defaults.set(model, forKey: "agentModel")
-    store.objectWillChange.send()
-    if let project { Task { await store.terminals.restart(project, store: store) } }
+}
+
+/// When the report was taken. During work it turns into the live state.
+private struct FreshnessChip: View {
+  @ObservedObject var store: Store
+  @State private var dim = false
+
+  private var text: String {
+    if let busy = store.busy {
+      return busy.hasPrefix(AgentClient.name) ? busy : busy.prefix(1).lowercased() + busy.dropFirst()
+    }
+    guard let report = store.report else { return "ещё не проверяли" }
+    let today = Calendar.current.isDateInToday(report.date)
+    let moment = report.date.formatted(
+      (today ? Date.FormatStyle.dateTime.hour().minute() : .dateTime.day().month(.abbreviated))
+        .locale(Locale(identifier: "ru_RU")))
+    return "обновлено " + moment + (report.quick == true ? " · сводка" : "")
   }
-  /// Access reaches an open conversation through its desk file. Effort is fixed at launch.
-  private func tuneAgent(_ key: String, _ value: String, restart: Bool) {
-    UserDefaults.standard.set(value, forKey: key)
-    store.objectWillChange.send()
-    if restart, let project { Task { await store.terminals.restart(project, store: store) } }
+  var body: some View {
+    let live = store.busy != nil
+    HStack(spacing: 6) {
+      Circle().fill(live ? Theme.current : store.report == nil ? Theme.murk : Theme.kelp)
+        .frame(width: 6, height: 6).opacity(live && dim ? 0.3 : 1)
+      Text(text).font(Theme.note).foregroundStyle(live ? Theme.foam : Theme.spray).lineLimit(1)
+    }
+    .padding(.horizontal, 9).frame(height: 22)
+    .background(Theme.trench, in: Capsule()).capsuleEdge(Theme.seam)
+    // The live dot breathes by opacity only, so it stays under Reduce Motion.
+    .task(id: live) {
+      dim = false
+      guard live else { return }
+      withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) { dim = true }
+    }
+    .accessibilityElement(children: .combine)
   }
 }

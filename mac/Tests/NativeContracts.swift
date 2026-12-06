@@ -7,6 +7,11 @@ enum NativeContracts {
   static func main() async throws {
     _ = NSApplication.shared
     NSApp.setActivationPolicy(.prohibited)
+    if ProcessInfo.processInfo.environment["QTCLEAN_TEST_ONLY"] == "gallery" {
+      try await testGallery(
+        folder: URL(fileURLWithPath: CommandLine.arguments[1]).deletingLastPathComponent())
+      return
+    }
     let store = Store(
       load: false,
       runner: { args in
@@ -139,7 +144,11 @@ enum NativeContracts {
       if local.projects?.isEmpty == false { store.report = local }
     }
     let target = URL(fileURLWithPath: CommandLine.arguments[1])
-    try await render(Inventory(store: store), to: target, appearance: .aqua)
+    if let project = store.index.projects.first, let first = store.index.ids(in: project).first {
+      try await render(
+        Inventory(store: store, destination: .project(project.id), finding: first), to: target,
+        appearance: .aqua)
+    }
     try await render(
       Inventory(store: store, destination: .docker),
       to: target.deletingLastPathComponent().appendingPathComponent("docker-dark.png"),
@@ -165,6 +174,7 @@ enum NativeContracts {
       shot: target.deletingLastPathComponent().appendingPathComponent("owner-folder.png"))
     try await testFindingReview(
       at: target.deletingLastPathComponent().appendingPathComponent("review-dark.png"))
+    try await testGallery(folder: target.deletingLastPathComponent())
     if let id = ProcessInfo.processInfo.environment["QTCLEAN_TEST_REVIEW_ID"],
       let f = store.index.items[id], let p = store.index.owners[id]?.first
     {
@@ -247,7 +257,8 @@ enum NativeContracts {
     let window = NSWindow(
       contentRect: NSRect(x: -20000, y: -20000, width: 1120, height: 660), styleMask: [.borderless],
       backing: .buffered, defer: false)
-    let host = NSHostingView(rootView: Inventory(store: store))
+    let host = NSHostingView(
+      rootView: Inventory(store: store, destination: (report.projects?.first).map { .project($0.id) }))
     window.contentView = host
     window.isReleasedWhenClosed = false
     window.orderBack(nil)
