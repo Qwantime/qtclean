@@ -68,9 +68,16 @@ struct Inventory: View {
     .nightWater(Theme.abyss)
     // The top bar stands where the title bar was.
     .ignoresSafeArea(.container, edges: .top)
-    .task(id: store.report?.scanId) {
+    .task(id: store.epoch) {
       await store.loadDates()
       await store.loadOwnerOptions(store.quickCandidates)
+    }
+    .task {
+      // The report keeps itself fresh: the first quiet check is due at launch.
+      while !Task.isCancelled {
+        store.refreshIfDue()
+        do { try await Task.sleep(for: .seconds(1)) } catch { return }
+      }
     }
     .task {
       // The disk changes under other programs too. Half a minute keeps the waterline honest.
@@ -79,7 +86,7 @@ struct Inventory: View {
         do { try await Task.sleep(for: .seconds(30)) } catch { return }
       }
     }
-    .onChange(of: store.report?.scanId) { _, _ in
+    .onChange(of: store.epoch) { _, _ in
       if case .project(let id) = nav.route, !store.index.projects.contains(where: { $0.id == id }) {
         nav.route = nil
       }

@@ -286,7 +286,7 @@ extension Store {
     }
     let own = selected.filter { projectFor($0)?.id == project.id }
     let offer = offers[project.id].flatMap {
-      $0.days == days && $0.scan == report.scanId ? $0 : nil
+      $0.days == days && $0.epoch == epoch ? $0 : nil
     }
     let ready = (offer?.items ?? []).filter { canSelect($0.pick) }
     func row(_ pick: Pick) -> [String: Any] {

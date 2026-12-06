@@ -108,7 +108,7 @@ struct ProjectProposalView: View {
       }.padding(.horizontal, Theme.Fathom.six).padding(.vertical, Theme.Fathom.four)
         .padding(.bottom, Theme.Fathom.five).frame(maxWidth: 1040, alignment: .leading)
     }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-      .task(id: "\(project.id)/\(store.report?.scanId ?? "")/\(store.days)") {
+      .task(id: "\(project.id)/\(store.epoch)/\(store.days)") {
         error = nil
         do { _ = try await store.loadOffer(project) } catch is CancellationError {} catch {
           self.error = error.localizedDescription

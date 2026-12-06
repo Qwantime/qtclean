@@ -69,7 +69,7 @@ struct ResourceList: View {
       }
     }
     .frame(maxHeight: .infinity)
-    .task(id: "\(place.destination)/\(store.report?.scanId ?? "")/\(store.days)") {
+    .task(id: "\(place.destination)/\(store.epoch)/\(store.days)") {
       await store.loadOwnerOptions(scopedRows)
       if let project, nav.tab == .links { _ = try? await store.loadOffer(project) }
     }

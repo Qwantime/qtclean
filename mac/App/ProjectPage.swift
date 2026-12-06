@@ -78,7 +78,7 @@ struct ProjectHeader: View {
       .padding(.horizontal, Theme.Fathom.six)
       .overlay(alignment: .bottom) { Seam() }
     }
-    .task(id: "\(project.id)/\(store.report?.scanId ?? "")/\(store.days)") {
+    .task(id: "\(project.id)/\(store.epoch)/\(store.days)") {
       _ = try? await store.loadOffer(project)
     }
   }

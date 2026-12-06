@@ -33,7 +33,7 @@ extension Store {
     var merged: [String: Annotations.Note] = [:]
     for file in sorted where file.pathExtension == "json" {
       if let data = try? Data(contentsOf: file),
-        let result = try? Annotations.validate(data, for: report)
+        let result = try? Annotations.validate(data, for: report, kin: freshness.kin)
       {
         for n in result.notes { merged[n.id] = n }
       }
@@ -74,6 +74,13 @@ extension Store {
       proposals = nil
       message = "Принято пометок · \(value.notes.count)"
     } catch { issue = error.localizedDescription }
+  }
+  /// A quiet refresh of the same shape gave the report a new scan id. The accepted notes
+  /// describe the same findings, so they follow it.
+  func rebindNotes() {
+    guard let report, !suggestions.isEmpty else { return }
+    let current = Annotations(schema: 1, scanId: report.scanId, notes: Array(suggestions.values))
+    try? persist(try JSONEncoder.wire.encode(current), name: "notes.json")
   }
   private func setNotes(_ value: Annotations) {
     historical = []

@@ -113,18 +113,18 @@ struct AvailableActions: View {
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
       .task(
         id: Scope(
-          scan: store.report?.scanId, days: store.days, project: project?.id,
+          epoch: store.epoch, days: store.days, project: project?.id,
           ids: project == nil ? parents.map(\.id).sorted() : [])
       ) {
         result = nil
         failure = nil
-        guard let scan = store.report?.scanId else { return }
+        guard store.report != nil else { return }
         do {
           let value: ProjectOffer
           if let project {
             value = try await store.loadOffer(project)
           } else {
-            value = try await store.resolveOffer(parents, scan: scan, threshold: store.days)
+            value = try await store.resolveOffer(parents, threshold: store.days)
           }
           try Task.checkCancellation()
           result = value
@@ -132,7 +132,7 @@ struct AvailableActions: View {
       }
   }
   private struct Scope: Equatable {
-    let scan: String?
+    let epoch: Int
     let days: Int
     let project: String?
     let ids: [String]

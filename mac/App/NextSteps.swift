@@ -23,7 +23,10 @@ struct Depths: Equatable {
 /// What the overview offers to do next, read from the report.
 extension Store {
   var depths: Depths {
-    Depths(disk: soundings.disk, found: max(0, index.found - freed), ready: readyBytes)
+    // The live reading of the volume, or what the engine saw when the system gives none.
+    Depths(
+      disk: soundings.disk ?? report?.volume, found: max(0, index.found - freed),
+      ready: readyBytes)
   }
 
   /// Tool caches the engine calls rebuildable, each a folder of its own.

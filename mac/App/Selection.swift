@@ -2,6 +2,22 @@ import Foundation
 
 /// How the current selection reads in the interface.
 extension Store {
+  func toggleAll(_ visible: [Pick]) {
+    guard busy == nil else { return }
+    let available = visible.filter(canSelect)
+    let remove = available.allSatisfy { picks[$0.id] != nil }
+    if remove {
+      for pick in available { picks.removeValue(forKey: pick.id) }
+    } else {
+      addPicks(available)
+    }
+  }
+  func toggle(_ pick: Pick) {
+    guard busy == nil else { return }
+    if picks.removeValue(forKey: pick.id) != nil { return }
+    guard canSelect(pick) else { return }
+    addPicks([pick])
+  }
   var selected: [Pick] {
     picks.values.sorted { $0.detail.localizedStandardCompare($1.detail) == .orderedAscending }
   }

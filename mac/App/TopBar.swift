@@ -49,10 +49,14 @@ struct TopBar: View {
   }
 }
 
-/// When the report was taken. During work it turns into the live state.
+/// When the report was taken. During work it turns into the live state. A quiet refresh
+/// shows here and nowhere else: a sonar tick on the dot. A changed report that waits for
+/// the selection turns the chip into the button that applies it.
 private struct FreshnessChip: View {
   @ObservedObject var store: Store
   @State private var dim = false
+  @State private var ping = false
+  @Environment(\.accessibilityReduceMotion) private var reduce
 
   private var text: String {
     if let busy = store.busy {
@@ -68,19 +72,54 @@ private struct FreshnessChip: View {
   }
   var body: some View {
     let live = store.busy != nil
-    HStack(spacing: Theme.Fathom.two) {
-      Circle().fill(live ? Theme.current : store.report == nil ? Theme.murk : Theme.kelp)
-        .frame(width: 6, height: 6).opacity(live && dim ? 0.3 : 1)
-      Text(text).font(Theme.note).foregroundStyle(live ? Theme.foam : Theme.spray).lineLimit(1)
+    let quiet = !live && store.freshness.running != nil
+    let waiting = !live && store.holdsChanges
+    let tint =
+      waiting
+      ? Theme.amber : live || quiet ? Theme.current : store.report == nil ? Theme.murk : Theme.kelp
+    let chip = HStack(spacing: Theme.Fathom.two) {
+      Circle().fill(tint).frame(width: 6, height: 6)
+        .opacity((live || (quiet && reduce)) && dim ? 0.3 : 1)
+        .overlay {
+          if quiet && !reduce {
+            Circle().stroke(Theme.current, lineWidth: 1).scaleEffect(ping ? 2.8 : 1)
+              .opacity(ping ? 0 : 0.9)
+          }
+        }
+      Text(waiting ? "есть изменения · обновить" : text).font(Theme.note)
+        .foregroundStyle(live || waiting ? Theme.foam : Theme.spray).lineLimit(1)
     }
     .padding(.horizontal, Theme.Fathom.two).frame(height: 22)
-    .background(Theme.trench, in: Capsule()).capsuleEdge(Theme.seam)
+    .background(Theme.trench, in: Capsule())
+    .capsuleEdge(waiting ? Theme.amber.opacity(0.45) : Theme.seam)
     // The live dot breathes by opacity only, so it stays under Reduce Motion.
-    .task(id: live) {
+    .task(id: live || (quiet && reduce)) {
       dim = false
-      guard live else { return }
+      guard live || (quiet && reduce) else { return }
       withAnimation(Theme.Motion.breath) { dim = true }
     }
-    .accessibilityElement(children: .combine)
+    .task(id: quiet) {
+      ping = false
+      guard quiet, !reduce else { return }
+      withAnimation(Theme.Motion.ping) { ping = true }
+    }
+    if waiting {
+      Button {
+        store.settle(force: true)
+      } label: {
+        chip.contentShape(Capsule())
+      }
+      .buttonStyle(.plain)
+      .help("Состав отчёта изменился. Обновление покажет его и снимет текущий выбор.")
+      .accessibilityLabel("Есть изменения. Обновить отчёт и снять выбор")
+    } else {
+      chip.help(
+        quiet
+          ? "Размеры обновляются в фоне"
+          : store.freshness.failure.map { "Фоновое обновление не удалось. " + $0 } ?? ""
+      )
+      .accessibilityElement(children: .combine)
+      .accessibilityValue(quiet ? "идёт обновление" : "")
+    }
   }
 }

@@ -135,7 +135,7 @@ struct ReviewPanel: View {
       if turn.question != SolClient.firstQuestion {
         Text(turn.question).font(Theme.strong).textSelection(.enabled)
       }
-      if turn.scan != store.report?.scanId {
+      if !store.isCurrent(turn.scan) {
         Label("Из прошлой проверки", systemImage: "clock.arrow.circlepath").font(Theme.note)
           .foregroundStyle(Theme.spray)
       }

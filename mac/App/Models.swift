@@ -80,6 +80,11 @@ struct Report: Codable {
   let findings: [Finding]
   let warnings: [String]
   var projects: [Project]? = nil
+  /// A digest of what belongs to what: roots, projects, links and each finding's place and
+  /// verdict, without sizes or times. Reports saved by older versions lack it.
+  var shape: String? = nil
+  /// The volume of the home folder as the engine saw it.
+  var volume: DiskSpace? = nil
   var date: Date { Date(timeIntervalSince1970: scannedAt) }
   var summary: ScanSummary {
     .init(

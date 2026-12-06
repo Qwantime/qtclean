@@ -163,7 +163,7 @@ struct Inspector: View {
           }
         }
       }
-    }.task(id: store.report?.scanId) { await store.inspectBackups(item) }
+    }.task(id: store.epoch) { await store.inspectBackups(item) }
   }
   private var header: some View {
     VStack(alignment: .leading, spacing: Theme.Fathom.two) {

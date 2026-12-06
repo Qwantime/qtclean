@@ -1,12 +1,15 @@
 import Combine
 import SwiftUI
-import WidgetKit
 
 @MainActor
 final class Store: ObservableObject {
-  @Published var report: Report? {
-    didSet {
-      index = InventoryIndex(report)
+  /// The inventory on screen. Assigning one starts anew: everything that was loaded,
+  /// offered or permitted for the previous one goes.
+  var report: Report? {
+    get { inventory }
+    set {
+      inventory = newValue
+      epoch += 1
       choiceCache.removeAll()
       for task in computingOffers.values { task.cancel() }
       computingOffers = [:]
@@ -20,8 +23,16 @@ final class Store: ObservableObject {
       priorDates = [:]
       ownerOptions = [:]
       folders = [:]
+      freshness.kin = []
     }
   }
+  /// A quiet refresh of the same shape replaces only this: sizes, totals, order and the
+  /// moment change, and what the owner chose and opened stays.
+  @Published var inventory: Report? { didSet { index = InventoryIndex(inventory) } }
+  /// Counts the inventories that started anew. What was loaded for one epoch holds until the
+  /// next, across any number of quiet refreshes.
+  private(set) var epoch = 0
+  @Published var freshness = Freshness()
   /// Owner decisions the engine currently allows, keyed by path.
   @Published private(set) var ownerOptions: [String: OwnerOption] = [:]
   @Published private(set) var folders: [String: FolderListing] = [:]
@@ -30,7 +41,8 @@ final class Store: ObservableObject {
     return ["--report", folder.appendingPathComponent("last.json").path, "--scan", scan]
   }
   private func ownerPreview(_ paths: [String], unlock: Bool) async throws {
-    guard !paths.isEmpty, let scan = report?.scanId else { return }
+    guard !paths.isEmpty, report != nil else { return }
+    let asked = epoch
     struct Row: Decodable {
       let path: String
       let token: String?
@@ -42,7 +54,7 @@ final class Store: ObservableObject {
     for path in paths { args += ["--path", path] }
     if unlock { args.append("--unlock") }
     let rows = try JSONDecoder.wire.decode([Row].self, from: try await run(args))
-    guard report?.scanId == scan else { return }
+    guard epoch == asked else { return }
     for row in rows {
       ownerOptions[row.path] = .init(
         token: row.token, locked: row.locked, reason: row.reason, cautions: row.cautions)
@@ -59,10 +71,10 @@ final class Store: ObservableObject {
   }
   func loadFolder(_ path: String, reload: Bool = false) async throws -> FolderListing {
     if !reload, let known = folders[path] { return known }
-    guard let scan = report?.scanId else { throw AppError("Сначала запустите проверку.") }
+    let asked = epoch
     let data = try await run(["contents"] + (try savedScope()) + ["--path", path])
     let listing = try JSONDecoder.wire.decode(FolderListing.self, from: data)
-    guard report?.scanId == scan else { throw CancellationError() }
+    guard epoch == asked else { throw CancellationError() }
     folders[path] = listing
     // A deliberate unlock outlives a refresh of the list.
     for entry in listing.entries where ownerOptions[entry.path]?.token == nil {
@@ -81,16 +93,21 @@ final class Store: ObservableObject {
     else { return }
     let saved = folder.appendingPathComponent("last.json")
     guard FileManager.default.fileExists(atPath: saved.path) else { return }
+    let asked = epoch
     do {
       let bytes = try await run(["dates", "--report", saved.path, "--scan", report.scanId])
       let dates = try JSONDecoder.wire.decode([String: Assessment].self, from: bytes)
-      if self.report?.scanId == report.scanId { priorDates = dates }
+      if epoch == asked { priorDates = dates }
     } catch {
-      if !Task.isCancelled && self.report?.scanId == report.scanId {
+      if !Task.isCancelled && epoch == asked {
         message = "Даты старого отчёта недоступны. Полная проверка обновит их."
       }
     }
   }
+  /// The app folder: reports, notes, journals, the usage ledger and the archive settings.
+  nonisolated static let home = FileManager.default
+    .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("QtClean", isDirectory: true)
   let terminals: ProjectTerminals
   private var terminalChanges: AnyCancellable?
   let notebook: ReviewNotebook
@@ -102,7 +119,10 @@ final class Store: ObservableObject {
   @Published var history: [CleanupRecord] = []
   @Published var receipt: Outcome?
   private var choiceCache: [String: CacheListing] = [:]
-  @Published var picks: [String: Pick] = [:]
+  @Published var picks: [String: Pick] = [:] {
+    // A changed inventory waits for the selection to go.
+    didSet { if picks.isEmpty, freshness.held != nil { settle() } }
+  }
   @Published var reviewing = false
   @Published var finished: Set<String> = []
   /// Bytes that left during this inventory. The sediment drops before the next check.
@@ -140,6 +160,8 @@ final class Store: ObservableObject {
   @Published var dockerPermits: [String: DockerPermit] = [:]
   let operatorReply: (String) async throws -> AgentReply
   let run: ([String]) async throws -> Data
+  /// The app is in front and shows no sheet, so a quiet refresh may start.
+  let atRest: @MainActor () -> Bool
   let folder: URL
   let preferences: UserDefaults
   private let readsSavedReports: Bool
@@ -150,17 +172,18 @@ final class Store: ObservableObject {
     reviewer: @escaping ReviewNotebook.Reply = SolClient.ask,
     operatorReply: @escaping (String) async throws -> AgentReply = SolOperator.reply,
     runner: @escaping ([String]) async throws -> Data = Engine.run,
-    disk: @escaping () -> DiskSpace? = DiskSpace.measure
+    disk: @escaping () -> DiskSpace? = DiskSpace.measure,
+    atRest: @escaping @MainActor () -> Bool = {
+      NSApp.isActive && !NSApp.windows.contains { $0.attachedSheet != nil }
+    }
   ) {
     terminals = ProjectTerminals(resources: terminalResources)
     self.operatorReply = operatorReply
     run = runner
+    self.atRest = atRest
     readsSavedReports = load
     preferences = defaults
-    folder =
-      storage
-      ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("QtClean", isDirectory: true)
+    folder = storage ?? Self.home
     notebook = ReviewNotebook(folder: folder, load: load, reply: reviewer)
     soundings = Soundings(ledger: folder.appendingPathComponent("usage.jsonl"), disk: disk)
     autoRefresh = load ? defaults.object(forKey: "autoRefresh") as? Bool ?? true : true
@@ -191,10 +214,11 @@ final class Store: ObservableObject {
   private func restore(_ snapshot: Report) { report = snapshot }
 
   func inspectBackups(_ item: Finding, reload: Bool = false) async {
-    guard item.hasBackupInventory, let path = item.path, let scan = report?.scanId,
+    guard item.hasBackupInventory, let path = item.path, report != nil,
       reload || backupInventories[item.id] == nil
     else { return }
-    let key = scan + "/" + item.id
+    let asked = epoch
+    let key = "\(asked)/" + item.id
     let work: Task<BackupInventory, Error>
     if let pending = loadingBackups[key] {
       work = pending
@@ -212,11 +236,11 @@ final class Store: ObservableObject {
     do {
       let contents = try await work.value
       loadingBackups[key] = nil
-      guard report?.scanId == scan else { return }
+      guard epoch == asked else { return }
       backupInventories[item.id] = contents
     } catch {
       loadingBackups[key] = nil
-      guard report?.scanId == scan else { return }
+      guard epoch == asked else { return }
       backupInventories[item.id] = nil
       backupErrors[item.id] = error.localizedDescription
     }
@@ -292,44 +316,14 @@ final class Store: ObservableObject {
   }
 
   func cancel() { if canCancel { task?.cancel() } }
-  func scan() {
-    message = nil
-    operation("Идёт проверка") { try await self.refresh() }
-  }
-
-  func refresh() async throws {
-    var args = ["scan"]
-    if quick { args.append("--quick") }
-    for root in roots { args += ["--root", root] }
-    if let rules { args += ["--rules", rules] }
-    let data = try await self.run(args)
-    let updated = try Report.parse(data)
-    try persist(data, name: "last.json")
-    report = updated
-    finished = []
-    freed = 0
-    picks = [:]
-    loadNotes(for: updated)
-    checkInbox()
-    await updateWidget()
-  }
-  func updateWidget() async {
-    guard let summary = report?.summary else { return }
-    do {
-      if ScanSummary.isConfigured {
-        try await Task.detached(priority: .utility) { try summary.save() }.value
-      }
-      WidgetCenter.shared.reloadTimelines(ofKind: "QtCleanSummary")
-    } catch { issue = "Отчёт готов. Общие настройки виджета недоступны." }
-  }
-
   func choices(for item: Finding, days: Int, eligibleOnly: Bool = false, reload: Bool = false)
     async throws
     -> CacheListing
   {
-    guard let path = item.path, let kind = item.cleanup, let scan = report?.scanId else {
+    guard let path = item.path, let kind = item.cleanup, report != nil else {
       throw AppError("Нет актуальной проверки")
     }
+    let asked = epoch
     let quickList = eligibleOnly && kind == "dependency"
     let key = "\(item.id)/\(days)/\(quickList)"
     if !reload, let previous = choiceCache[key] { return previous }
@@ -341,27 +335,11 @@ final class Store: ObservableObject {
     let entries = try await Task.detached(priority: .utility) {
       try JSONDecoder.wire.decode([CacheChoice].self, from: data)
     }.value
-    guard report?.scanId == scan else { throw CancellationError() }
+    guard epoch == asked else { throw CancellationError() }
     let result = CacheListing(item: item, days: days, entries: entries)
     if choiceCache.count >= 48 { choiceCache.removeAll(keepingCapacity: true) }
     choiceCache[key] = result
     return result
-  }
-  func toggleAll(_ visible: [Pick]) {
-    guard busy == nil else { return }
-    let available = visible.filter(canSelect)
-    let remove = available.allSatisfy { picks[$0.id] != nil }
-    if remove {
-      for pick in available { picks.removeValue(forKey: pick.id) }
-    } else {
-      addPicks(available)
-    }
-  }
-  func toggle(_ pick: Pick) {
-    guard busy == nil else { return }
-    if picks.removeValue(forKey: pick.id) != nil { return }
-    guard canSelect(pick) else { return }
-    addPicks([pick])
   }
   func persist(_ data: Data, name: String) throws {
     try FileManager.default.createDirectory(

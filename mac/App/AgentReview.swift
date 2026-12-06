@@ -58,13 +58,14 @@ struct Annotations: Codable {
   let scanId: String
   let notes: [Note]
 
-  static func validate(_ data: Data, for report: Report) throws -> Self {
+  /// `kin` names earlier scans of the same shape: a note made for one of them fits this one.
+  static func validate(_ data: Data, for report: Report, kin: Set<String> = []) throws -> Self {
     guard data.count <= 1024 * 1024 else { throw AppError("Файл пометок превышает 1 МБ.") }
     let value = try JSONDecoder.wire.decode(Self.self, from: data)
     let known = Set(report.findings.map(\.id))
     let projects = report.projects ?? []
     var seen = Set<String>()
-    guard value.schema == 1, value.scanId == report.scanId,
+    guard value.schema == 1, value.scanId == report.scanId || kin.contains(value.scanId),
       value.notes.allSatisfy({ note in
         known.contains(note.id) && seen.insert(note.id).inserted
           && !note.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

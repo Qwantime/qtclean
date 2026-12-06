@@ -54,13 +54,13 @@ struct InlineCleanup: View {
   @State private var category: Category?
   @Environment(\.accessibilityReduceMotion) private var reduce
   private struct Source: Hashable {
-    let scan: String?
+    let epoch: Int
     let project: String?
     let ids: [String]
     let days: Int
   }
   private var source: Source {
-    .init(scan: store.report?.scanId, project: project?.id, ids: items.map(\.id), days: store.days)
+    .init(epoch: store.epoch, project: project?.id, ids: items.map(\.id).sorted(), days: store.days)
   }
   private var visible: [CleanupOption] {
     model.available.filter {

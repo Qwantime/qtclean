@@ -139,6 +139,8 @@ enum Theme {
     static let sonar: Double = 2.4
     /// The live dot of a running check breathes by opacity alone.
     static let breath = Animation.easeInOut(duration: 0.9).repeatForever(autoreverses: true)
+    /// The tick of a quiet refresh: one ring leaves the dot for every pass of the sonar.
+    static let ping = Animation.easeOut(duration: sonar).repeatForever(autoreverses: false)
   }
 }
 

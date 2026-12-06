@@ -89,6 +89,7 @@ extension Store {
           }
           self.progress = (records.count, batch.count, item.name)
           transfers += try await self.execute(item)
+          self.freshness.moves += 1
           // A permit covers one removal.
           self.dockerPermits[item.id] = nil
           self.picks.removeValue(forKey: item.id)
@@ -112,16 +113,17 @@ extension Store {
         self.message =
           "Выполнено \(records.count) из \(batch.count). Остальные объекты остались в выборе."
       } else {
-        // A full inventory takes most of a minute. Finished rows are already hidden, so the
-        // owner can go on and refresh when the totals matter.
-        self.message =
-          "Убрано: \(records.count). Размеры родительских папок обновит следующая проверка."
+        // Finished rows are already hidden. A quiet check follows and brings the new sizes.
+        self.message = "Убрано: \(records.count). Размеры обновятся через несколько секунд."
       }
       await self.soundings.take()
+      if !records.isEmpty { self.refreshSoon() }
     }
   }
   /// The agent moved an object through the engine after the owner's approval.
   func recordAgentMove(_ move: Outcome.Transfer) {
+    freshness.moves += 1
+    refreshSoon()
     finished.insert(move.source)
     picks.removeValue(forKey: move.source)
     // The lists show findings by id. A finding at the moved path or inside it left with it.

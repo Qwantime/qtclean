@@ -13,7 +13,8 @@ struct OfferItem: Identifiable {
 }
 struct ProjectOffer {
   let days: Int
-  let scan: String
+  /// The inventory it was worked out for. It holds across quiet refreshes of the same shape.
+  let epoch: Int
   let items: [OfferItem]
   let issues: [String]
 }
@@ -76,10 +77,11 @@ extension Store {
     ]
   }
   func checkRoot(_ project: Project) {
-    guard let scan = report?.scanId else { return }
+    guard report != nil else { return }
+    let asked = epoch
     operation("Проверяем основную папку") {
       let result = try await self.run(["project-root"] + self.scopeArgs(project))
-      guard self.report?.scanId == scan else { return }
+      guard self.epoch == asked else { return }
       let preview = try JSONDecoder.wire.decode(RootPreview.self, from: result)
       self.rootPreviews[project.id] = preview
       if let token = preview.token {
@@ -88,24 +90,23 @@ extension Store {
     }
   }
   func loadOffer(_ project: Project) async throws -> ProjectOffer {
-    guard let scan = report?.scanId else { throw CancellationError() }
+    guard report != nil else { throw CancellationError() }
     let threshold = days
-    if let offer = offers[project.id], offer.days == threshold && offer.scan == scan {
+    if let offer = offers[project.id], offer.days == threshold && offer.epoch == epoch {
       return offer
     }
     let findings = index.ids(in: project).compactMap { index.items[$0] }
-    let key = "\(scan)/\(project.id)/\(threshold)"
+    let key = "\(epoch)/\(project.id)/\(threshold)"
     if let job = computingOffers[key] { return try await job.value }
-    let job = Task { try await resolveOffer(findings, scan: scan, threshold: threshold) }
+    let job = Task { try await resolveOffer(findings, threshold: threshold) }
     computingOffers[key] = job
     defer { computingOffers[key] = nil }
     let offer = try await job.value
     offers[project.id] = offer
     return offer
   }
-  func resolveOffer(_ findings: [Finding], scan: String, threshold: Int) async throws
-    -> ProjectOffer
-  {
+  func resolveOffer(_ findings: [Finding], threshold: Int) async throws -> ProjectOffer {
+    let asked = epoch
     var result: [OfferItem] = []
     var errors: [String] = []
     for item in findings.sorted(by: { $0.id < $1.id })
@@ -141,9 +142,9 @@ extension Store {
       }
     }
     try Task.checkCancellation()
-    guard report?.scanId == scan, days == threshold else { throw CancellationError() }
+    guard epoch == asked, days == threshold else { throw CancellationError() }
     return ProjectOffer(
-      days: threshold, scan: scan,
+      days: threshold, epoch: asked,
       items: result.sorted { ($0.pick.bytes ?? 0, $0.id) > ($1.pick.bytes ?? 0, $1.id) },
       issues: errors)
   }
