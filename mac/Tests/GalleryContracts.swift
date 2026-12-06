@@ -226,6 +226,16 @@ extension NativeContracts {
         && store.quickPicks.isEmpty && store.history.count == allowed.count,
       "Быстрая очистка обошла выбор или не дошла до ядра")
     try await render(Inventory(store: store), to: shot("home-after-cleanup"), appearance: .darkAqua, size: large)
+    // A folder the owner or the agent removed takes the findings inside it out of the
+    // project's weight, whether it left by its id or by its path.
+    let crm = store.index.projects.first { $0.id == "harbor" }!
+    let web = Fixture.findings.filter { ["crm-modules", "crm-next"].contains($0.id) }
+    let weightBefore = store.weight(crm)
+    store.finished.insert(Fixture.home + "/Work/harbor/web")
+    precondition(
+      web.allSatisfy(store.hasLeft)
+        && store.weight(crm) == weightBefore - web.compactMap(\.bytes).reduce(0, +),
+      "Вложенные находки остались в весе проекта")
     try await store.refreshFixture(Fixture.report)
     store.message = nil
     for project in store.index.projects { _ = try await store.loadOffer(project) }

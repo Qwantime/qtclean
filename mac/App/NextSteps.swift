@@ -29,7 +29,7 @@ extension Store {
   /// Tool caches the engine calls rebuildable, each a folder of its own.
   var quickCandidates: [Finding] {
     (report?.findings ?? []).filter {
-      $0.verdict == .rebuildable && $0.ownerDecides && !finished.contains($0.path ?? "")
+      $0.verdict == .rebuildable && $0.ownerDecides && !hasLeft($0)
     }
     .sorted { ($0.bytes ?? 0, $1.id) > ($1.bytes ?? 0, $0.id) }
   }
@@ -62,7 +62,7 @@ extension Store {
   /// A project's build or its dependencies that nothing touched for more than thirty days.
   func isStale(_ item: Finding) -> Bool {
     guard item.group == .build || item.group == .packages, index.owners[item.id] != nil,
-      !finished.contains(item.id), let at = assessment(item)?.at, at > 0
+      !hasLeft(item), let at = assessment(item)?.at, at > 0
     else { return false }
     return at < Date().timeIntervalSince1970 - 30 * 86400
   }
@@ -75,7 +75,7 @@ extension Store {
   var sessionLogs: (count: Int, bytes: Int64) {
     let rows = (report?.findings ?? []).filter {
       $0.group == .agents && ($0.rule.hasSuffix("-session") || $0.rule.hasSuffix("-history"))
-        && !finished.contains($0.id)
+        && !hasLeft($0)
     }
     return (rows.count, rows.compactMap(\.bytes).reduce(0, +))
   }

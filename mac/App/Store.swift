@@ -246,9 +246,22 @@ final class Store: ObservableObject {
   }
   /// A project's leftovers without what already left during this inventory.
   func weight(_ project: Project) -> Int64 {
+    guard !finished.isEmpty else { return index.weights[project.id, default: 0] }
     let ids = index.ids(in: project)
-    return finished.isDisjoint(with: ids)
-      ? index.weights[project.id, default: 0] : index.weight(ids.subtracting(finished))
+    let left = ids.filter { id in index.items[id].map { !hasLeft($0) } ?? false }
+    return left.count == ids.count ? index.weights[project.id, default: 0] : index.weight(left)
+  }
+  /// A finding that is gone: removed itself, or lying at or under something removed.
+  /// `finished` holds finding ids and, for the owner's and the agent's moves, raw paths.
+  func hasLeft(_ item: Finding) -> Bool {
+    if finished.contains(item.id) { return true }
+    guard let path = item.path else { return false }
+    return finished.contains { gone in
+      guard let root = index.items[gone]?.path ?? (gone.hasPrefix("/") ? gone : nil) else {
+        return false
+      }
+      return path == root || path.hasPrefix(root + "/")
+    }
   }
   func canSelect(_ pick: Pick) -> Bool {
     guard ownerAllows(pick) else { return false }
