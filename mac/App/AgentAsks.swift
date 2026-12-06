@@ -79,7 +79,7 @@ final class AgentAsks: ObservableObject {
       }
       // No standing permission covers the removal of a whole project.
       if !request.retires, AgentClient.access == "full" || trusted.contains(desk.socket) {
-        write(desk, id: request.id, allow: true)
+        write(desk, id: request.id, allow: true, kind: nil)
         if waiting[desk.project] != nil { waiting[desk.project] = nil }
       } else if waiting[desk.project]?.request != request {
         waiting[desk.project] = Waiting(request: request, desk: desk)
@@ -93,10 +93,13 @@ final class AgentAsks: ObservableObject {
     waiting[project] = nil
     guard desks[project] == asked.desk else { return }
     if forConversation, !asked.request.retires { trusted.insert(asked.desk.socket) }
-    write(asked.desk, id: asked.request.id, allow: allow)
+    write(asked.desk, id: asked.request.id, allow: allow, kind: asked.request.kind)
   }
-  private func write(_ desk: Desk, id: String, allow: Bool) {
-    let reply: [String: Any] = ["id": id, "allow": allow]
+  /// An answer the owner gave in person names the kind of request they saw. The engine lets a
+  /// whole project go only on such an answer; one given on a standing permission names none.
+  private func write(_ desk: Desk, id: String, allow: Bool, kind: String?) {
+    var reply: [String: Any] = ["id": id, "allow": allow]
+    if let kind { reply["kind"] = kind }
     try? JSONSerialization.data(withJSONObject: reply).write(
       to: desk.dir.appendingPathComponent("desk.answer"), options: .atomic)
   }

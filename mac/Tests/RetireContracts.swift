@@ -60,7 +60,11 @@ extension NativeContracts {
     else { throw AppError("Удаление проекта подтверждено без владельца или не прочитано") }
     // Its answer cannot stand for the dialog, even if something asked for that.
     asks.answer("atlas", allow: true, forConversation: true)
-    precondition(answer()?["id"] as? String == "r1" && answer()?["allow"] as? Bool == true)
+    // The engine lets a whole project go only on an answer that names what the owner saw.
+    precondition(
+      answer()?["id"] as? String == "r1" && answer()?["allow"] as? Bool == true
+        && answer()?["kind"] as? String == "retire",
+      "Ответ на удаление проекта не назвал вид запроса")
     defaults.set("ask", forKey: "agentAccess")
     try fm.removeItem(at: dir.appendingPathComponent("desk.answer"))
     try write("t1", kind: "trash")
@@ -73,7 +77,10 @@ extension NativeContracts {
     try fm.removeItem(at: dir.appendingPathComponent("desk.answer"))
     try write("t2", kind: "trash")
     asks.poll()
-    precondition(answer()?["id"] as? String == "t2" && asks.waiting["atlas"] == nil)
+    // A standing permission answers without a look, so its answer names no kind.
+    precondition(
+      answer()?["id"] as? String == "t2" && asks.waiting["atlas"] == nil
+        && answer()?["kind"] == nil)
     try fm.removeItem(at: dir.appendingPathComponent("desk.answer"))
     try write("r2", kind: "retire")
     asks.poll()
