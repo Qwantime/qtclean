@@ -282,6 +282,9 @@ extension NativeContracts {
     try await render(
       Inventory(store: store, destination: .project("studio")), to: shot("list-selection"),
       appearance: .darkAqua, size: large)
+    try await render(
+      Inventory(store: store, destination: .project("studio")), to: shot("list-selection-narrow"),
+      appearance: .darkAqua, size: small)
     store.toggle(pick)
 
     // One press sends exactly the allowed caches through the usual selection and batch.

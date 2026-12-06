@@ -98,25 +98,25 @@ struct StatusDeck: View {
       if chosen {
         let known = store.picks.values.compactMap(\.bytes)
         figure(caption: store.selectionEffects, rigid: detail > 0) {
-          Text("\(store.picks.count)").font(Theme.sounding(22)).contentTransition(.numericText())
-          Text("·").font(Theme.sounding(22)).foregroundStyle(Theme.murk)
+          Text("\(store.picks.count)").font(Theme.sounding(26)).contentTransition(.numericText())
+          Text("·").font(Theme.sounding(26)).foregroundStyle(Theme.murk)
           if known.isEmpty {
             Text("размер не определён").font(Theme.strong).foregroundStyle(Theme.spray)
           } else {
-            Sounding(bytes: known.reduce(0, +), size: 22)
+            Sounding(bytes: known.reduce(0, +), size: 26)
             Text(known.count < store.picks.count ? "+ выбрано" : "выбрано").font(Theme.note)
               .foregroundStyle(Theme.spray)
           }
         }
       } else {
         figure(caption: store.report == nil ? "хвосты покажет проверка" : "найдено", rigid: true) {
-          Sounding(bytes: store.report == nil ? nil : depths.found, size: 22, tint: Theme.sand)
+          Sounding(bytes: store.report == nil ? nil : depths.found, size: 26, tint: Theme.sand)
         }
       }
       if store.report != nil, detail >= (chosen ? 4 : 2) {
         Rectangle().fill(Theme.rim).frame(width: 1, height: 30)
         figure(caption: chosen ? "можно вернуть" : "можно вернуть сейчас", rigid: true) {
-          Sounding(bytes: depths.ready, size: 22, tint: Theme.shell)
+          Sounding(bytes: depths.ready, size: 26, tint: Theme.shell)
         }
       }
       Spacer(minLength: 0)

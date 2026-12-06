@@ -10,7 +10,8 @@ struct Page {
   let destination: Destination
   let title, icon: String
   static let home = Page(destination: .home, title: "Обзор", icon: "water.waves")
-  /// The pages under the project list, in their order. A new page is one more line here.
+  /// The pages under the project list, in their order. A new page is a case of
+  /// `Destination` and one more line here: the sidebar, the titles and the breadcrumb follow.
   static let fixed = [
     Page(destination: .docker, title: "Docker", icon: "square.3.layers.3d"),
     Page(destination: .shared, title: "Общие хранилища", icon: "externaldrive"),
@@ -123,7 +124,8 @@ struct Place {
     case .shared:
       base = report.filter { store.index.owners[$0.id] == nil && $0.group != .docker }
     case .all: base = report
-    case .triage, .home: return []
+    // The overview, the owner's notebook and any page that brings its own content.
+    default: return []
     }
     return base
   }

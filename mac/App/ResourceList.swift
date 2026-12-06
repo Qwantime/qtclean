@@ -96,7 +96,8 @@ struct ResourceList: View {
     }
     .buttonStyle(.plain).padding(.horizontal, Theme.Fathom.five).padding(.top, Theme.Fathom.two)
   }
-  /// Search and the filters. One line in a wide window, two in a narrow one.
+  /// Search and the filters. One line in a wide window. A narrow one gives the choice of
+  /// objects a line of its own, so its words stay whole.
   @ViewBuilder private func toolbar(_ project: Project?, _ scopedRows: [Finding]) -> some View {
     let offer = project.flatMap { store.offers[$0.id] }.flatMap {
       $0.days == store.days ? $0 : nil
@@ -107,13 +108,15 @@ struct ResourceList: View {
     }
     let suggested = nav.tab == .links ? choices.filter { $0.suggested }.map(\.pick) : []
     let search = SearchInset(hint: "Найти название или путь", text: $nav.query)
-    let filters = HStack(spacing: Theme.Fathom.two) {
+    let scope = HStack(spacing: Theme.Fathom.two) {
       Segments(
         label: "Объекты",
         options: [
           (false, "Все · \(scopedRows.count)"),
           (true, offer == nil ? "Можно очистить" : "Можно очистить · \(choices.count)"),
-        ], selection: $nav.candidatesOnly)
+        ], selection: $nav.candidatesOnly
+      )
+      .fixedSize()
       if !suggested.isEmpty && !nav.candidatesOnly && nav.query.isEmpty {
         let all = suggested.allSatisfy { store.picks[$0.id] != nil }
         InventoryControl(
@@ -124,7 +127,8 @@ struct ResourceList: View {
           identifier: "choose-proposal", enabled: store.busy == nil
         ) { store.toggleAll(suggested) }.fixedSize()
       }
-      Spacer(minLength: 0)
+    }
+    let narrowing = HStack(spacing: Theme.Fathom.two) {
       if nav.staleOnly {
         Button {
           nav.staleOnly = false
@@ -150,12 +154,17 @@ struct ResourceList: View {
       if wide {
         HStack(spacing: Theme.Fathom.two) {
           search.frame(width: 240)
-          filters
+          scope
+          Spacer(minLength: 0)
+          narrowing
         }
       } else {
-        VStack(spacing: Theme.Fathom.two) {
-          filters
-          search
+        VStack(alignment: .leading, spacing: Theme.Fathom.two) {
+          scope
+          HStack(spacing: Theme.Fathom.two) {
+            search
+            narrowing
+          }
         }
       }
     }

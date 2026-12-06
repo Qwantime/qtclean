@@ -107,8 +107,11 @@ struct Sounding: View {
         .tracking(size >= 26 ? Theme.tightening : 0)
         .contentTransition(reduce ? .identity : .numericText(value: Double(bytes ?? 0)))
       if !parts.unit.isEmpty {
-        Text(parts.unit).font(.system(size: max(11, (size * 0.48).rounded()), weight: .medium))
-          .opacity(0.72)
+        // The unit steps down the same scale as the figure.
+        Text(parts.unit).font(
+          .system(size: size >= 34 ? 16 : size >= 26 ? 13 : 11, weight: .medium)
+        )
+        .opacity(0.72)
       }
     }
     .foregroundStyle(tint).lineLimit(1).fixedSize()
