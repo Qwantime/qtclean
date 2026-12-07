@@ -215,6 +215,9 @@ mod tests {
         let sparse = fs::File::create(b.join("sparse")).unwrap();
         sparse.set_len(64 << 20).unwrap();
         sparse.write_all_at(b"tail", 32 << 20).unwrap();
+        // APFS reports a sparse file's final allocation only once it reaches the disk, about
+        // ten seconds later; the two walks compared below must both see that final size.
+        sparse.sync_all().unwrap();
         // A clone shares its blocks; a resource fork and a large attribute add their own.
         fs::copy(a.join("data"), b.join("clone")).unwrap();
         fs::write(b.join("clone/..namedfork/rsrc"), vec![1u8; 100_000]).unwrap();
