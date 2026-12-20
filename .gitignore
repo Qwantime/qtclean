@@ -1,0 +1,6 @@
+/target/
+/build/
+.DS_Store
+/.claude/
+# The working notes of each round stay on the machine they were written on.
+/tasks/

@@ -1,0 +1,937 @@
+{
+  "schema": 1,
+  "revision": "2026.12.5",
+  "rules": [
+    {
+      "id": "npm-content",
+      "anchor": "home",
+      "path": ".npm/_cacache/content-v2/sha512",
+      "title": "npm · объекты SHA-512",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "npm-npx",
+      "anchor": "home",
+      "path": ".npm/_npx",
+      "title": "npm · установки npx",
+      "group": "packages",
+      "verdict": "review",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "cargo-cache",
+      "anchor": "home",
+      "path": ".cargo/registry",
+      "title": "Cargo · реестр пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "uv-cache",
+      "anchor": "home",
+      "path": ".cache/uv",
+      "title": "uv · кэш пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "pnpm-mac",
+      "anchor": "home",
+      "path": "Library/pnpm/store",
+      "title": "pnpm · хранилище пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "pnpm-linux",
+      "anchor": "home",
+      "path": ".local/share/pnpm/store",
+      "title": "pnpm · хранилище пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "pnpm-metadata",
+      "anchor": "home",
+      "path": "Library/Caches/pnpm",
+      "title": "pnpm · метаданные",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "brew-cache",
+      "anchor": "home",
+      "path": "Library/Caches/Homebrew",
+      "title": "Homebrew · загрузки",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "go-mac",
+      "anchor": "home",
+      "path": "Library/Caches/go-build",
+      "title": "Go · кэш компилятора",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "go-linux",
+      "anchor": "home",
+      "path": ".cache/go-build",
+      "title": "Go · кэш компилятора",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "swift-cache",
+      "anchor": "home",
+      "path": "Library/Caches/org.swift.swiftpm",
+      "title": "SwiftPM · кэш пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "bun-cache",
+      "anchor": "home",
+      "path": ".bun/install/cache",
+      "title": "Bun · кэш пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "pip-mac",
+      "anchor": "home",
+      "path": "Library/Caches/pip",
+      "title": "pip · кэш пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "pip-linux",
+      "anchor": "home",
+      "path": ".cache/pip",
+      "title": "pip · кэш пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "playwright-mac",
+      "anchor": "home",
+      "path": "Library/Caches/ms-playwright",
+      "title": "Playwright · браузеры",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "playwright-linux",
+      "anchor": "home",
+      "path": ".cache/ms-playwright",
+      "title": "Playwright · браузеры",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "puppeteer",
+      "anchor": "home",
+      "path": ".cache/puppeteer",
+      "title": "Puppeteer · браузеры",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "devtools-mcp",
+      "anchor": "home",
+      "path": ".cache/chrome-devtools-mcp",
+      "title": "Chrome DevTools MCP · файлы запуска",
+      "group": "packages",
+      "verdict": "review",
+      "reason": "Известное хранилище инструмента. Несколько проектов могут использовать одни и те же файлы."
+    },
+    {
+      "id": "codex-install",
+      "anchor": "home",
+      "path": ".cache/codex-runtimes/codex-runtime-install-*",
+      "title": "Codex · промежуточная установка",
+      "group": "agents",
+      "verdict": "review",
+      "reason": "Совпала сигнатура каталога установки. Для решения важны активный runtime и его ссылки."
+    },
+    {
+      "id": "codex-runtime",
+      "anchor": "home",
+      "path": ".cache/codex-runtimes/codex-primary-runtime",
+      "title": "Codex · установленный runtime",
+      "group": "agents",
+      "verdict": "protected",
+      "reason": "Установленный runtime может обслуживать текущие сеансы."
+    },
+    {
+      "id": "codex-history",
+      "anchor": "home",
+      "path": ".codex/sessions",
+      "title": "Codex · история сеансов",
+      "group": "agents",
+      "verdict": "protected",
+      "reason": "Сеансы могут содержать единственную копию работы. Измеряются только метаданные файлов."
+    },
+    {
+      "id": "claude-history",
+      "anchor": "home",
+      "path": ".claude/projects",
+      "title": "Claude · данные проектов",
+      "group": "agents",
+      "verdict": "protected",
+      "reason": "Истории и данные проектов могут понадобиться для продолжения работы."
+    },
+    {
+      "id": "rust-toolchains",
+      "anchor": "home",
+      "path": ".rustup/toolchains",
+      "title": "Rust · установленные toolchain",
+      "group": "packages",
+      "verdict": "protected",
+      "reason": "Компиляторы используются несколькими проектами."
+    },
+    {
+      "id": "docker-vm",
+      "anchor": "home",
+      "path": "Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw",
+      "title": "Docker Desktop · диск виртуальной машины",
+      "group": "docker",
+      "verdict": "protected",
+      "reason": "Выделенные блоки на Mac. Внутри находятся образы, тома и кэш из отчёта Docker."
+    },
+    {
+      "id": "derived",
+      "anchor": "home",
+      "path": "Library/Developer/Xcode/DerivedData",
+      "title": "Xcode · Derived Data",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Содержит сборки, индексы и журналы Xcode."
+    },
+    {
+      "id": "cargo-target",
+      "anchor": "project",
+      "path": "target",
+      "title": "Cargo · результаты сборки",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Каталог сборки или зависимостей. Внутри могут быть действующие программы и локальные изменения.",
+      "marker": "Cargo.toml"
+    },
+    {
+      "id": "swift-build",
+      "anchor": "project",
+      "path": ".build",
+      "title": "SwiftPM · результаты сборки",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Каталог сборки или зависимостей. Внутри могут быть действующие программы и локальные изменения.",
+      "marker": "Package.swift"
+    },
+    {
+      "id": "next-build",
+      "anchor": "project",
+      "path": ".next",
+      "title": "Next.js · результаты сборки",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Каталог сборки или зависимостей. Внутри могут быть действующие программы и локальные изменения.",
+      "marker": "package.json"
+    },
+    {
+      "id": "node-modules",
+      "anchor": "project",
+      "path": "node_modules",
+      "title": "Node.js · зависимости",
+      "group": "packages",
+      "verdict": "review",
+      "reason": "Установленные зависимости проекта. Состав доступен по пакетам. Для перемещения требуется совпадение файлов с локальным архивом из package-lock.json.",
+      "marker": "package.json"
+    },
+    {
+      "id": "turbo",
+      "anchor": "project",
+      "path": ".turbo",
+      "title": "Turborepo · кэш",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Каталог сборки или зависимостей. Внутри могут быть действующие программы и локальные изменения.",
+      "marker": "package.json"
+    },
+    {
+      "id": "python-env",
+      "anchor": "project",
+      "path": ".venv",
+      "title": "Python · виртуальная среда",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Каталог сборки или зависимостей. Внутри могут быть действующие программы и локальные изменения."
+    },
+    {
+      "id": "workspace-local",
+      "anchor": "project",
+      "path": ".local",
+      "title": "Локальные материалы проекта",
+      "group": "workspace",
+      "verdict": "review",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "workspace-runtime",
+      "anchor": "project",
+      "path": ".runtime",
+      "title": "Рабочие данные проекта",
+      "group": "workspace",
+      "verdict": "review",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "migration",
+      "anchor": "project",
+      "path": ".migration-private",
+      "title": "Материалы миграции",
+      "group": "workspace",
+      "verdict": "protected",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "backups",
+      "anchor": "project",
+      "path": "backups",
+      "title": "Резервные копии",
+      "group": "workspace",
+      "verdict": "protected",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "runtime-backups",
+      "anchor": "project",
+      "path": ".runtime/local-backups",
+      "title": "Резервные копии проекта",
+      "group": "workspace",
+      "verdict": "protected",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "recovery",
+      "anchor": "project",
+      "path": ".local/recovery",
+      "title": "Материалы восстановления",
+      "group": "workspace",
+      "verdict": "protected",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "disaster-recovery",
+      "anchor": "project",
+      "path": ".local/disaster-recovery",
+      "title": "Материалы восстановления",
+      "group": "workspace",
+      "verdict": "protected",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "local-db",
+      "anchor": "project",
+      "path": ".local/mysql",
+      "title": "Локальная база MySQL",
+      "group": "workspace",
+      "verdict": "protected",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "audit-packages",
+      "anchor": "project",
+      "path": ".local/audit-runtime-packages",
+      "title": "Пакеты проверочного окружения",
+      "group": "workspace",
+      "verdict": "review",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "audit-trees",
+      "anchor": "project",
+      "path": ".local/audit-worktrees",
+      "title": "Рабочие копии проверок",
+      "group": "workspace",
+      "verdict": "review",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "preview",
+      "anchor": "project",
+      "path": ".local/design-preview-*",
+      "title": "Каталог предпросмотра",
+      "group": "workspace",
+      "verdict": "review",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "retained-deps",
+      "anchor": "project",
+      "path": ".local/locked-target-deps",
+      "title": "Сохранённые зависимости сборки",
+      "group": "workspace",
+      "verdict": "review",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "runtime-imports",
+      "anchor": "project",
+      "path": ".runtime/legacy-source-imports",
+      "title": "Импортированные исходники",
+      "group": "workspace",
+      "verdict": "protected",
+      "reason": "Сигнатура рабочей папки. Здесь могут быть уникальные данные, архивы или результаты ручной работы."
+    },
+    {
+      "id": "codex-thread-history",
+      "anchor": "home",
+      "path": ".codex/thread_history_*",
+      "title": "Codex · база истории диалогов",
+      "group": "agents",
+      "verdict": "protected",
+      "reason": "История диалогов приложения Codex. Без неё прошлые диалоги пропадут из списка."
+    },
+    {
+      "id": "codex-cache",
+      "anchor": "home",
+      "path": ".codex/cache",
+      "title": "Codex · кэш",
+      "group": "agents",
+      "verdict": "review",
+      "reason": "Кэш приложения Codex. Состав зависит от версии, перед удалением закройте Codex."
+    },
+    {
+      "id": "codex-plugin-cache",
+      "anchor": "home",
+      "path": ".codex/plugins/cache",
+      "title": "Codex · кэш плагинов",
+      "group": "agents",
+      "verdict": "review",
+      "reason": "Скачанные версии плагинов. Codex загрузит их заново."
+    },
+    {
+      "id": "claude-plugin-cache",
+      "anchor": "home",
+      "path": ".claude/plugins/cache",
+      "title": "Claude Code · кэш плагинов",
+      "group": "agents",
+      "verdict": "review",
+      "reason": "Скачанные версии плагинов. Claude Code загрузит их заново при запуске."
+    },
+    {
+      "id": "claude-file-history",
+      "anchor": "home",
+      "path": ".claude/file-history",
+      "title": "Claude Code · снимки правок",
+      "group": "agents",
+      "verdict": "protected",
+      "reason": "Снимки файлов для отмены правок в прошлых сессиях."
+    },
+    {
+      "id": "claude-cli-cache",
+      "anchor": "home",
+      "path": "Library/Caches/claude-cli-nodejs",
+      "title": "Claude Code · журналы MCP",
+      "group": "agents",
+      "verdict": "rebuildable",
+      "reason": "Журналы серверов MCP и служебный кэш командной строки."
+    },
+    {
+      "id": "vscode-cached-data",
+      "anchor": "home",
+      "path": "Library/Application Support/Code/CachedData",
+      "title": "VS Code · кэш кода",
+      "group": "agents",
+      "verdict": "rebuildable",
+      "reason": "Скомпилированный кэш редактора. Создаётся заново при запуске."
+    },
+    {
+      "id": "vscode-workspaces",
+      "anchor": "home",
+      "path": "Library/Application Support/Code/User/workspaceStorage",
+      "title": "VS Code · состояние рабочих областей",
+      "group": "agents",
+      "verdict": "review",
+      "reason": "Состояние расширений по проектам, включая историю чатов расширений-агентов."
+    },
+    {
+      "id": "cursor-cached-data",
+      "anchor": "home",
+      "path": "Library/Application Support/Cursor/CachedData",
+      "title": "Cursor · кэш кода",
+      "group": "agents",
+      "verdict": "rebuildable",
+      "reason": "Скомпилированный кэш редактора. Создаётся заново при запуске."
+    },
+    {
+      "id": "cursor-workspaces",
+      "anchor": "home",
+      "path": "Library/Application Support/Cursor/User/workspaceStorage",
+      "title": "Cursor · состояние рабочих областей",
+      "group": "agents",
+      "verdict": "review",
+      "reason": "Состояние и история чатов по проектам."
+    },
+    {
+      "id": "ollama-models",
+      "anchor": "home",
+      "path": ".ollama/models",
+      "title": "Ollama · модели",
+      "group": "packages",
+      "verdict": "review",
+      "reason": "Скачанные модели. Загрузка заново возможна, но это десятки гигабайт."
+    },
+    {
+      "id": "huggingface-cache",
+      "anchor": "home",
+      "path": ".cache/huggingface",
+      "title": "Hugging Face · модели и наборы данных",
+      "group": "packages",
+      "verdict": "review",
+      "reason": "Скачанные модели и наборы данных. Среди них могут быть закрытые или уже недоступные версии."
+    },
+    {
+      "id": "lmstudio-models",
+      "anchor": "home",
+      "path": ".lmstudio/models",
+      "title": "LM Studio · модели",
+      "group": "packages",
+      "verdict": "review",
+      "reason": "Скачанные модели. Загрузка заново возможна, но это десятки гигабайт."
+    },
+    {
+      "id": "torch-cache",
+      "anchor": "home",
+      "path": ".cache/torch",
+      "title": "PyTorch · скачанные веса",
+      "group": "packages",
+      "verdict": "review",
+      "reason": "Веса моделей из torch.hub. Скачиваются заново при первом обращении."
+    },
+    {
+      "id": "node-gyp-mac",
+      "anchor": "home",
+      "path": "Library/Caches/node-gyp",
+      "title": "node-gyp · заголовки Node.js",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "node-gyp-linux",
+      "anchor": "home",
+      "path": ".cache/node-gyp",
+      "title": "node-gyp · заголовки Node.js",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "nvm-cache",
+      "anchor": "home",
+      "path": ".nvm/.cache",
+      "title": "nvm · скачанные архивы Node.js",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "typescript-cache",
+      "anchor": "home",
+      "path": "Library/Caches/typescript",
+      "title": "TypeScript · типы для редакторов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "yarn-classic-cache",
+      "anchor": "home",
+      "path": "Library/Caches/Yarn",
+      "title": "Yarn · кэш пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "yarn-berry-cache",
+      "anchor": "home",
+      "path": ".yarn/berry/cache",
+      "title": "Yarn · общий кэш пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "deno-cache",
+      "anchor": "home",
+      "path": "Library/Caches/deno",
+      "title": "Deno · кэш модулей",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "gradle-cache",
+      "anchor": "home",
+      "path": ".gradle/caches",
+      "title": "Gradle · кэш зависимостей и сборок",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "maven-repository",
+      "anchor": "home",
+      "path": ".m2/repository",
+      "title": "Maven · локальный репозиторий",
+      "group": "packages",
+      "verdict": "review",
+      "reason": "Скачанные зависимости и артефакты, установленные командой mvn install."
+    },
+    {
+      "id": "pub-cache",
+      "anchor": "home",
+      "path": ".pub-cache",
+      "title": "Dart и Flutter · кэш пакетов",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "cocoapods-cache",
+      "anchor": "home",
+      "path": "Library/Caches/CocoaPods",
+      "title": "CocoaPods · кэш",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "cargo-git",
+      "anchor": "home",
+      "path": ".cargo/git",
+      "title": "Cargo · зависимости из Git",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "pre-commit-cache",
+      "anchor": "home",
+      "path": ".cache/pre-commit",
+      "title": "pre-commit · окружения хуков",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "prisma-engines",
+      "anchor": "home",
+      "path": ".cache/prisma",
+      "title": "Prisma · движки",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "cypress-mac",
+      "anchor": "home",
+      "path": "Library/Caches/Cypress",
+      "title": "Cypress · браузерные сборки",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "cypress-linux",
+      "anchor": "home",
+      "path": ".cache/Cypress",
+      "title": "Cypress · браузерные сборки",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "electron-cache",
+      "anchor": "home",
+      "path": "Library/Caches/electron",
+      "title": "Electron · скачанные сборки",
+      "group": "packages",
+      "verdict": "rebuildable",
+      "reason": "Кэш загрузок. Инструмент скачает нужное заново при следующем запуске."
+    },
+    {
+      "id": "simulator-caches",
+      "anchor": "home",
+      "path": "Library/Developer/CoreSimulator/Caches",
+      "title": "Симуляторы · кэш",
+      "group": "build",
+      "verdict": "rebuildable",
+      "reason": "Кэш dyld симуляторов. Создаётся заново при запуске."
+    },
+    {
+      "id": "simulator-devices",
+      "anchor": "home",
+      "path": "Library/Developer/CoreSimulator/Devices",
+      "title": "Симуляторы · устройства",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Данные установленных в симуляторы приложений. Чистить лучше командой xcrun simctl delete unavailable."
+    },
+    {
+      "id": "device-support",
+      "anchor": "home",
+      "path": "Library/Developer/Xcode/iOS DeviceSupport",
+      "title": "Xcode · символы устройств",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Символы подключавшихся устройств. Xcode соберёт их заново при подключении."
+    },
+    {
+      "id": "xcode-archives",
+      "anchor": "home",
+      "path": "Library/Developer/Xcode/Archives",
+      "title": "Xcode · архивы сборок",
+      "group": "build",
+      "verdict": "protected",
+      "reason": "Архивы выпущенных сборок и символы для разбора отчётов о сбоях."
+    },
+    {
+      "id": "colima-vm",
+      "anchor": "home",
+      "path": ".colima",
+      "title": "Colima · диски виртуальных машин",
+      "group": "docker",
+      "verdict": "protected",
+      "reason": "Диск виртуальной машины с образами, томами и базами контейнеров."
+    },
+    {
+      "id": "orbstack-vm",
+      "anchor": "home",
+      "path": ".orbstack",
+      "title": "OrbStack · данные",
+      "group": "docker",
+      "verdict": "protected",
+      "reason": "Данные контейнеров и виртуальных машин OrbStack."
+    },
+    {
+      "id": "lima-vm",
+      "anchor": "home",
+      "path": ".lima",
+      "title": "Lima · диски виртуальных машин",
+      "group": "docker",
+      "verdict": "protected",
+      "reason": "Диски виртуальных машин Lima."
+    },
+    {
+      "id": "playwright-mcp",
+      "anchor": "project",
+      "path": ".playwright-mcp",
+      "title": "Playwright MCP · снимки и трассы",
+      "group": "agents",
+      "verdict": "review",
+      "reason": "Снимки экрана, трассы и загрузки, оставленные браузерным агентом."
+    },
+    {
+      "id": "playwright-results",
+      "anchor": "project",
+      "path": "test-results",
+      "title": "Playwright · результаты тестов",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Трассы, видео и снимки последнего прогона.",
+      "marker": "package.json"
+    },
+    {
+      "id": "playwright-report",
+      "anchor": "project",
+      "path": "playwright-report",
+      "title": "Playwright · отчёт",
+      "group": "build",
+      "verdict": "review",
+      "reason": "HTML-отчёт последнего прогона тестов.",
+      "marker": "package.json"
+    },
+    {
+      "id": "coverage",
+      "anchor": "project",
+      "path": "coverage",
+      "title": "Покрытие тестами",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Отчёт о покрытии. Создаётся заново прогоном тестов.",
+      "marker": "package.json"
+    },
+    {
+      "id": "pytest-cache",
+      "anchor": "project",
+      "path": ".pytest_cache",
+      "title": "pytest · кэш",
+      "group": "build",
+      "verdict": "rebuildable",
+      "reason": "Служебный кэш прогонов. Создаётся заново."
+    },
+    {
+      "id": "mypy-cache",
+      "anchor": "project",
+      "path": ".mypy_cache",
+      "title": "mypy · кэш",
+      "group": "build",
+      "verdict": "rebuildable",
+      "reason": "Кэш проверки типов. Создаётся заново."
+    },
+    {
+      "id": "ruff-cache",
+      "anchor": "project",
+      "path": ".ruff_cache",
+      "title": "Ruff · кэш",
+      "group": "build",
+      "verdict": "rebuildable",
+      "reason": "Кэш линтера. Создаётся заново."
+    },
+    {
+      "id": "aider-tags",
+      "anchor": "project",
+      "path": ".aider.tags.cache.v*",
+      "title": "Aider · карта репозитория",
+      "group": "agents",
+      "verdict": "rebuildable",
+      "reason": "Кэш карты репозитория. Aider построит его заново."
+    },
+    {
+      "id": "codegraph-index",
+      "anchor": "project",
+      "path": ".codegraph",
+      "title": "CodeGraph · индекс",
+      "group": "agents",
+      "verdict": "review",
+      "reason": "Индекс символов и связей. Пересоздаётся командой codegraph init, на больших проектах это занимает время."
+    },
+    {
+      "id": "parcel-cache",
+      "anchor": "project",
+      "path": ".parcel-cache",
+      "title": "Parcel · кэш",
+      "group": "build",
+      "verdict": "rebuildable",
+      "reason": "Кэш сборщика. Создаётся заново."
+    },
+    {
+      "id": "svelte-kit",
+      "anchor": "project",
+      "path": ".svelte-kit",
+      "title": "SvelteKit · результаты сборки",
+      "group": "build",
+      "verdict": "rebuildable",
+      "reason": "Сгенерированные файлы и сборка. Создаются заново.",
+      "marker": "package.json"
+    },
+    {
+      "id": "nuxt-build",
+      "anchor": "project",
+      "path": ".nuxt",
+      "title": "Nuxt · результаты сборки",
+      "group": "build",
+      "verdict": "rebuildable",
+      "reason": "Сгенерированные файлы и сборка. Создаются заново.",
+      "marker": "package.json"
+    },
+    {
+      "id": "angular-cache",
+      "anchor": "project",
+      "path": ".angular",
+      "title": "Angular · кэш сборки",
+      "group": "build",
+      "verdict": "rebuildable",
+      "reason": "Кэш сборщика. Создаётся заново.",
+      "marker": "package.json"
+    },
+    {
+      "id": "vercel-output",
+      "anchor": "project",
+      "path": ".vercel",
+      "title": "Vercel · локальная сборка",
+      "group": "build",
+      "verdict": "review",
+      "reason": "Локальная сборка и привязка каталога к проекту Vercel."
+    },
+    {
+      "id": "wrangler-state",
+      "anchor": "project",
+      "path": ".wrangler",
+      "title": "Wrangler · локальное состояние",
+      "group": "workspace",
+      "verdict": "review",
+      "reason": "Локальные базы D1, KV и R2 для разработки. Могут содержать тестовые данные, которых нет больше нигде."
+    },
+    {
+      "id": "gradle-project",
+      "anchor": "project",
+      "path": ".gradle",
+      "title": "Gradle · кэш проекта",
+      "group": "build",
+      "verdict": "rebuildable",
+      "reason": "Кэш задач проекта. Создаётся заново."
+    },
+    {
+      "id": "cocoapods",
+      "anchor": "project",
+      "path": "Pods",
+      "title": "CocoaPods · зависимости",
+      "group": "packages",
+      "verdict": "review",
+      "reason": "Зависимости проекта. Команда pod install вернёт их, если Pods не хранится в Git.",
+      "marker": "Podfile"
+    },
+    {
+      "id": "composer-vendor",
+      "anchor": "project",
+      "path": "vendor",
+      "title": "Composer · зависимости",
+      "group": "packages",
+      "verdict": "review",
+      "reason": "Зависимости PHP. Команда composer install вернёт их по composer.lock.",
+      "marker": "composer.json"
+    },
+    {
+      "id": "terraform-providers",
+      "anchor": "project",
+      "path": ".terraform",
+      "title": "Terraform · провайдеры и модули",
+      "group": "packages",
+      "verdict": "review",
+      "reason": "Скачанные провайдеры и модули. Команда terraform init вернёт их."
+    },
+    {
+      "id": "sass-cache",
+      "anchor": "project",
+      "path": ".sass-cache",
+      "title": "Sass · кэш",
+      "group": "build",
+      "verdict": "rebuildable",
+      "reason": "Кэш компилятора. Создаётся заново."
+    }
+  ]
+}

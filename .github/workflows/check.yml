@@ -1,0 +1,23 @@
+name: Verify
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  # The engine is checked here on both systems. The app needs the sources of Qtbar, a private
+  # repository, for its embedded terminal: it is checked on the developer's Mac with
+  # scripts/build-macos.sh and scripts/check-native.sh, as CONTRIBUTING.md says.
+  engine:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      # Tests that need restic or Docker skip themselves where those are absent.
+      - run: cargo test --locked
